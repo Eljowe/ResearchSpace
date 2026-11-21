@@ -14,6 +14,7 @@ import {
   type EdgeTypes,
   type Node,
   type NodeChange,
+  type NodeDimensionChange,
   type NodeTypes,
   type ReactFlowInstance,
 } from '@xyflow/react';
@@ -72,6 +73,8 @@ interface DragPreview {
   dy: number;
 }
 
+type NodeSize = { width: number; height: number };
+
 export function BoardCanvas({
   nodes,
   edges,
@@ -89,6 +92,7 @@ export function BoardCanvas({
   const actions = useBoardActions();
   const wrapRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<DragPreview | null>(null);
+  const [nodeSizes, setNodeSizes] = useState<Record<string, NodeSize>>({});
   const [selectedNodeIds, setSelectedNodeIds] = useState<ReadonlySet<string>>(new Set());
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<ReadonlySet<string>>(new Set());
 
@@ -131,14 +135,26 @@ export function BoardCanvas({
     [edges, openEdgeId, previewGroupBox, previewNodes, refs, viewport],
   );
 
-  /** Controlled selection: React Flow only reports changes, the props decide. */
+  /**
+   * Controlled selection: React Flow only reports changes, the props decide.
+   *
+   * The last measured size is attached to every rebuilt node: `adoptUserNodes`
+   * resets `measured` (and the handle bounds with it) whenever a node object's
+   * identity changes, and an unmeasured node renders `visibility: hidden`.
+   * Since a drag frame rebuilds every node, without this the whole board blinks
+   * out until React Flow measures it again.
+   */
   const flowNodes = useMemo(
     () =>
-      graph.flowNodes.map((node) => ({
-        ...node,
-        selected: selectedNodeIds.has(node.id),
-      })),
-    [graph.flowNodes, selectedNodeIds],
+      graph.flowNodes.map((node) => {
+        const size = nodeSizes[node.id];
+        return {
+          ...node,
+          ...(size === undefined ? {} : { measured: size }),
+          selected: selectedNodeIds.has(node.id),
+        };
+      }),
+    [graph.flowNodes, nodeSizes, selectedNodeIds],
   );
 
   const flowEdges = useMemo(
@@ -152,14 +168,35 @@ export function BoardCanvas({
 
   const onNodesChange = useCallback((changes: NodeChange<BoardFlowNode>[]): void => {
     const selection = changes.filter((change) => change.type === 'select');
-    if (selection.length === 0) return;
-    setSelectedNodeIds((current) => {
-      const next = new Set(current);
-      for (const change of selection) {
-        if (change.selected) next.add(change.id);
-        else next.delete(change.id);
+    if (selection.length > 0) {
+      setSelectedNodeIds((current) => {
+        const next = new Set(current);
+        for (const change of selection) {
+          if (change.selected) next.add(change.id);
+          else next.delete(change.id);
+        }
+        return next;
+      });
+    }
+
+    // React Flow reports a node's measured size when it (re)measures it; keep
+    // the latest size so `flowNodes` can carry it across identity rebuilds.
+    const dimensions = changes.filter(
+      (change): change is NodeDimensionChange => change.type === 'dimensions',
+    );
+    if (dimensions.length === 0) return;
+
+    setNodeSizes((current) => {
+      let next: Record<string, NodeSize> | null = null;
+      for (const change of dimensions) {
+        const size = change.dimensions;
+        if (size === undefined) continue;
+        const previous = current[change.id];
+        if (previous?.width === size.width && previous.height === size.height) continue;
+        next ??= { ...current };
+        next[change.id] = { width: size.width, height: size.height };
       }
-      return next;
+      return next ?? current;
     });
   }, []);
 
