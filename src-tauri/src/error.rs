@@ -33,6 +33,9 @@ pub enum ErrorCode {
     /// Downloaded bytes are not a readable PDF, or the PDF is corrupt.
     #[serde(rename = "E_PDF_CORRUPT")]
     PdfCorrupt,
+    /// Fewer than 100 characters per page: the PDF has no usable text layer.
+    #[serde(rename = "E_PDF_NO_TEXT")]
+    PdfNoText,
 }
 
 impl ErrorCode {
@@ -44,6 +47,7 @@ impl ErrorCode {
             Self::Internal => "E_INTERNAL",
             Self::MetadataUpstream => "E_METADATA_UPSTREAM",
             Self::PdfCorrupt => "E_PDF_CORRUPT",
+            Self::PdfNoText => "E_PDF_NO_TEXT",
         }
     }
 }
@@ -80,6 +84,10 @@ impl CommandError {
 
     pub fn pdf_corrupt(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::PdfCorrupt, message)
+    }
+
+    pub fn pdf_no_text(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::PdfNoText, message)
     }
 
     fn new(code: ErrorCode, message: impl Into<String>) -> Self {

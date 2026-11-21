@@ -6,6 +6,7 @@ import NotesPage from '../features/notes/NotesPage';
 import ReaderPage from '../features/reader/ReaderPage';
 import SearchPage from '../features/search/SearchPage';
 import SettingsPage from '../features/settings/SettingsPage';
+import SplashPage from '../features/splash/SplashPage';
 
 /** Route table, kept separate from the app shell. */
 export function AppRoutes(): JSX.Element {
@@ -18,6 +19,7 @@ export function AppRoutes(): JSX.Element {
       <Route path="/notes" element={<NotesPage />} />
       <Route path="/search" element={<SearchPage />} />
       <Route path="/settings" element={<SettingsPage />} />
+      <Route path="/splash" element={<SplashPage />} />
       <Route path="*" element={<LibraryPage />} />
     </Routes>
   );

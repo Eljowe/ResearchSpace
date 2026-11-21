@@ -21,6 +21,7 @@ export const COMMAND_ERROR_CODES = [
   'E_INTERNAL',
   'E_METADATA_UPSTREAM',
   'E_PDF_CORRUPT',
+  'E_PDF_NO_TEXT',
 ] as const;
 
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number];
@@ -91,10 +92,16 @@ export type ImportPdfPayload = z.infer<typeof importPdfPayloadSchema>;
 
 /**
  * `import_pdf` response. `duplicate` means the SHA-256 matched an existing
- * source, so nothing was copied or inserted.
+ * source, so nothing was copied or inserted. `warning` is present only on a
+ * successful import with a non-fatal caveat; today that is an encrypted PDF
+ * (`src-tauri/src/commands/import.rs`).
  */
 export const importResultSchema = z.discriminatedUnion('status', [
-  z.object({ status: z.literal('imported'), sourceId: z.string().min(1) }),
+  z.object({
+    status: z.literal('imported'),
+    sourceId: z.string().min(1),
+    warning: z.enum(['encrypted']).optional(),
+  }),
   z.object({ status: z.literal('duplicate'), sourceId: z.string().min(1) }),
 ]);
 
@@ -147,6 +154,83 @@ export const urlImportResultSchema = z.discriminatedUnion('kind', [
 ]);
 
 export type UrlImportResult = z.infer<typeof urlImportResultSchema>;
+
+/**
+ * Low-text PDF diagnostics (TASKS M6-01); mirror `PdfDensity` and the
+ * arguments of `pdf_density_check` in `src-tauri/src/commands/diagnostics.rs`.
+ *
+ * The renderer extracts text with pdf.js and sends the three counts it already
+ * has; Rust owns the 100 chars/page threshold. `code` is `E_PDF_NO_TEXT` only
+ * when `flagged` is true, matching the serialised Rust struct.
+ */
+export const pdfDensityCheckPayloadSchema = z
+  .object({
+    sourceId: z.string().trim().min(1),
+    pages: z.number().int().min(0).max(100_000),
+    textPages: z.number().int().min(0),
+    totalChars: z.number().int().min(0),
+  })
+  .refine((value) => value.textPages <= value.pages, {
+    message: 'The text-page count cannot exceed the page count.',
+    path: ['textPages'],
+  });
+
+export type PdfDensityCheckPayload = z.infer<typeof pdfDensityCheckPayloadSchema>;
+
+export const pdfDensitySchema = z.object({
+  pages: z.number().int().min(0),
+  textPages: z.number().int().min(0),
+  totalChars: z.number().int().min(0),
+  avgCharsPerPage: z.number().finite().min(0),
+  flagged: z.boolean(),
+  threshold: z.number().finite().positive(),
+  code: z.literal('E_PDF_NO_TEXT').optional(),
+});
+
+export type PdfDensity = z.infer<typeof pdfDensitySchema>;
+
+/**
+ * Backup and restore contracts (TASKS M6-03); mirror `BackupInfo`,
+ * `RestoreResult` and the arguments of the three commands in
+ * `src-tauri/src/commands/backup.rs`.
+ *
+ * A backup is a plain directory (`researchspace.db` + `sources/` +
+ * `backup.json`), not an archive; the standing deviation is recorded in
+ * `docs/ARCHITECTURE.md` section 12.
+ */
+export const backupCreatePayloadSchema = z.object({
+  destination: z.string().trim().min(1).max(4096).regex(ABSOLUTE_PATH_PATTERN),
+});
+
+export type BackupCreatePayload = z.infer<typeof backupCreatePayloadSchema>;
+
+export const backupRestorePayloadSchema = z.object({
+  path: z.string().trim().min(1).max(4096).regex(ABSOLUTE_PATH_PATTERN),
+});
+
+export type BackupRestorePayload = z.infer<typeof backupRestorePayloadSchema>;
+
+export const backupInfoSchema = z.object({
+  path: z.string().min(1),
+  createdAt: z.string().min(1),
+  bytes: z.number().int().min(0),
+  sources: z.number().int().min(0),
+});
+
+export type BackupInfo = z.infer<typeof backupInfoSchema>;
+
+/** `backup_list` response: `researchspace-backup-*` folders, newest first. */
+export const backupListResultSchema = z.array(backupInfoSchema);
+
+/** `backup_restore` response; `preRestorePath` names the kept safety copy. */
+export const restoreResultSchema = z.object({
+  restoredFrom: z.string().min(1),
+  preRestorePath: z.string().min(1),
+  schemaVersion: z.number().int().min(0),
+  sources: z.number().int().min(0),
+});
+
+export type RestoreResult = z.infer<typeof restoreResultSchema>;
 
 /**
  * `lookup_metadata` payload; mirrors the `doi`/`arxiv_id` arguments in
@@ -829,6 +913,10 @@ export const commandResultSchemas = {
   app_info: appInfoSchema,
   import_pdf: importResultSchema,
   import_url: urlImportResultSchema,
+  pdf_density_check: pdfDensitySchema,
+  backup_create: backupInfoSchema,
+  backup_restore: restoreResultSchema,
+  backup_list: backupListResultSchema,
   lookup_metadata: lookupMetadataResultSchema,
   update_source_metadata: updateSourceMetadataResultSchema,
   sources_list: sourceListResultSchema,

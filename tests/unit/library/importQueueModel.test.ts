@@ -5,6 +5,7 @@ import {
   failureLabel,
   hasPending,
   isUrl,
+  isWarned,
   nextJob,
   parsePathList,
   parseUrlList,
@@ -13,6 +14,8 @@ import {
   reduceQueue,
   queueSummaryText,
   statusLabel,
+  WARNED_LABEL,
+  warningLabel,
   type ImportJob,
   type ImportJobStatus,
 } from '../../../src/features/library/importQueueModel';
@@ -182,6 +185,58 @@ describe('cancel semantics', () => {
       'a:working',
       'b:queued',
     ]);
+  });
+});
+
+describe('warned reason', () => {
+  it.each([
+    ['imported', true],
+    ['duplicate', false],
+    ['working', false],
+    ['failed', false],
+    ['queued', false],
+  ] as const)('sets the chip only for an imported job, not %s', (status, applies) => {
+    const target = status === 'failed' ? job('a', status) : job('a', status, { sourceId: 'src-1' });
+
+    const warned = reduceQueue([target], { type: 'warned', jobId: 'a', reason: 'scanned' });
+    const row = warned[0];
+
+    expect(row?.warning).toBe(applies ? 'scanned' : undefined);
+    expect(row === undefined ? false : isWarned(row)).toBe(applies);
+  });
+
+  it('keeps the outcome and adds the chip to the imported row', () => {
+    let jobs: ImportJob[] = [job('a', 'queued')];
+    jobs = reduceQueue(jobs, { type: 'start', jobId: 'a' });
+    jobs = reduceQueue(jobs, { type: 'imported', jobId: 'a', sourceId: 'src-1' });
+    jobs = reduceQueue(jobs, { type: 'warned', jobId: 'a', reason: 'scanned' });
+
+    expect(jobs[0]).toMatchObject({
+      status: 'imported',
+      sourceId: 'src-1',
+      warning: 'scanned',
+    });
+  });
+
+  it('does not warn a duplicate, which was never text-checked', () => {
+    const jobs = [job('a', 'duplicate', { sourceId: 'src-1' })];
+    expect(reduceQueue(jobs, { type: 'warned', jobId: 'a', reason: 'scanned' })).toEqual(jobs);
+  });
+
+  it('labels the chip with the shared OCR text', () => {
+    expect(WARNED_LABEL).toBe('likely scanned - OCR is not supported yet');
+    expect(warningLabel('scanned')).toBe(WARNED_LABEL);
+    expect(isWarned(job('a', 'imported'))).toBe(false);
+  });
+
+  it('clears the warning when the row is retried', () => {
+    const failed = [job('a', 'failed', { errorCode: 'E_IO', warning: 'scanned' })];
+    const retried = reduceQueue(failed, { type: 'retry', jobId: 'a' });
+
+    expect(retried[0]?.status).toBe('queued');
+    expect(retried[0]?.warning).toBeUndefined();
+    const row = retried[0];
+    expect(row === undefined ? true : isWarned(row)).toBe(false);
   });
 });
 

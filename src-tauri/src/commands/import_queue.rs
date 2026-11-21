@@ -104,7 +104,10 @@ pub(crate) fn import_url_into(
     if let Some(bytes) = pdf {
         let imported = import_pdf_bytes(db, store, &bytes)?;
         let (source_id, status) = match imported {
-            ImportResult::Imported { source_id } => (source_id, UrlPdfStatus::Imported),
+            ImportResult::Imported {
+                source_id,
+                warning: _,
+            } => (source_id, UrlPdfStatus::Imported),
             ImportResult::Duplicate { source_id } => (source_id, UrlPdfStatus::Duplicate),
         };
 

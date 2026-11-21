@@ -265,6 +265,7 @@ Startup shows a frameless splash window until the database opens and migrations 
 - Behaviour: the frontend emits `app:ready` when startup completes and the splash closes; a 10 s hard cap closes it and reveals the main window regardless; a startup failure keeps the splash up with the error code and an Exit button.
 - Reduced motion: the status pulse is disabled; the status text still updates.
 - Handover: the main window stays hidden until it has painted, so the splash closes onto content and never onto a white frame.
+- Status: implemented (M6-10). `SplashPage` renders at `#/splash` in the frameless `splash` window with the wordmark, version and phased status line; the `app:ready` handover and the 10 s cap run in `src-tauri/src/lib.rs`, and reduced motion disables the pulse.
 
 ## 13. Grounding coverage badge
 

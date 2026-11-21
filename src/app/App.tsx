@@ -12,6 +12,8 @@ import {
   type IconProps,
 } from '../components/Icons';
 import { AppRoutes } from './router';
+import SplashPage from '../features/splash/SplashPage';
+import { announceAppReady } from '../services/appReady';
 
 type Theme = 'dark' | 'light';
 
@@ -66,6 +68,11 @@ function Shell() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // First render is done: tell Rust the main window may be revealed.
+  useEffect(() => {
+    void announceAppReady();
   }, []);
 
   useEffect(() => {
@@ -162,7 +169,18 @@ function Shell() {
 export default function App() {
   return (
     <HashRouter>
-      <Shell />
+      <RoutedApp />
     </HashRouter>
   );
+}
+
+/**
+ * Chooses the splash or the shell by route. The splash window loads
+ * `#/splash`; it must not render the rail, topbar, or readiness handover, which
+ * belong to the hidden main window.
+ */
+function RoutedApp(): JSX.Element {
+  const location = useLocation();
+  if (location.pathname === '/splash') return <SplashPage />;
+  return <Shell />;
 }

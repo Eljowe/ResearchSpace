@@ -27,10 +27,12 @@ import {
   canRetry,
   failureLabel,
   hasPending,
+  isWarned,
   parsePathList,
   parseUrlList,
   queueSummaryText,
   statusLabel,
+  warningLabel,
 } from './importQueueModel';
 import { isTauriRuntime } from '../../services/ipc';
 import { createImportQueue, type ImportQueue } from '../../services/importQueue';
@@ -147,6 +149,13 @@ function QueueRow({ job, onRetry, onReview, onOpen }: QueueRowProps) {
           <p className="field__hint" style={{ margin: 0, color: 'var(--danger)' }}>
             {failureLabel(job.errorCode)}
             {job.errorCode === undefined ? '' : ` (${job.errorCode})`}
+          </p>
+        ) : null}
+        {isWarned(job) ? (
+          <p style={{ margin: '4px 0 0' }}>
+            <span className="chip chip--static" style={{ color: 'var(--warning)' }}>
+              {job.warning === undefined ? '' : warningLabel(job.warning)}
+            </span>
           </p>
         ) : null}
       </div>

@@ -307,7 +307,7 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_NOT_FOUND` | Command or target does not exist; includes an unknown IPC command in browser mode | No | Check the target; a bug if the command should exist |
 | `E_INTERNAL` | Unparseable payload or invariant break; never exposes content | No | Bug; logged locally |
 
-Each error has `{ code, message, details?, retryable }`. The command layer implemented today emits only `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, `E_INTERNAL`, `E_METADATA_UPSTREAM`, and `E_PDF_CORRUPT` (URL import rejects a response that is not a readable PDF; `src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
+Each error has `{ code, message, details?, retryable }`. The command layer implemented today emits `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, `E_INTERNAL`, `E_METADATA_UPSTREAM`, `E_PDF_CORRUPT` (URL import rejects a response that is not a readable PDF), and `E_PDF_NO_TEXT` (the density check flags fewer than 100 characters per page as likely scanned; `src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
 
 ## 12. Disk layout
 
@@ -324,7 +324,10 @@ Each error has `{ code, message, details?, retryable }`. The command layer imple
   exports\
     2026-11-21-library.bib
   backups\
-    researchSpace-2026-11-21.zip
+    researchspace-backup-20261121-101500\
+      researchspace.db              checkpointed copy of the database
+      sources\                      the whole store tree, one directory per source
+      backup.json                   format, createdAt, schemaVersion, appVersion, sources
   logs\
     app-2026-11-21.log              rotating, content-redacted
   cache\
@@ -332,6 +335,8 @@ Each error has `{ code, message, details?, retryable }`. The command layer imple
 ```
 
 Paths are always derived from ids, never from user filenames. Deletion is soft in SQLite (`deleted_at`) and a `maintenance.purge` job removes files and rows after 30 days.
+
+**Backup deviation (M6-03).** A backup is a plain directory (`researchspace.db` + `sources/` + `backup.json`), not a zip: no archive dependency was permitted for this build. Create checkpoints the WAL and builds into a staging folder before renaming it into place, so a failure leaves no half-written backup. Restore validates the archive before touching live data, stages a copy, closes the database (Windows will not rename an open file), moves the live files into a kept `pre-restore-*` safety folder, installs the staged files, reopens with forward migrations, and rolls back on failure.
 
 ## 13. Performance
 

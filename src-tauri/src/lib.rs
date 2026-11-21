@@ -4,6 +4,7 @@
 //! lives in the modules under `commands`, `db`, `store`, `jobs`, and `ingest`;
 //! commands are thin adapters that validate input and map errors.
 
+pub mod backup;
 pub mod commands;
 pub mod db;
 pub mod error;
@@ -15,7 +16,20 @@ pub mod store;
 #[cfg(test)]
 pub(crate) mod testing;
 
-use tauri::Manager;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tauri::{Listener, Manager};
+
+/// Label of the main window from `tauri.conf.json`.
+const MAIN_WINDOW: &str = "main";
+/// Label of the frameless startup window from `tauri.conf.json`.
+const SPLASH_WINDOW: &str = "splash";
+/// Event the renderer emits once the first route has painted.
+const APP_READY_EVENT: &str = "app:ready";
+/// Hard cap: the main window is revealed even if `app:ready` never arrives.
+const READY_CAP: Duration = Duration::from_secs(10);
 
 /// Builds and runs the desktop shell. Returns never on success.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -26,11 +40,16 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             let database = db::Db::open(data_dir.join(db::DB_FILE_NAME))?;
             app.manage(database);
+
+            watch_startup(app.handle().clone());
             Ok(())
         })
         // Additional plugins (keychain, updater, ...) are registered here.
         .invoke_handler(tauri::generate_handler![
             commands::app::app_info,
+            commands::backup::backup_create,
+            commands::backup::backup_list,
+            commands::backup::backup_restore,
             commands::collections::collection_items_add,
             commands::collections::collection_items_list,
             commands::collections::collection_items_remove,
@@ -39,6 +58,7 @@ pub fn run() {
             commands::collections::collections_list,
             commands::collections::collections_move,
             commands::collections::collections_rename,
+            commands::diagnostics::pdf_density_check,
             commands::import::import_pdf,
             commands::import_queue::import_url,
             commands::merge::duplicate_status,
@@ -73,5 +93,53 @@ pub fn run() {
     if let Err(error) = builder.run(tauri::generate_context!()) {
         eprintln!("researchSpace failed to start: {error}");
         std::process::exit(1);
+    }
+}
+
+/// Shows the splash and arranges the handover to the main window.
+///
+/// The main window starts hidden (`visible: false` in `tauri.conf.json`), so the
+/// first paint is the splash rather than a white frame. The handover runs on the
+/// first of two signals: the renderer's `app:ready`, or [`READY_CAP`] after
+/// startup. `done` makes the pair idempotent, so a late cap cannot steal focus
+/// once the app is already visible.
+fn watch_startup(app: tauri::AppHandle) {
+    if let Some(splash) = app.get_webview_window(SPLASH_WINDOW) {
+        let _ = splash.show();
+        let _ = splash.set_focus();
+    }
+
+    let done = Arc::new(AtomicBool::new(false));
+
+    let listen_app = app.clone();
+    let listen_done = Arc::clone(&done);
+    app.listen(APP_READY_EVENT, move |_event| {
+        if !listen_done.swap(true, Ordering::SeqCst) {
+            hand_over(&listen_app);
+        }
+    });
+
+    let cap_app = app;
+    let cap_done = done;
+    std::thread::spawn(move || {
+        std::thread::sleep(READY_CAP);
+        if cap_done.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let handover = cap_app.clone();
+        // Window calls are proxied to the main thread; the result is irrelevant
+        // here because closing happens best effort.
+        let _ = cap_app.run_on_main_thread(move || hand_over(&handover));
+    });
+}
+
+/// Reveals and focusses the main window, then closes the splash.
+fn hand_over(app: &tauri::AppHandle) {
+    if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+    if let Some(splash) = app.get_webview_window(SPLASH_WINDOW) {
+        let _ = splash.close();
     }
 }

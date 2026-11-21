@@ -4,7 +4,9 @@
 //! and maps failures to `CommandError`. Long work is enqueued as a job instead.
 
 pub mod app;
+pub mod backup;
 pub mod collections;
+pub mod diagnostics;
 pub mod import;
 pub mod import_queue;
 pub mod merge;
@@ -18,10 +20,12 @@ pub mod store;
 pub mod tags;
 
 pub use app::{app_info, AppInfo};
+pub use backup::{backup_create, backup_list, backup_restore};
 pub use collections::{
     collection_items_add, collection_items_list, collection_items_remove, collections_create,
     collections_delete, collections_list, collections_move, collections_rename,
 };
+pub use diagnostics::pdf_density_check;
 pub use import::{import_pdf, ImportResult};
 pub use import_queue::{import_url, UrlImportResult, UrlPdfStatus};
 pub use merge::{

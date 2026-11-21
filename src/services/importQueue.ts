@@ -26,11 +26,16 @@ import {
   planQueue,
   reduceQueue,
   type ImportJob,
+  type ImportWarning,
   type QueueEvent,
   type QueueInput,
 } from '../features/library/importQueueModel';
 import { importPdf, importPdfInBrowser } from './import';
-import { createBrowserByteStore, type FileStore, type PickedFile } from './store';
+import { checkPdfDensity, isLikelyScanned, type PdfCounts } from './pdf/diagnostics';
+import { extractPaper } from './pdf/extract';
+import { loadPdfJsHandle } from './pdf/render';
+import type { ExtractionResult } from './pdf/schema';
+import { createBrowserByteStore, createByteStore, type FileStore, type PickedFile } from './store';
 import { importFromUrl } from './urlImport';
 
 /** Called once per job that reached a final state. */
@@ -44,6 +49,15 @@ export interface ImportQueueDeps {
   importBrowserFile?: (file: PickedFile) => Promise<ImportResult>;
   /** URL import; defaults to `services/urlImport.importFromUrl`. */
   importUrl?: (url: string) => Promise<UrlImportResult>;
+  /**
+   * Density check for one successful import. Defaults to extracting the PDF and
+   * calling `pdf_density_check`; a thrown error is swallowed (a warning must
+   * never turn a successful import into a failure).
+   */
+  checkDensity?: (
+    sourceId: string,
+    file: PickedFile | undefined,
+  ) => Promise<ImportWarning | undefined>;
   /** Notification for each finished job, including failures and duplicates. */
   onFinished?: QueueFinishedListener;
 }
@@ -81,6 +95,15 @@ function errorCodeOf(error: unknown): string {
   return error instanceof IpcError ? error.code : 'E_INTERNAL';
 }
 
+/** The counts M6-01's threshold consumes, from one extraction result. */
+function countsOf(extraction: ExtractionResult): PdfCounts {
+  return {
+    pages: extraction.layout.pageCount,
+    textPages: extraction.pages.filter((range) => range.charEnd > range.charStart).length,
+    totalChars: extraction.docText.length,
+  };
+}
+
 function eventFor(jobId: string, result: ImportResult): QueueEvent {
   return result.status === 'duplicate'
     ? { type: 'duplicate', jobId, sourceId: result.sourceId }
@@ -112,9 +135,28 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
 
   let jobs: ImportJob[] = [];
   const files = new Map<string, PickedFile>();
+  const byteStore = createByteStore();
   const listeners = new Set<(jobs: readonly ImportJob[]) => void>();
   let running = false;
   let disposed = false;
+
+  /** The M6-01 density check after an import; never throws. */
+  const densityOf =
+    deps.checkDensity ??
+    (async (sourceId: string, file: PickedFile | undefined) => {
+      try {
+        const bytes = file?.bytes ?? (await byteStore.read(sourceId));
+        if (bytes.byteLength === 0) return undefined;
+        const pdfjs = await loadPdfJsHandle();
+        const extraction = await extractPaper(bytes, { pdfjs });
+        const density = await checkPdfDensity(sourceId, countsOf(extraction));
+        return isLikelyScanned(density) ? 'scanned' : undefined;
+      } catch {
+        // Diagnostics is best effort: an unreadable file or a failed check must
+        // not change the import's outcome.
+        return undefined;
+      }
+    });
 
   const notify = (): void => {
     for (const listener of listeners) listener(jobs);
@@ -160,7 +202,12 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
         if (started === undefined || started.status !== 'working') break;
 
         try {
-          apply(await run(started));
+          const outcome = await run(started);
+          apply(outcome);
+          if (outcome.type === 'imported') {
+            const warning = await densityOf(outcome.sourceId, files.get(jobId));
+            if (warning !== undefined) apply({ type: 'warned', jobId, reason: warning });
+          }
         } catch (error) {
           apply({ type: 'failed', jobId, errorCode: errorCodeOf(error) });
         }

@@ -4,8 +4,12 @@
 //! is a thin adapter; [`import_pdf_into`] holds the work so tests can drive it
 //! with a temp database and store instead of a Tauri `AppHandle`.
 //!
-//! The result serialises as `{ status: "imported" | "duplicate", sourceId }`
-//! and is mirrored by `importResultSchema` in `src/services/contracts.ts`.
+//! The result serialises as `{ status: "imported" | "duplicate", sourceId,
+//! warning? }` and is mirrored by `importResultSchema` in
+//! `src/services/contracts.ts`. `warning` is present only when the import
+//! succeeded but the file deserves a caveat in the queue; today that is an
+//! encrypted PDF, detected without parsing by
+//! [`crate::ingest::diagnostics::looks_encrypted_file`].
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -17,11 +21,24 @@ use uuid::Uuid;
 use crate::db::sources::{self, ImportedSource};
 use crate::db::{Db, DbError};
 use crate::error::CommandError;
+use crate::ingest::diagnostics;
 use crate::ingest::hash;
 use crate::store::{Store, ORIGINAL_FILE};
 
 /// Largest accepted PDF, matching the 200 MB cap in ARCHITECTURE section 5.
 pub const MAX_PDF_BYTES: u64 = 200 * 1024 * 1024;
+
+/// A non-fatal caveat attached to an imported source.
+///
+/// Serialises as the lowercase string (`"encrypted"`); the renderer maps it to
+/// the queue's warning chip. A real OCR-less text layer is detected later, from
+/// the renderer's extraction result (`E_PDF_NO_TEXT`), not here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImportWarning {
+    /// The file carries a `/Encrypt` marker; pdf.js may need a password.
+    Encrypted,
+}
 
 /// What an import did, as seen by the renderer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -31,6 +48,8 @@ pub enum ImportResult {
     Imported {
         #[serde(rename = "sourceId")]
         source_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<ImportWarning>,
     },
     /// The bytes already belong to a source; nothing was copied or inserted.
     Duplicate {
@@ -59,6 +78,15 @@ pub(crate) fn import_pdf_into(
     path: &Path,
 ) -> Result<ImportResult, CommandError> {
     let declared_bytes = validate_source_path(path)?;
+
+    // The one parsing-free PDF check worth doing before any bytes are copied:
+    // an encrypted file imports fine but cannot be read by pdf.js without a
+    // password. A scan failure falls through to the hash, which reports it.
+    let warning = match diagnostics::looks_encrypted_file(path) {
+        Ok(true) => Some(ImportWarning::Encrypted),
+        Ok(false) => None,
+        Err(_) => None,
+    };
 
     let file_hash = hash::hash_file(path).map_err(|error| hash_error(path, error))?;
     if file_hash.bytes != declared_bytes {
@@ -109,7 +137,7 @@ pub(crate) fn import_pdf_into(
         return Err(db_error(error));
     }
 
-    Ok(ImportResult::Imported { source_id })
+    Ok(ImportResult::Imported { source_id, warning })
 }
 
 /// Checks path shape, existence, extension, and size before any bytes move.
@@ -264,7 +292,7 @@ trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n";
 
     fn imported_id(result: ImportResult) -> String {
         match result {
-            ImportResult::Imported { source_id } => source_id,
+            ImportResult::Imported { source_id, .. } => source_id,
             other => panic!("expected an import, got {other:?}"),
         }
     }
@@ -375,6 +403,45 @@ trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n";
             !env.stored_path(&source_id).exists(),
             "a duplicate must not copy the file again"
         );
+    }
+
+    #[test]
+    fn warns_on_an_encrypted_pdf_without_failing_the_import() {
+        let env = Env::new("import-encrypted");
+        let path = env.temp.join("encrypted.pdf");
+        let bytes = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Encrypt 9 0 R >>\n%%EOF\n";
+        fs::write(&path, bytes).expect("the fixture should be writable");
+
+        let result =
+            import_pdf_into(&env.db, &env.store, &path).expect("an encrypted PDF still imports");
+
+        assert_eq!(
+            result,
+            ImportResult::Imported {
+                source_id: imported_id(result.clone()),
+                warning: Some(ImportWarning::Encrypted),
+            }
+        );
+        assert_eq!(env.counts(), (1, 1));
+    }
+
+    #[test]
+    fn serialises_the_encrypted_warning_as_a_lowercase_kind() {
+        let value = serde_json::to_value(ImportResult::Imported {
+            source_id: "src-1".to_string(),
+            warning: Some(ImportWarning::Encrypted),
+        })
+        .expect("the result should serialise");
+        assert_eq!(value["status"], "imported");
+        assert_eq!(value["sourceId"], "src-1");
+        assert_eq!(value["warning"], "encrypted");
+
+        let plain = serde_json::to_value(ImportResult::Imported {
+            source_id: "src-1".to_string(),
+            warning: None,
+        })
+        .expect("the result should serialise");
+        assert!(plain.get("warning").is_none(), "no warning key when clear");
     }
 
     #[test]

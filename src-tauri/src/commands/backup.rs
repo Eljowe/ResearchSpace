@@ -1,0 +1,110 @@
+//! Backup and restore commands (TASKS M6-03).
+//!
+//! Thin adapters over `src-tauri/src/backup.rs`: they resolve the app data
+//! directory, call the module, and map `BackupError` to `CommandError`.
+//!
+//! The payloads and results are mirrored by `backupCreatePayloadSchema`,
+//! `backupRestorePayloadSchema`, `backupInfoSchema`, `backupListResultSchema`
+//! and `restoreResultSchema` in `src/services/contracts.ts`.
+
+use serde_json::json;
+use tauri::Manager;
+
+use crate::backup::{self, BackupError, BackupInfo, RestoreResult};
+use crate::db::Db;
+use crate::error::CommandError;
+
+/// Writes a backup folder into `destination` on this machine.
+#[tauri::command]
+pub fn backup_create(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+    destination: String,
+) -> Result<BackupInfo, CommandError> {
+    let data_dir = data_dir(&app)?;
+    backup::create_backup(&db, &data_dir, std::path::Path::new(destination.trim()))
+        .map_err(CommandError::from)
+}
+
+/// Restores the backup folder at `path` over the live library.
+///
+/// The previous database and `sources/` tree are kept in a `pre-restore-*`
+/// folder; its path is part of the result so Settings can show it.
+#[tauri::command]
+pub fn backup_restore(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+    path: String,
+) -> Result<RestoreResult, CommandError> {
+    let data_dir = data_dir(&app)?;
+    backup::restore_backup(&db, &data_dir, std::path::Path::new(path.trim()))
+        .map_err(CommandError::from)
+}
+
+/// Lists `researchspace-backup-*` folders inside the app data directory,
+/// newest first.
+#[tauri::command]
+pub fn backup_list(app: tauri::AppHandle) -> Result<Vec<BackupInfo>, CommandError> {
+    let data_dir = data_dir(&app)?;
+    backup::list_backups(&data_dir).map_err(CommandError::from)
+}
+
+fn data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, CommandError> {
+    app.path().app_data_dir().map_err(|error| {
+        CommandError::internal(format!("Cannot resolve the app data directory: {error}"))
+    })
+}
+
+impl From<BackupError> for CommandError {
+    fn from(error: BackupError) -> Self {
+        match error {
+            // The user can fix these: choose another folder, or pick a backup
+            // this build understands.
+            BackupError::Invalid(message)
+            | BackupError::Corrupt(message)
+            | BackupError::SchemaTooNew(message) => CommandError::validation(message),
+            BackupError::NotFound(message) => CommandError::not_found(message),
+            // I/O and database failures reach the user as a generic message;
+            // the operating-system text stays in developer details.
+            BackupError::Io(source) => CommandError::internal(
+                "The backup could not be written or read. Check the folder and disk space.",
+            )
+            .with_details(json!({ "reason": source.to_string() })),
+            BackupError::Db(source) => {
+                CommandError::internal("The library database could not be prepared for the backup.")
+                    .with_details(json!({ "reason": source.to_string() }))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ErrorCode;
+
+    #[test]
+    fn maps_backup_failures_to_the_documented_command_codes() {
+        let invalid = CommandError::from(BackupError::Invalid("relative".to_string()));
+        assert_eq!(invalid.code, ErrorCode::Validation);
+
+        let corrupt = CommandError::from(BackupError::Corrupt("no database".to_string()));
+        assert_eq!(corrupt.code, ErrorCode::Validation);
+
+        let newer = CommandError::from(BackupError::SchemaTooNew("v99".to_string()));
+        assert_eq!(newer.code, ErrorCode::Validation);
+
+        let missing = CommandError::from(BackupError::NotFound("absent".to_string()));
+        assert_eq!(missing.code, ErrorCode::NotFound);
+
+        let io = CommandError::from(BackupError::Io(std::io::Error::other("denied")));
+        assert_eq!(io.code, ErrorCode::Internal);
+        assert!(
+            io.details.is_some(),
+            "the operating-system reason is kept as details"
+        );
+
+        let database = CommandError::from(BackupError::Db(crate::db::DbError::Lock));
+        assert_eq!(database.code, ErrorCode::Internal);
+    }
+}

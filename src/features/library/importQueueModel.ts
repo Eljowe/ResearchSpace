@@ -18,6 +18,16 @@ import { ABSOLUTE_PATH_PATTERN } from '../../services/contracts';
 /** Where one job stands. `linked` is reserved for second-file linking. */
 export type ImportJobStatus = 'queued' | 'working' | 'imported' | 'duplicate' | 'linked' | 'failed';
 
+/**
+ * Why a successful import still needs a warning chip. `scanned` is the M6-01
+ * low-text verdict: the PDF has too little text for search, anchors, or briefs,
+ * and v1 does not OCR.
+ */
+export type ImportWarning = 'scanned';
+
+/** The chip text for a warned job; shared by the dialog and its tests. */
+export const WARNED_LABEL = 'likely scanned - OCR is not supported yet';
+
 /** One row in the import queue. */
 export interface ImportJob {
   /** Deterministic within one plan: index plus a hash of the value. */
@@ -32,6 +42,8 @@ export interface ImportJob {
   sourceId?: string;
   /** The `CommandError` code of a failure, for the row's message and Retry. */
   errorCode?: string;
+  /** Set when the import succeeded but deserves the warning chip. */
+  warning?: ImportWarning;
 }
 
 /** One thing to queue: a path and/or a label and size. */
@@ -47,6 +59,7 @@ export type QueueEvent =
   | { type: 'imported'; jobId: string; sourceId: string }
   | { type: 'duplicate'; jobId: string; sourceId: string }
   | { type: 'linked'; jobId: string; sourceId: string }
+  | { type: 'warned'; jobId: string; reason: ImportWarning }
   | { type: 'failed'; jobId: string; errorCode: string }
   | { type: 'retry'; jobId: string }
   | { type: 'cancel' };
@@ -157,6 +170,8 @@ function withFailure(job: ImportJob, errorCode: string): ImportJob {
  *
  * - `start` only enters `working` when nothing else is working (max 1).
  * - `imported`/`duplicate`/`linked`/`failed` only apply to a `working` job.
+ * - `warned` adds the warning chip to an `imported` job; a duplicate is not
+ *   re-checked, and the reason is cleared by any later transition.
  * - `retry` moves a `failed` job back to `queued`, clearing the error.
  * - `cancel` drops every `queued` job and leaves completed and working rows.
  */
@@ -184,6 +199,14 @@ export function reduceQueue(jobs: readonly ImportJob[], event: QueueEvent): Impo
       if (index === -1) return [...jobs];
       return jobs.map((job, position) =>
         position === index ? withFailure(job, event.errorCode) : job,
+      );
+    }
+
+    case 'warned': {
+      const index = jobs.findIndex((job) => job.id === event.jobId && job.status === 'imported');
+      if (index === -1) return [...jobs];
+      return jobs.map((job, position) =>
+        position === index ? { ...job, warning: event.reason } : job,
       );
     }
 
@@ -293,6 +316,16 @@ const FAILURE_LABELS: Readonly<Record<string, string>> = {
 export function failureLabel(errorCode: string | undefined): string {
   if (errorCode === undefined) return 'Import failed';
   return FAILURE_LABELS[errorCode] ?? errorCode;
+}
+
+/** True when a successful job carries the scanned-PDF warning chip. */
+export function isWarned(job: ImportJob): boolean {
+  return job.warning !== undefined;
+}
+
+/** The chip text for a warned job. */
+export function warningLabel(warning: ImportWarning): string {
+  return warning === 'scanned' ? WARNED_LABEL : warning;
 }
 
 const STATUS_LABELS: Readonly<Record<ImportJobStatus, string>> = {

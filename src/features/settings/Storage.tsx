@@ -1,0 +1,364 @@
+/**
+ * Backup and restore panel (TASKS M6-03, UX 12 "Storage").
+ *
+ * A backup is a plain folder: `researchspace.db` + `sources/` + `backup.json`.
+ * This panel writes one into a folder the user picks, lists the backups this
+ * machine already holds, and restores one behind a confirmation that names the
+ * `pre-restore-*` safety copy kept before the live library is replaced.
+ *
+ * In a browser there is no app data directory, so the panel states that backups
+ * need the desktop app instead of showing a failed request (`BackupNeedsDesktopError`).
+ */
+
+import { useCallback, useEffect, useId, useState, type FormEvent, type JSX } from 'react';
+import {
+  BackupNeedsDesktopError,
+  BACKUP_NEEDS_DESKTOP_MESSAGE,
+  createBackup,
+  listBackups,
+  restoreBackup,
+} from '../../services/backup';
+import type { BackupInfo, RestoreResult } from '../../services/contracts';
+import { isTauriRuntime } from '../../services/ipc';
+
+type ListState =
+  | { status: 'loading' }
+  | { status: 'ready'; backups: BackupInfo[] }
+  | { status: 'failed'; message: string };
+
+type Activity = 'create' | 'restore';
+
+type LastResult =
+  { kind: 'created'; info: BackupInfo } | { kind: 'restored'; result: RestoreResult };
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error && error.message.length > 0) return error.message;
+  return 'The backup operation failed.';
+}
+
+/** `1.4 MB` style; MySQLite pages and source PDFs are the only content. */
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+/** ISO-8601 in, local, human-readable date out; an unparseable value passes through. */
+function formatWhen(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString();
+}
+
+export default function Storage(): JSX.Element {
+  const desktop = isTauriRuntime();
+  const baseId = useId();
+  const destinationId = `${baseId}-destination`;
+  const confirmTitleId = `${baseId}-restore-confirm`;
+
+  const [state, setState] = useState<ListState>(() =>
+    isTauriRuntime() ? { status: 'loading' } : { status: 'ready', backups: [] },
+  );
+  const [destination, setDestination] = useState('');
+  const [activity, setActivity] = useState<Activity | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [lastResult, setLastResult] = useState<LastResult | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<BackupInfo | null>(null);
+
+  const load = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    setState({ status: 'loading' });
+    try {
+      setState({ status: 'ready', backups: await listBackups() });
+    } catch (failure) {
+      setState({ status: 'failed', message: errorMessage(failure) });
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleCreate = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    const target = destination.trim();
+    if (target.length === 0 || activity !== null) return;
+
+    setActivity('create');
+    setError(null);
+    setLastResult(null);
+    setPendingRestore(null);
+    try {
+      const info = await createBackup(target);
+      setLastResult({ kind: 'created', info });
+      setDestination('');
+      await load();
+    } catch (failure) {
+      setError(
+        failure instanceof BackupNeedsDesktopError
+          ? BACKUP_NEEDS_DESKTOP_MESSAGE
+          : errorMessage(failure),
+      );
+    } finally {
+      setActivity(null);
+    }
+  };
+
+  const handleRestore = async (backup: BackupInfo): Promise<void> => {
+    if (activity !== null) return;
+
+    setActivity('restore');
+    setError(null);
+    setLastResult(null);
+    try {
+      const result = await restoreBackup(backup.path);
+      setLastResult({ kind: 'restored', result });
+      setPendingRestore(null);
+      await load();
+    } catch (failure) {
+      setError(
+        failure instanceof BackupNeedsDesktopError
+          ? BACKUP_NEEDS_DESKTOP_MESSAGE
+          : errorMessage(failure),
+      );
+    } finally {
+      setActivity(null);
+    }
+  };
+
+  return (
+    <div className="settings" style={{ marginTop: 14 }}>
+      <section className="card settings__card" aria-labelledby={`${baseId}-heading`}>
+        <h2 className="settings__card-title" id={`${baseId}-heading`}>
+          Storage and backups
+        </h2>
+        <p className="settings__card-sub">
+          Copy the library database and the sources folder into a folder you choose, then restore it
+          later from there.
+        </p>
+
+        {!desktop ? (
+          <p className="field__hint" role="status">
+            {BACKUP_NEEDS_DESKTOP_MESSAGE}
+          </p>
+        ) : null}
+
+        {desktop ? (
+          <form onSubmit={(event) => void handleCreate(event)} style={{ marginTop: 12 }}>
+            <div className="field">
+              <label className="field__label" htmlFor={destinationId}>
+                Backup folder
+              </label>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  id={destinationId}
+                  className="input"
+                  style={{ flex: 1, minWidth: 220 }}
+                  value={destination}
+                  onChange={(event) => setDestination(event.target.value)}
+                  placeholder="D:\\researchSpace-backups"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={activity !== null}
+                />
+                <button
+                  type="submit"
+                  className="btn btn--primary btn--sm"
+                  disabled={activity !== null || destination.trim().length === 0}
+                >
+                  {activity === 'create' ? 'Creating…' : 'Create backup'}
+                </button>
+              </div>
+              <span className="field__hint">
+                An absolute folder path. The backup is a folder named{' '}
+                <span className="mono">researchspace-backup-…</span> containing{' '}
+                <span className="mono">researchspace.db</span>,{' '}
+                <span className="mono">sources/</span> and <span className="mono">backup.json</span>
+                .
+              </span>
+            </div>
+          </form>
+        ) : null}
+
+        {error !== null ? (
+          <div role="alert" style={{ marginTop: 12 }}>
+            <p className="field__hint" style={{ color: 'var(--danger)' }}>
+              {error}
+            </p>
+          </div>
+        ) : null}
+
+        {lastResult !== null ? (
+          <div role="status" style={{ marginTop: 12 }}>
+            {lastResult.kind === 'created' ? (
+              <p className="field__hint" style={{ color: 'var(--accent-strong)' }}>
+                Backup written to <span className="mono">{lastResult.info.path}</span> ·{' '}
+                {formatSize(lastResult.info.bytes)} · {lastResult.info.sources}{' '}
+                {lastResult.info.sources === 1 ? 'source' : 'sources'}.
+              </p>
+            ) : (
+              <p className="field__hint" style={{ color: 'var(--accent-strong)' }}>
+                Restored {lastResult.result.sources}{' '}
+                {lastResult.result.sources === 1 ? 'source' : 'sources'} from{' '}
+                <span className="mono">{lastResult.result.restoredFrom}</span>. The replaced library
+                is kept at <span className="mono">{lastResult.result.preRestorePath}</span>.
+              </p>
+            )}
+          </div>
+        ) : null}
+
+        {desktop ? (
+          <div style={{ marginTop: 18 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <h3 className="settings__card-title" style={{ fontSize: 14 }}>
+                Backups on this machine
+              </h3>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={() => void load()}
+                disabled={activity !== null || state.status === 'loading'}
+              >
+                Refresh
+              </button>
+            </div>
+
+            {state.status === 'loading' ? (
+              <p className="key-meta" role="status">
+                Looking for backups…
+              </p>
+            ) : null}
+
+            {state.status === 'failed' ? (
+              <div role="alert" style={{ marginTop: 8 }}>
+                <p className="field__hint">{state.message}</p>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  style={{ marginTop: 8 }}
+                  onClick={() => void load()}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
+
+            {state.status === 'ready' && state.backups.length === 0 ? (
+              <p className="key-meta">
+                No backups yet. Choose a folder above and create the first one.
+              </p>
+            ) : null}
+
+            {state.status === 'ready' && state.backups.length > 0 ? (
+              <ul
+                style={{
+                  listStyle: 'none',
+                  margin: '8px 0 0',
+                  padding: 0,
+                  display: 'grid',
+                  gap: 8,
+                }}
+              >
+                {state.backups.map((backup) => (
+                  <li
+                    key={backup.path}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'minmax(0, 1fr) auto',
+                      alignItems: 'start',
+                      gap: 10,
+                      padding: '8px 10px',
+                      border: '1px solid var(--line)',
+                      borderRadius: 'var(--radius-md)',
+                      background: 'var(--panel-2)',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <p
+                        className="mono"
+                        style={{
+                          margin: 0,
+                          fontSize: 12,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                        title={backup.path}
+                      >
+                        {backup.path}
+                      </p>
+                      <p className="field__hint" style={{ margin: 0 }}>
+                        {formatWhen(backup.createdAt)} · {formatSize(backup.bytes)} ·{' '}
+                        {backup.sources} {backup.sources === 1 ? 'source' : 'sources'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      onClick={() => setPendingRestore(backup)}
+                      disabled={activity !== null}
+                    >
+                      Restore…
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
+
+        {pendingRestore !== null ? (
+          <div
+            role="alertdialog"
+            aria-labelledby={confirmTitleId}
+            style={{
+              marginTop: 14,
+              padding: '10px 12px',
+              border: '1px solid var(--warning)',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--panel-2)',
+            }}
+          >
+            <p id={confirmTitleId} style={{ margin: 0, fontWeight: 600 }}>
+              Restore this backup?
+            </p>
+            <p className="field__hint" style={{ marginTop: 6 }}>
+              <span className="mono">{pendingRestore.path}</span> replaces the current database and
+              sources folder. Nothing is replaced until it has been read and checked. Before the
+              swap, a safety copy of the current library is kept in a{' '}
+              <span className="mono">pre-restore-…</span> folder in the app data directory; its
+              exact path is shown when the restore finishes.
+            </p>
+            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                onClick={() => void handleRestore(pendingRestore)}
+                disabled={activity !== null}
+              >
+                {activity === 'restore' ? 'Restoring…' : 'Restore and keep a safety copy'}
+              </button>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={() => setPendingRestore(null)}
+                disabled={activity !== null}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
+}

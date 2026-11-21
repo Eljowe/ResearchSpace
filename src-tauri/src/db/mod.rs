@@ -50,8 +50,12 @@ pub enum DbError {
 /// One mutex-guarded connection is enough for a single-user desktop app and
 /// keeps WAL writers serialised without a pool. Long work belongs in jobs, not
 /// in a held lock.
+///
+/// The connection is optional so a restore can close it, swap the database file
+/// (Windows refuses to rename a file SQLite still holds open), and reopen the
+/// restored file. Every other command keeps using [`Db::with_connection`].
 pub struct Db {
-    connection: Mutex<Connection>,
+    connection: Mutex<Option<Connection>>,
     path: PathBuf,
 }
 
@@ -76,7 +80,7 @@ impl Db {
         migrate::apply(&mut connection, &path, migrations)?;
 
         Ok(Self {
-            connection: Mutex::new(connection),
+            connection: Mutex::new(Some(connection)),
             path,
         })
     }
@@ -87,12 +91,61 @@ impl Db {
     }
 
     /// Runs `query` against the connection. The guard is released on return.
+    ///
+    /// Returns [`DbError::Lock`] while a restore holds the database closed.
     pub fn with_connection<T>(
         &self,
         query: impl FnOnce(&Connection) -> Result<T, DbError>,
     ) -> Result<T, DbError> {
-        let connection = self.connection.lock().map_err(|_| DbError::Lock)?;
-        query(&connection)
+        let guard = self.connection.lock().map_err(|_| DbError::Lock)?;
+        let Some(connection) = guard.as_ref() else {
+            return Err(DbError::Lock);
+        };
+        query(connection)
+    }
+
+    /// Flushes the WAL into the database file.
+    ///
+    /// A backup copies the database file, so every committed page must already be
+    /// inside it; `TRUNCATE` also leaves the `-wal` file empty instead of merely
+    /// checkpointed. Fails while the database is closed.
+    pub fn checkpoint(&self) -> Result<(), DbError> {
+        self.with_connection(|connection| {
+            connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+            Ok(())
+        })
+    }
+
+    /// Closes the connection, releasing its file handles.
+    ///
+    /// Used only by restore, which cannot rename an open database on Windows.
+    /// Other commands fail with [`DbError::Lock`] until [`Db::reopen`] runs.
+    pub fn close(&self) -> Result<(), DbError> {
+        let mut guard = self.connection.lock().map_err(|_| DbError::Lock)?;
+        // Dropping the connection checkpoints and closes the file.
+        guard.take();
+        Ok(())
+    }
+
+    /// Reopens the database file at [`Db::path`] and migrates it.
+    ///
+    /// A restored backup may be older than this build, so the normal forward
+    /// migrations run here; a backup from a newer build is refused.
+    pub fn reopen(&self) -> Result<MigrationReport, DbError> {
+        let mut guard = self.connection.lock().map_err(|_| DbError::Lock)?;
+        if guard.is_some() {
+            return Err(DbError::Config(
+                "the database is already open; close it before reopening".to_string(),
+            ));
+        }
+
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut connection = connection::open(&self.path)?;
+        let report = migrate::apply(&mut connection, &self.path, MIGRATIONS)?;
+        *guard = Some(connection);
+        Ok(report)
     }
 
     /// Highest applied migration, read from `PRAGMA user_version`.

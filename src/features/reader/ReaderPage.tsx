@@ -34,6 +34,7 @@ import type { BriefUsage } from '../../services/llm/brief';
 import { backlinksForSource, getNoteRef } from '../../services/noteRefs';
 import type { BacklinkRowRecord, NoteRefRecord } from '../../services/contracts';
 import { extractPaper } from '../../services/pdf/extract';
+import { densityFromCounts, isLikelyScanned } from '../../services/pdf/diagnostics';
 import { isTauriRuntime } from '../../services/ipc';
 import { getKeyStatus, getLlmSettings } from '../../services/settings';
 import {
@@ -494,6 +495,21 @@ export default function ReaderPage() {
     }
     const items = pdfState.extraction.layout.items.length;
     return `${pages} pages · ${items} items · ${pdfState.sections.length} sections detected`;
+  }, [pdfState]);
+
+  /**
+   * M6-01 density verdict for the open document. Computed from the extraction
+   * the reader already has; the threshold is the shared one in
+   * `services/pdf/diagnostics`.
+   */
+  const density = useMemo(() => {
+    if (pdfState.status !== 'ready' || pdfState.extraction === null) return null;
+    const { docText, pages, layout } = pdfState.extraction;
+    return densityFromCounts({
+      pages: layout.pageCount,
+      textPages: pages.filter((range) => range.charEnd > range.charStart).length,
+      totalChars: docText.length,
+    });
   }, [pdfState]);
 
   /* ----------------------------------------------------- brief generation */
@@ -1138,6 +1154,14 @@ export default function ReaderPage() {
                 {pdfState.extractionError !== null ? (
                   <p className="reader-pane-state--error field__hint brief-status__error">
                     Text extraction failed: {pdfState.extractionError}
+                  </p>
+                ) : null}
+                {density !== null && isLikelyScanned(density) ? (
+                  <p className="field__hint brief-status__error" role="status">
+                    <strong>E_PDF_NO_TEXT</strong> · Likely scanned: this PDF has{' '}
+                    {density.totalChars} characters over {density.pages} pages, under the{' '}
+                    {density.threshold} characters per page this build needs. Search, anchors and
+                    briefs need a text layer, and OCR is not supported yet.
                   </p>
                 ) : null}
               </div>
