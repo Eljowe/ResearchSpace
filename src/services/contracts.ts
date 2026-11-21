@@ -337,7 +337,9 @@ export type LibrarySortOrder = z.infer<typeof librarySortOrderSchema>;
 
 /**
  * `sources_list` payload. Every filter is optional and they compose; an absent
- * filter means "all". Defaults match the library's initial view (newest first).
+ * filter means "all". `projectId` narrows the list to a project's members; an
+ * unknown id yields an empty list, not an error. Defaults match the library's
+ * initial view (newest first).
  */
 export const sourcesListPayloadSchema = z.object({
   sort: librarySortSchema.default('added'),
@@ -345,6 +347,7 @@ export const sourcesListPayloadSchema = z.object({
   readingStatus: readingStatusSchema.optional(),
   collectionId: z.string().trim().min(1).optional(),
   tag: z.string().trim().min(1).optional(),
+  projectId: z.string().trim().min(1).optional(),
 });
 
 export type SourcesListPayload = z.infer<typeof sourcesListPayloadSchema>;
@@ -394,13 +397,16 @@ export type SourceReadingStatusResult = z.infer<typeof sourceReadingStatusResult
 
 /**
  * Search contracts; mirror `SearchHit` in `src-tauri/src/db/search.rs` and the
- * `search_all` command. `score` is `bm25`: lower is more relevant.
+ * `search_all` command. `score` is `bm25`: lower is more relevant. `projectId`
+ * scopes the hits: paper hits must be members, and a note hit is either unfiled
+ * or filed under the same project.
  */
 export const SEARCH_KINDS = ['source', 'note'] as const;
 
 export const searchAllPayloadSchema = z.object({
   query: z.string(),
   limit: z.number().int().min(1).max(50).optional(),
+  projectId: z.string().trim().min(1).optional(),
 });
 
 export type SearchAllPayload = z.infer<typeof searchAllPayloadSchema>;
@@ -517,6 +523,16 @@ export type NoteRecord = z.infer<typeof noteSchema>;
 export const notesListResultSchema = z.object({ notes: z.array(noteSchema) });
 
 export type NotesListResult = z.infer<typeof notesListResultSchema>;
+
+/**
+ * `notes_list` payload. `projectId` scopes the list: unfiled notes appear under
+ * every project, and a set project adds only the notes filed under it.
+ */
+export const notesListPayloadSchema = z.object({
+  projectId: z.string().trim().min(1).optional(),
+});
+
+export type NotesListPayload = z.infer<typeof notesListPayloadSchema>;
 
 /** `notes_get` payload. */
 export const notesGetPayloadSchema = z.object({ id: z.string().trim().min(1) });
@@ -892,6 +908,17 @@ export const collectionsListResultSchema = z.object({
 
 export type CollectionsListResult = z.infer<typeof collectionsListResultSchema>;
 
+/**
+ * `collections_list` payload. `projectId` scopes the tree: unfiled collections
+ * (including the built-in All papers / Starred / Read later rows) appear under
+ * every project, and a set project adds only the collections filed under it.
+ */
+export const collectionsListPayloadSchema = z.object({
+  projectId: z.string().trim().min(1).optional(),
+});
+
+export type CollectionsListPayload = z.infer<typeof collectionsListPayloadSchema>;
+
 /** `collections_create` payload: a root when `parentId` is null. */
 export const collectionCreatePayloadSchema = z.object({
   name: collectionNameSchema,
@@ -970,6 +997,124 @@ export const collectionMembersResultSchema = z.object({
 });
 
 export type CollectionMembersResult = z.infer<typeof collectionMembersResultSchema>;
+
+/**
+ * Project contracts (TASKS M7-01); mirror `ProjectRow`, `ProjectMembership`,
+ * `ProjectSourceRemoval` and the commands in
+ * `src-tauri/src/{db,commands}/projects.rs`.
+ *
+ * A project scopes the library, notes, collections and board without copying a
+ * paper: membership is a join row, so one paper may sit in several projects.
+ * `archivedAt` is set while the project is archived; the row, its memberships
+ * and its scoped notes stay, and only the default switcher list hides it.
+ * Deleting a project is not offered in v1.
+ *
+ * A NULL `project_id` on a note, collection or board node means "visible in
+ * every project"; the list payloads below carry the optional scope.
+ */
+
+/** Longest accepted project name; mirrors `PROJECT_NAME_MAX_LENGTH` in Rust. */
+export const PROJECT_NAME_MAX_LENGTH = 120;
+
+const projectNameSchema = z.string().trim().min(1).max(PROJECT_NAME_MAX_LENGTH);
+
+/** One project plus its live membership count. */
+export const projectSchema = z.object({
+  id: z.string().min(1),
+  name: projectNameSchema,
+  sourceCount: z.number().int().min(0),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+  archivedAt: z.string().min(1).nullable(),
+});
+
+export type ProjectRecord = z.infer<typeof projectSchema>;
+
+/** `projects_list` payload; archived projects are hidden unless asked for. */
+export const projectsListPayloadSchema = z.object({
+  includeArchived: z.boolean().optional(),
+});
+
+export type ProjectsListPayload = z.infer<typeof projectsListPayloadSchema>;
+
+/** `projects_list` response, in case-insensitive name order. */
+export const projectsListResultSchema = z.object({ projects: z.array(projectSchema) });
+
+export type ProjectsListResult = z.infer<typeof projectsListResultSchema>;
+
+/** `projects_create` payload. */
+export const projectCreatePayloadSchema = z.object({ name: projectNameSchema });
+
+export type ProjectCreatePayload = z.infer<typeof projectCreatePayloadSchema>;
+
+/** `projects_rename` payload. */
+export const projectRenamePayloadSchema = z.object({
+  id: z.string().trim().min(1),
+  name: projectNameSchema,
+});
+
+export type ProjectRenamePayload = z.infer<typeof projectRenamePayloadSchema>;
+
+/** `projects_archive` / `projects_unarchive` payload. */
+export const projectArchivePayloadSchema = z.object({
+  id: z.string().trim().min(1),
+});
+
+export type ProjectArchivePayload = z.infer<typeof projectArchivePayloadSchema>;
+
+/**
+ * `projects_create` / `projects_rename` / `projects_archive` /
+ * `projects_unarchive` response.
+ */
+export const projectResultSchema = z.object({ project: projectSchema });
+
+export type ProjectResult = z.infer<typeof projectResultSchema>;
+
+/** `project_sources_add` / `project_sources_remove` payload. */
+export const projectSourcePayloadSchema = z.object({
+  projectId: z.string().trim().min(1),
+  sourceId: z.string().trim().min(1),
+});
+
+export type ProjectSourcePayload = z.infer<typeof projectSourcePayloadSchema>;
+
+/**
+ * `project_sources_add` response. `added` is false when the paper was already a
+ * member, which the UI reports as "Already in project" instead of duplicating.
+ */
+export const projectMembershipSchema = z.object({
+  projectId: z.string().min(1),
+  sourceId: z.string().min(1),
+  added: z.boolean(),
+  sourceCount: z.number().int().min(0),
+});
+
+export type ProjectMembership = z.infer<typeof projectMembershipSchema>;
+
+/** `project_sources_remove` response; an absent membership is `removed: false`. */
+export const projectSourceRemovalSchema = z.object({
+  projectId: z.string().min(1),
+  sourceId: z.string().min(1),
+  removed: z.boolean(),
+  sourceCount: z.number().int().min(0),
+});
+
+export type ProjectSourceRemoval = z.infer<typeof projectSourceRemovalSchema>;
+
+/** `project_sources_list` payload. */
+export const projectSourcesListPayloadSchema = z.object({
+  projectId: z.string().trim().min(1),
+});
+
+export type ProjectSourcesListPayload = z.infer<typeof projectSourcesListPayloadSchema>;
+
+/** `project_sources_list` response: live source ids in the order they joined. */
+export const projectSourcesResultSchema = z.object({
+  projectId: z.string().min(1),
+  sourceIds: z.array(z.string().min(1)),
+});
+
+export type ProjectSourcesResult = z.infer<typeof projectSourcesResultSchema>;
 
 /**
  * Brief persistence contracts (TASKS M2-08/M2-09); mirror `BriefRecord`,
@@ -1255,6 +1400,14 @@ export const commandResultSchemas = {
   brief_save: briefResultSchema,
   brief_get: briefGetResultSchema,
   briefs_list: briefsListResultSchema,
+  projects_list: projectsListResultSchema,
+  projects_create: projectResultSchema,
+  projects_rename: projectResultSchema,
+  projects_archive: projectResultSchema,
+  projects_unarchive: projectResultSchema,
+  project_sources_add: projectMembershipSchema,
+  project_sources_remove: projectSourceRemovalSchema,
+  project_sources_list: projectSourcesResultSchema,
   llm_key_set: llmKeyStatusSchema,
   llm_key_status: llmKeyStatusSchema,
   llm_key_delete: llmKeyStatusSchema,

@@ -15,6 +15,7 @@ pub mod merge;
 pub mod metadata;
 pub mod note_refs;
 pub mod notes;
+pub mod projects;
 pub mod search;
 pub mod secrets;
 pub mod sources;
@@ -46,6 +47,11 @@ pub use note_refs::{
     BacklinksResult, NoteRefResult, NoteRefsListResult,
 };
 pub use notes::{notes_create, notes_delete, notes_get, notes_list, notes_update};
+pub use projects::{
+    project_sources_add, project_sources_list, project_sources_remove, projects_archive,
+    projects_create, projects_list, projects_rename, projects_unarchive, ProjectResult,
+    ProjectSourcesResult, ProjectsListResult,
+};
 pub use search::{search_all, SearchResult};
 pub use secrets::{
     llm_key_delete, llm_key_set, llm_key_status, llm_settings_get, llm_settings_set,

@@ -14,6 +14,7 @@ pub mod merge;
 pub mod migrate;
 pub mod note_refs;
 pub mod notes;
+pub mod projects;
 pub mod search;
 pub mod settings;
 pub mod sources;
@@ -183,6 +184,8 @@ mod tests {
         "board_edges",
         "jobs",
         "settings",
+        "projects",
+        "project_sources",
         "source_fts",
         "note_fts",
     ];
@@ -231,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn records_migration_one_and_sets_user_version() {
+    fn records_every_migration_and_sets_user_version() {
         let temp = TempDir::new("db-version");
         let db = Db::open(temp.join(DB_FILE_NAME)).expect("the database should open");
 
@@ -248,11 +251,14 @@ mod tests {
             })
             .expect("schema_migrations should be readable");
 
-        assert_eq!(rows, vec![(1, "init".to_string())]);
+        assert_eq!(
+            rows,
+            vec![(1, "init".to_string()), (2, "projects".to_string())]
+        );
         assert_eq!(
             db.schema_version()
                 .expect("user_version should be readable"),
-            1
+            2
         );
     }
 
@@ -290,9 +296,9 @@ mod tests {
             })
             .expect("schema_migrations should be readable");
 
-        assert_eq!(count, 1);
+        assert_eq!(count, 2);
         assert_eq!(applied_at, applied_at_after);
-        assert_eq!(second.schema_version().expect("user_version"), 1);
+        assert_eq!(second.schema_version().expect("user_version"), 2);
     }
 
     #[test]

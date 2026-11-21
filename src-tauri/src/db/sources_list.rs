@@ -153,9 +153,11 @@ fn raw_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawSourceListRow> {
 
 /// Live sources, filtered and sorted for the library table.
 ///
-/// `reading_status`, `collection_id`, and `tag` are optional and compose; a
-/// blank `tag` never matches anything, matching the case-insensitive exact tag
-/// filter used by `db::tags`.
+/// `reading_status`, `collection_id`, `tag`, and `project_id` are optional and
+/// compose; a blank `tag` never matches anything, matching the case-insensitive
+/// exact tag filter used by `db::tags`. `project_id` narrows the list to the
+/// project's members through `project_sources`; an id no project owns matches
+/// nothing, which the command treats as an empty list rather than an error.
 pub fn list_sources(
     connection: &Connection,
     sort: SourceSort,
@@ -163,6 +165,7 @@ pub fn list_sources(
     reading_status: Option<ReadingStatus>,
     collection_id: Option<&str>,
     tag: Option<&str>,
+    project_id: Option<&str>,
 ) -> Result<Vec<SourceListRow>, DbError> {
     let order_sql = order.sql();
     let order_clause = match sort {
@@ -191,6 +194,12 @@ pub fn list_sources(
                  WHERE value = :tag COLLATE NOCASE
               )
             )
+            AND (
+              :project_id IS NULL OR EXISTS (
+                SELECT 1 FROM project_sources ps
+                 WHERE ps.project_id = :project_id AND ps.source_id = s.id
+              )
+            )
           ORDER BY {order_clause}"
     );
 
@@ -201,6 +210,7 @@ pub fn list_sources(
                 ":reading_status": reading_status.map(ReadingStatus::as_str),
                 ":collection_id": collection_id,
                 ":tag": tag,
+                ":project_id": project_id,
             },
             raw_from_row,
         )?
@@ -380,8 +390,20 @@ mod tests {
         collection: Option<&str>,
         tag: Option<&str>,
     ) -> Vec<SourceListRow> {
+        list_scoped(db, sort, order, status, collection, tag, None)
+    }
+
+    fn list_scoped(
+        db: &Db,
+        sort: SourceSort,
+        order: SortOrder,
+        status: Option<ReadingStatus>,
+        collection: Option<&str>,
+        tag: Option<&str>,
+        project: Option<&str>,
+    ) -> Vec<SourceListRow> {
         db.with_connection(|connection| {
-            list_sources(connection, sort, order, status, collection, tag)
+            list_sources(connection, sort, order, status, collection, tag, project)
         })
         .expect("the list query should run")
     }
@@ -564,6 +586,148 @@ mod tests {
             Some("ml"),
         );
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn filters_to_project_members_and_composes_with_the_other_filters() {
+        let (_temp, db) = open("sources-list-project");
+        insert_source(
+            &db,
+            "src-1",
+            "One",
+            Some(2020),
+            "2026-01-01T00:00:00.000Z",
+            "unread",
+            &["ML"],
+        );
+        insert_source(
+            &db,
+            "src-2",
+            "Two",
+            Some(2021),
+            "2026-01-02T00:00:00.000Z",
+            "read",
+            &["ml"],
+        );
+        insert_source(
+            &db,
+            "src-3",
+            "Three",
+            Some(2022),
+            "2026-01-03T00:00:00.000Z",
+            "read",
+            &["methods"],
+        );
+        db.with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO projects (id, name) VALUES ('prj-1', 'Thesis')",
+                [],
+            )?;
+            connection.execute(
+                "INSERT INTO projects (id, name) VALUES ('prj-2', 'Grant')",
+                [],
+            )?;
+            connection.execute(
+                "INSERT INTO project_sources (project_id, source_id) VALUES ('prj-1', 'src-1')",
+                [],
+            )?;
+            connection.execute(
+                "INSERT INTO project_sources (project_id, source_id) VALUES ('prj-2', 'src-1')",
+                [],
+            )?;
+            connection.execute(
+                "INSERT INTO project_sources (project_id, source_id) VALUES ('prj-1', 'src-2')",
+                [],
+            )?;
+            connection.execute(
+                "INSERT INTO project_sources (project_id, source_id) VALUES ('prj-2', 'src-3')",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("the project rows should insert");
+
+        let thesis = list_scoped(
+            &db,
+            SourceSort::Added,
+            SortOrder::Asc,
+            None,
+            None,
+            None,
+            Some("prj-1"),
+        );
+        assert_eq!(ids(&thesis), vec!["src-1", "src-2"]);
+
+        let grant = list_scoped(
+            &db,
+            SourceSort::Added,
+            SortOrder::Asc,
+            None,
+            None,
+            None,
+            Some("prj-2"),
+        );
+        assert_eq!(
+            ids(&grant),
+            vec!["src-1", "src-3"],
+            "a paper may be in two projects"
+        );
+
+        // Composition: project + status + tag in any combination is the same
+        // rows as applying each filter separately.
+        let composed = list_scoped(
+            &db,
+            SourceSort::Added,
+            SortOrder::Asc,
+            Some(ReadingStatus::Read),
+            None,
+            Some("ml"),
+            Some("prj-1"),
+        );
+        assert_eq!(ids(&composed), vec!["src-2"]);
+
+        // Absent id is the pre-projects behaviour; an unknown id is empty.
+        assert_eq!(
+            ids(&list(
+                &db,
+                SourceSort::Added,
+                SortOrder::Asc,
+                None,
+                None,
+                None
+            )),
+            vec!["src-1", "src-2", "src-3"]
+        );
+        assert!(list_scoped(
+            &db,
+            SourceSort::Added,
+            SortOrder::Asc,
+            None,
+            None,
+            None,
+            Some("missing")
+        )
+        .is_empty());
+
+        // A soft-deleted member disappears; the membership row may remain.
+        db.with_connection(|connection| {
+            connection.execute(
+                "UPDATE sources SET deleted_at = '2026-03-01T00:00:00.000Z' WHERE id = 'src-1'",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("the soft delete should succeed");
+        let after_delete = list_scoped(
+            &db,
+            SourceSort::Added,
+            SortOrder::Asc,
+            None,
+            None,
+            None,
+            Some("prj-1"),
+        );
+        assert_eq!(ids(&after_delete), vec!["src-2"]);
     }
 
     #[test]

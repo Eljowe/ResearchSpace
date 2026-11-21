@@ -105,14 +105,28 @@ fn collection_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CollectionRo
 }
 
 /// Every collection with its membership count, in tree-sibling order.
-pub fn list_collections(connection: &Connection) -> Result<Vec<CollectionRow>, DbError> {
+///
+/// `project_id` scopes the list: unfiled collections (`project_id IS NULL`,
+/// including the built-in All papers / Starred / Read later rows) appear under
+/// every project, and a set project adds only the collections filed under it.
+/// `None` is every collection, the pre-projects behaviour. The filter is a
+/// scope, not an authorisation gate, so an archived project's collections stay
+/// readable.
+pub fn list_collections(
+    connection: &Connection,
+    project_id: Option<&str>,
+) -> Result<Vec<CollectionRow>, DbError> {
     let mut statement = connection.prepare(&format!(
         "SELECT {COLLECTION_COLUMNS}
            FROM collections c
+          WHERE (:project_id IS NULL OR c.project_id IS NULL OR c.project_id = :project_id)
           ORDER BY c.ord, c.name COLLATE NOCASE, c.id"
     ))?;
     let collections = statement
-        .query_map([], collection_from_row)?
+        .query_map(
+            named_params! { ":project_id": project_id },
+            collection_from_row,
+        )?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(collections)
 }
@@ -546,7 +560,11 @@ mod tests {
     }
 
     fn list(db: &Db) -> Vec<CollectionRow> {
-        db.with_connection(list_collections)
+        list_scoped(db, None)
+    }
+
+    fn list_scoped(db: &Db, project: Option<&str>) -> Vec<CollectionRow> {
+        db.with_connection(|connection| list_collections(connection, project))
             .expect("the list should succeed")
     }
 
@@ -899,6 +917,66 @@ mod tests {
                 .expect("the connection should be available"),
             Err(CollectionError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn scopes_the_list_to_unfiled_collections_and_the_selected_project() {
+        let (_temp, db) = open("collections-project");
+        let shared = create(&db, None, "Shared").expect("the unfiled collection");
+        let thesis = create(&db, None, "Thesis reading").expect("the thesis collection");
+        let grant = create(&db, None, "Grant reading").expect("the grant collection");
+
+        db.with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO projects (id, name) VALUES ('prj-1', 'Thesis')",
+                [],
+            )?;
+            connection.execute(
+                "INSERT INTO projects (id, name) VALUES ('prj-2', 'Grant')",
+                [],
+            )?;
+            connection.execute(
+                "UPDATE collections SET project_id = 'prj-1' WHERE id = ?1",
+                params![thesis.id],
+            )?;
+            connection.execute(
+                "UPDATE collections SET project_id = 'prj-2' WHERE id = ?1",
+                params![grant.id],
+            )?;
+            Ok(())
+        })
+        .expect("the project rows should insert");
+
+        assert_eq!(list(&db).len(), 3, "an absent id is every collection");
+
+        let mut thesis_ids = list_scoped(&db, Some("prj-1"))
+            .into_iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>();
+        thesis_ids.sort();
+        let mut expected = vec![shared.id.clone(), thesis.id.clone()];
+        expected.sort();
+        assert_eq!(
+            thesis_ids, expected,
+            "an unfiled collection appears under every project"
+        );
+
+        // An archived project's collections stay readable: scope is a filter.
+        db.with_connection(|connection| {
+            connection.execute(
+                "UPDATE projects SET archived_at = '2026-11-21T10:00:00.000Z' WHERE id = 'prj-1'",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("the archive flag should write");
+        let archived = list_scoped(&db, Some("prj-1"));
+        assert_eq!(archived.len(), 2);
+
+        // An unknown id keeps only the unfiled rows.
+        let unknown = list_scoped(&db, Some("missing"));
+        assert_eq!(unknown.len(), 1);
+        assert_eq!(unknown[0].id, shared.id);
     }
 
     #[test]

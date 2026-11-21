@@ -688,12 +688,12 @@ mod tests {
         assert_eq!(env.title(), "Original title");
         assert_eq!(env.pdf(), b"%PDF-1.7 original bytes");
         assert_eq!(result.sources, 1);
-        assert_eq!(result.schema_version, 1);
+        assert_eq!(result.schema_version, 2);
         assert_eq!(
             env.db
                 .schema_version()
                 .expect("the restored database is open"),
-            1
+            2
         );
         let safety = PathBuf::from(&result.pre_restore_path);
         assert!(safety.is_dir(), "the pre-restore folder must be kept");

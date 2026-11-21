@@ -23,11 +23,18 @@ pub struct Migration {
 }
 
 /// Every migration this build knows, in the order they must be applied.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "init",
-    sql: include_str!("../../migrations/0001_init.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "init",
+        sql: include_str!("../../migrations/0001_init.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "projects",
+        sql: include_str!("../../migrations/0002_projects.sql"),
+    },
+];
 
 /// What a migration run did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,8 +193,9 @@ mod tests {
 
     const UPGRADE_MIGRATIONS: &[Migration] = &[
         MIGRATIONS[0],
+        MIGRATIONS[1],
         Migration {
-            version: 2,
+            version: 3,
             name: "add_note_pins",
             sql: "CREATE TABLE note_pins (id TEXT PRIMARY KEY);",
         },
@@ -248,7 +256,7 @@ mod tests {
             Err(error) => error,
         };
         match error {
-            DbError::FutureSchema(message) => assert!(message.contains('2')),
+            DbError::FutureSchema(message) => assert!(message.contains('3')),
             other => panic!("unexpected error: {other}"),
         }
     }
@@ -265,9 +273,9 @@ mod tests {
             UPGRADE_MIGRATIONS,
         )
         .expect("the upgrade should work");
-        assert_eq!(report.applied, vec![2]);
+        assert_eq!(report.applied, vec![3]);
 
-        let backup = temp.join("backups").join("pre-migration-0002.db");
+        let backup = temp.join("backups").join("pre-migration-0003.db");
         assert!(backup.is_file(), "an upgrade should back up the database");
     }
 

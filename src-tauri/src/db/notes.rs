@@ -59,17 +59,27 @@ fn note_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRow> {
 
 /// All live notes, most recently updated first.
 ///
+/// `project_id` scopes the list the way the library list is scoped: unfiled
+/// notes (`project_id IS NULL`) appear under every project, and a set project
+/// adds only the notes filed under it. `None` is every note, the pre-projects
+/// behaviour. The filter is a scope, not an authorisation gate, so an archived
+/// project's notes stay readable.
+///
 /// `id DESC` breaks ties: `updated_at` has millisecond precision, and a stable
 /// order keeps the list from jumping when two notes share a timestamp.
-pub fn list_notes(connection: &Connection) -> Result<Vec<NoteRow>, DbError> {
+pub fn list_notes(
+    connection: &Connection,
+    project_id: Option<&str>,
+) -> Result<Vec<NoteRow>, DbError> {
     let mut statement = connection.prepare(&format!(
         "SELECT {NOTE_COLUMNS}
            FROM notes
           WHERE deleted_at IS NULL
+            AND (:project_id IS NULL OR project_id IS NULL OR project_id = :project_id)
           ORDER BY updated_at DESC, id DESC"
     ))?;
     let notes = statement
-        .query_map([], note_from_row)?
+        .query_map(named_params! { ":project_id": project_id }, note_from_row)?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(notes)
 }
@@ -181,6 +191,7 @@ mod tests {
     use super::*;
     use crate::db::{Db, DB_FILE_NAME};
     use crate::testing::TempDir;
+    use rusqlite::params;
 
     fn open(prefix: &str) -> (TempDir, Db) {
         let temp = TempDir::new(prefix);
@@ -204,8 +215,18 @@ mod tests {
     }
 
     fn list(db: &Db) -> Vec<NoteRow> {
-        db.with_connection(list_notes)
+        list_scoped(db, None)
+    }
+
+    fn list_scoped(db: &Db, project: Option<&str>) -> Vec<NoteRow> {
+        db.with_connection(|connection| list_notes(connection, project))
             .expect("the list should succeed")
+    }
+
+    fn sorted_ids(notes: &[NoteRow]) -> Vec<String> {
+        let mut ids = notes.iter().map(|note| note.id.clone()).collect::<Vec<_>>();
+        ids.sort();
+        ids
     }
 
     #[test]
@@ -294,6 +315,74 @@ mod tests {
             .map(|note| note.id)
             .collect::<Vec<_>>();
         assert_eq!(ids, vec![first.id, third.id, second.id]);
+    }
+
+    #[test]
+    fn scopes_the_list_to_unfiled_notes_and_the_selected_project() {
+        let (_temp, db) = open("notes-project");
+        let shared = create(&db, "Shared", "visible everywhere");
+        let thesis = create(&db, "Thesis note", "chapter draft");
+        let grant = create(&db, "Grant note", "budget");
+
+        db.with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO projects (id, name) VALUES ('prj-1', 'Thesis')",
+                [],
+            )?;
+            connection.execute(
+                "INSERT INTO projects (id, name) VALUES ('prj-2', 'Grant')",
+                [],
+            )?;
+            connection.execute(
+                "UPDATE notes SET project_id = 'prj-1' WHERE id = ?1",
+                params![thesis.id],
+            )?;
+            connection.execute(
+                "UPDATE notes SET project_id = 'prj-2' WHERE id = ?1",
+                params![grant.id],
+            )?;
+            Ok(())
+        })
+        .expect("the project rows should insert");
+
+        // Absent id is the pre-projects behaviour: every live note.
+        assert_eq!(list(&db).len(), 3);
+
+        let thesis_ids = sorted_ids(&list_scoped(&db, Some("prj-1")));
+        let mut expected = vec![shared.id.clone(), thesis.id.clone()];
+        expected.sort();
+        assert_eq!(
+            thesis_ids, expected,
+            "unfiled notes appear under every project"
+        );
+
+        // An archived project's notes stay readable: scope is a filter.
+        db.with_connection(|connection| {
+            connection.execute(
+                "UPDATE projects SET archived_at = '2026-11-21T10:00:00.000Z' WHERE id = 'prj-1'",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("the archive flag should write");
+        assert_eq!(sorted_ids(&list_scoped(&db, Some("prj-1"))), expected);
+
+        // Clearing the scope round-trips the unfiled note back to every project.
+        db.with_connection(|connection| {
+            connection.execute(
+                "UPDATE notes SET project_id = NULL WHERE id = ?1",
+                params![thesis.id],
+            )?;
+            Ok(())
+        })
+        .expect("the project assignment should clear");
+        assert_eq!(list(&db).len(), 3);
+        assert_eq!(
+            list_scoped(&db, Some("prj-2")).len(),
+            3,
+            "a cleared note appears under every project"
+        );
+        assert_eq!(list_scoped(&db, Some("prj-1")).len(), 2);
     }
 
     #[test]

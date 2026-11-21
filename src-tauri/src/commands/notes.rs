@@ -74,11 +74,21 @@ fn database_error(error: DbError) -> CommandError {
         .with_details(json!({ "reason": error.to_string() }))
 }
 
-/// Lists every live note, most recently updated first.
+/// Lists every live note, most recently updated first. A `project_id` scopes
+/// the list: unfiled notes appear under every project, a set project adds only
+/// its own.
 #[tauri::command]
-pub fn notes_list(db: State<'_, Db>) -> Result<NotesListResult, CommandError> {
+pub fn notes_list(
+    db: State<'_, Db>,
+    project_id: Option<String>,
+) -> Result<NotesListResult, CommandError> {
+    let project_id = project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+
     let notes = db
-        .with_connection(notes::list_notes)
+        .with_connection(|connection| notes::list_notes(connection, project_id))
         .map_err(database_error)?;
     Ok(NotesListResult { notes })
 }

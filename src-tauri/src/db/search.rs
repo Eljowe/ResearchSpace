@@ -81,6 +81,7 @@ fn source_hits(
     connection: &Connection,
     match_query: &str,
     limit: i64,
+    project_id: Option<&str>,
 ) -> Result<Vec<SearchHit>, DbError> {
     let mut statement = connection.prepare(
         "SELECT 'source', source_fts.source_id, s.title,
@@ -90,6 +91,12 @@ fn source_hits(
            JOIN sources s ON s.id = source_fts.source_id
           WHERE source_fts MATCH :match_query
             AND s.deleted_at IS NULL
+            AND (
+              :project_id IS NULL OR EXISTS (
+                SELECT 1 FROM project_sources ps
+                 WHERE ps.project_id = :project_id AND ps.source_id = s.id
+              )
+            )
           ORDER BY bm25(source_fts), source_fts.source_id
           LIMIT :limit",
     )?;
@@ -100,6 +107,7 @@ fn source_hits(
                 ":match_query": match_query,
                 ":snippet_tokens": SNIPPET_TOKENS,
                 ":limit": limit,
+                ":project_id": project_id,
             },
             |row| {
                 Ok(SearchHit {
@@ -119,6 +127,7 @@ fn note_hits(
     connection: &Connection,
     match_query: &str,
     limit: i64,
+    project_id: Option<&str>,
 ) -> Result<Vec<SearchHit>, DbError> {
     let mut statement = connection.prepare(
         "SELECT 'note', note_fts.note_id, n.title,
@@ -128,6 +137,9 @@ fn note_hits(
            JOIN notes n ON n.id = note_fts.note_id
           WHERE note_fts MATCH :match_query
             AND n.deleted_at IS NULL
+            AND (
+              :project_id IS NULL OR n.project_id IS NULL OR n.project_id = :project_id
+            )
           ORDER BY bm25(note_fts), note_fts.note_id
           LIMIT :limit",
     )?;
@@ -138,6 +150,7 @@ fn note_hits(
                 ":match_query": match_query,
                 ":snippet_tokens": SNIPPET_TOKENS,
                 ":limit": limit,
+                ":project_id": project_id,
             },
             |row| {
                 Ok(SearchHit {
@@ -158,10 +171,16 @@ fn note_hits(
 /// An empty or tokenless query returns an empty list. `limit` is clamped to
 /// `1..=MAX_SEARCH_LIMIT`; each table is read up to that limit and the merged
 /// list is truncated, so a query that matches many papers cannot starve notes.
+///
+/// `project_id` scopes the hits the way the library list is scoped: paper hits
+/// must be members of the project (`project_sources`), and a note hit must be
+/// either unfiled (`project_id IS NULL`) or filed under the same project. An id
+/// no project owns matches nothing; `None` is the pre-projects behaviour.
 pub fn search_all(
     connection: &Connection,
     query: &str,
     limit: u32,
+    project_id: Option<&str>,
 ) -> Result<Vec<SearchHit>, DbError> {
     let Some(match_query) = fts_match_query(query) else {
         return Ok(Vec::new());
@@ -170,8 +189,8 @@ pub fn search_all(
     let limit = limit.clamp(1, MAX_SEARCH_LIMIT);
     let fetch = i64::from(limit);
 
-    let mut hits = source_hits(connection, &match_query, fetch)?;
-    hits.extend(note_hits(connection, &match_query, fetch)?);
+    let mut hits = source_hits(connection, &match_query, fetch, project_id)?;
+    hits.extend(note_hits(connection, &match_query, fetch, project_id)?);
 
     hits.sort_by(|left, right| {
         left.score
@@ -231,7 +250,11 @@ mod tests {
     }
 
     fn search(db: &Db, query: &str, limit: u32) -> Vec<SearchHit> {
-        db.with_connection(|connection| search_all(connection, query, limit))
+        search_scoped(db, query, limit, None)
+    }
+
+    fn search_scoped(db: &Db, query: &str, limit: u32, project: Option<&str>) -> Vec<SearchHit> {
+        db.with_connection(|connection| search_all(connection, query, limit, project))
             .expect("the search should run")
     }
 
@@ -352,7 +375,7 @@ mod tests {
         ];
 
         for query in queries {
-            let result = db.with_connection(|connection| search_all(connection, query, 50));
+            let result = db.with_connection(|connection| search_all(connection, query, 50, None));
             assert!(result.is_ok(), "query {query:?} must not error: {result:?}");
         }
 
@@ -407,5 +430,83 @@ mod tests {
         assert_eq!(search(&db, "attention", 0).len(), 1);
         assert_eq!(search(&db, "attention", 2).len(), 2);
         assert!(search(&db, "attention", 10_000).len() <= MAX_SEARCH_LIMIT as usize);
+    }
+
+    #[test]
+    fn scopes_paper_hits_to_members_and_keeps_unfiled_notes_visible() {
+        let (_temp, db) = open("search-project");
+        insert_source(
+            &db,
+            "src-1",
+            "Attention in thesis",
+            "Doe, Jane",
+            "attention",
+        );
+        insert_source(&db, "src-2", "Attention in grant", "Doe, Jane", "attention");
+        insert_note(&db, "note-shared", "Attention log", "attention notes");
+        insert_note(
+            &db,
+            "note-grant",
+            "Grant attention",
+            "attention in the grant",
+        );
+
+        db.with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO projects (id, name) VALUES ('prj-1', 'Thesis')",
+                [],
+            )?;
+            connection.execute(
+                "INSERT INTO projects (id, name) VALUES ('prj-2', 'Grant')",
+                [],
+            )?;
+            connection.execute(
+                "INSERT INTO project_sources (project_id, source_id) VALUES ('prj-1', 'src-1')",
+                [],
+            )?;
+            connection.execute(
+                "INSERT INTO project_sources (project_id, source_id) VALUES ('prj-2', 'src-2')",
+                [],
+            )?;
+            connection.execute(
+                "UPDATE notes SET project_id = 'prj-2' WHERE id = 'note-grant'",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("the project rows should insert");
+
+        // Absent id keeps the pre-projects behaviour: everything matches.
+        assert_eq!(search(&db, "attention", 50).len(), 4);
+
+        let thesis = search_scoped(&db, "attention", 50, Some("prj-1"));
+        let thesis_ids = thesis.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(
+            thesis_ids.len(),
+            2,
+            "one member paper plus the unfiled note"
+        );
+        assert!(thesis_ids.contains(&"src-1"));
+        assert!(thesis_ids.contains(&"note-shared"));
+        assert!(!thesis_ids.contains(&"src-2"), "non-members are excluded");
+        assert!(
+            !thesis_ids.contains(&"note-grant"),
+            "another project's note is excluded"
+        );
+
+        let grant = search_scoped(&db, "attention", 50, Some("prj-2"));
+        let grant_ids = grant.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>();
+        assert!(grant_ids.contains(&"src-2"));
+        assert!(grant_ids.contains(&"note-grant"));
+        assert!(grant_ids.contains(&"note-shared"));
+        assert!(!grant_ids.contains(&"src-1"));
+
+        let unknown = search_scoped(&db, "attention", 50, Some("missing"));
+        assert_eq!(
+            unknown.len(),
+            1,
+            "an unknown project id keeps unfiled notes only"
+        );
+        assert_eq!(unknown[0].id, "note-shared");
     }
 }

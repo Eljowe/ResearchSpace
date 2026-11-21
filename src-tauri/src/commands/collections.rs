@@ -51,11 +51,21 @@ fn database_error(error: DbError) -> CommandError {
         .with_details(json!({ "reason": error.to_string() }))
 }
 
-/// Lists every collection with its membership count.
+/// Lists every collection with its membership count. A `project_id` scopes the
+/// tree: unfiled collections appear under every project, a set project adds
+/// only its own.
 #[tauri::command]
-pub fn collections_list(db: State<'_, Db>) -> Result<CollectionsListResult, CommandError> {
+pub fn collections_list(
+    db: State<'_, Db>,
+    project_id: Option<String>,
+) -> Result<CollectionsListResult, CommandError> {
+    let project_id = project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+
     let collections = db
-        .with_connection(collections::list_collections)
+        .with_connection(|connection| collections::list_collections(connection, project_id))
         .map_err(database_error)?;
     Ok(CollectionsListResult { collections })
 }
