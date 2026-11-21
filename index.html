@@ -5,8 +5,452 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
     <title>researchSpace</title>
+    <script>
+      (function () {
+        function describe(value) {
+          if (value == null) return 'unknown';
+          if (typeof value === 'string') return value;
+          if (value.message) return String(value.message);
+          try {
+            return JSON.stringify(value);
+          } catch {
+            return String(value);
+          }
+        }
+        function show(kind, detail, where) {
+          var text = kind + ': ' + String(detail).slice(0, 160) + (where || '');
+          document.title = 'ERR: ' + text;
+          var box = document.getElementById('boot-error');
+          if (!box) {
+            box = document.createElement('div');
+            box.id = 'boot-error';
+            box.style.cssText =
+              'position:fixed;inset:0;z-index:2147483647;background:#7a1a1a;color:#fff;' +
+              'font:16px/1.5 system-ui,sans-serif;padding:24px;white-space:pre-wrap;overflow:auto;';
+            (document.body || document.documentElement).appendChild(box);
+          }
+          box.textContent = text;
+        }
+        window.addEventListener(
+          'error',
+          function (event) {
+            var target = event.target;
+            var where = event.filename ? ' @ ' + event.filename + ':' + event.lineno : '';
+            var detail =
+              event.message || (target && (target.src || target.href)) || describe(event.error);
+            show('error', detail, where);
+          },
+          true,
+        );
+        window.addEventListener('unhandledrejection', function (event) {
+          show('unhandledrejection', describe(event.reason));
+        });
+      })();
+    </script>
+    <style>
+      /*
+       * Static boot splash (TASKS M6-10, UX 12.1).
+       *
+       * Painted by HTML + CSS before any module loads, so a cold dev boot or a
+       * module failure can never leave an empty window. `SplashPage` only drives
+       * it: it ticks `#boot-splash-status` and, on `?error=E_...`, replaces the
+       * boot block with the failure surface.
+       *
+       * Values are hardcoded from src/styles/tokens.css (the inline style cannot
+       * import the token file); the splash window is always dark, as declared on
+       * <html data-theme="dark">.
+       */
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #0a0b0d;
+      }
+
+      #boot-splash {
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        height: 100vh;
+        padding: 26px 24px;
+        overflow: hidden;
+        /* Soft accent glow behind the mark over a vertical lift of #0a0b0d. */
+        background:
+          radial-gradient(44% 32% at 50% 29%, rgba(122, 162, 247, 0.13), transparent 72%),
+          linear-gradient(180deg, #111317 0%, #0a0b0d 64%);
+        color: #e9edf2;
+        font-family:
+          'Segoe UI Variable Text',
+          'Segoe UI',
+          system-ui,
+          -apple-system,
+          sans-serif;
+        font-size: 14px;
+        line-height: 1.5;
+        text-align: center;
+        user-select: none;
+        -webkit-font-smoothing: antialiased;
+        animation: boot-splash-in 190ms ease-out both;
+      }
+
+      /* The main window shares this document but gets the app in #root; drop the
+         splash as soon as the shell is committed. The splash window's #root stays
+         empty, so its splash stays up until Rust closes the window. */
+      body:has(#root > .app) #boot-splash {
+        display: none;
+      }
+
+      .boot-splash__brand {
+        display: grid;
+        justify-items: center;
+        gap: 15px;
+      }
+
+      .boot-splash__mark {
+        display: grid;
+        place-items: center;
+        width: 80px;
+        height: 80px;
+      }
+
+      .boot-splash__logo {
+        width: 80px;
+        height: 80px;
+        overflow: visible;
+        filter: drop-shadow(0 12px 20px rgba(122, 162, 247, 0.15));
+      }
+
+      /* The three sheets fan out around their lower edge; the drift moves them. */
+      .boot-splash__sheet {
+        transform-box: fill-box;
+        transform-origin: 50% 92%;
+      }
+
+      .boot-splash__sheet--back {
+        transform: rotate(-15deg) translate(-1px, 0);
+      }
+
+      .boot-splash__sheet--mid {
+        transform: rotate(-7.5deg) translate(-0.5px, 0);
+      }
+
+      .boot-splash__sheet--top {
+        transform: rotate(0deg);
+      }
+
+      .boot-splash__drift {
+        transform-box: fill-box;
+        animation: boot-splash-drift 5.6s ease-in-out infinite;
+      }
+
+      .boot-splash__sheet--back .boot-splash__drift {
+        animation-delay: -3.4s;
+      }
+
+      .boot-splash__sheet--mid .boot-splash__drift {
+        animation-delay: -1.7s;
+      }
+
+      .boot-splash__card {
+        stroke: #2f353f;
+        stroke-width: 1;
+      }
+
+      .boot-splash__sheet--back .boot-splash__card {
+        fill: #1c222f;
+      }
+
+      .boot-splash__sheet--mid .boot-splash__card {
+        fill: #293449;
+      }
+
+      .boot-splash__card--front {
+        fill: #7aa2f7;
+        stroke: none;
+      }
+
+      .boot-splash__ink {
+        fill: #08111f;
+      }
+
+      .boot-splash__title {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+      }
+
+      .boot-splash__name {
+        margin: 0;
+        color: #e9edf2;
+        font-size: 23px;
+        font-weight: 650;
+        line-height: 1.15;
+        letter-spacing: 0.012em;
+      }
+
+      .boot-splash__version {
+        padding: 2px 8px 3px;
+        border: 1px solid #22262e;
+        border-radius: 9px;
+        background: rgba(16, 18, 22, 0.72);
+        color: #929ba8;
+        font-size: 11px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .boot-splash__boot {
+        display: grid;
+        justify-items: center;
+      }
+
+      .boot-splash__progress {
+        width: 208px;
+        margin-top: 24px;
+      }
+
+      .boot-splash__track {
+        height: 4px;
+        overflow: hidden;
+        border-radius: 6px;
+        background: rgba(34, 38, 46, 0.78);
+      }
+
+      /* CSS-only boot progress: one ease-out run from 15% to 100%, held. */
+      .boot-splash__fill {
+        width: 100%;
+        height: 100%;
+        border-radius: inherit;
+        background: linear-gradient(90deg, #7aa2f7, #a6c0ff);
+        box-shadow: 0 0 10px rgba(122, 162, 247, 0.4);
+        transform: scaleX(0.15);
+        transform-origin: left center;
+        animation: boot-splash-progress 1.2s ease-out both;
+      }
+
+      .boot-splash__status {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        margin: 14px 0 0;
+        color: #929ba8;
+        font-size: 12.5px;
+        letter-spacing: 0.01em;
+      }
+
+      .boot-splash__status--error {
+        display: block;
+        max-width: 340px;
+        margin: 0;
+        color: #e28282;
+        font-size: 12.5px;
+        line-height: 1.5;
+      }
+
+      .boot-splash__hint {
+        max-width: 340px;
+        margin: 0;
+        color: #7d8795;
+        font-size: 12px;
+        line-height: 1.45;
+      }
+
+      .boot-splash__pulse {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #7aa2f7;
+        animation: boot-splash-pulse 900ms ease-in-out infinite;
+      }
+
+      .boot-splash__pulse--ready {
+        animation: none;
+        background: #a6c0ff;
+      }
+
+      .boot-splash__tagline {
+        margin: 16px 0 0;
+        color: #7d8795;
+        font-size: 11.5px;
+        letter-spacing: 0.015em;
+      }
+
+      /* Failure surface injected into #boot-splash by SplashPage. */
+      .boot-splash__failure {
+        display: grid;
+        justify-items: center;
+        gap: 10px;
+        max-width: 360px;
+        margin-top: 22px;
+      }
+
+      .boot-splash__exit {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        height: 32px;
+        margin-top: 2px;
+        padding: 0 10px;
+        border: 1px solid #7a555b;
+        border-radius: 9px;
+        background: #15181d;
+        color: #e39596;
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 550;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          background 120ms ease,
+          border-color 120ms ease,
+          color 120ms ease;
+      }
+
+      .boot-splash__exit:hover:not(:disabled) {
+        border-color: #e28282;
+        background: rgba(226, 130, 130, 0.14);
+      }
+
+      .boot-splash__exit:active:not(:disabled) {
+        transform: translateY(1px);
+        opacity: 0.92;
+      }
+
+      @keyframes boot-splash-in {
+        from {
+          opacity: 0;
+        }
+
+        to {
+          opacity: 1;
+        }
+      }
+
+      @keyframes boot-splash-drift {
+        0%,
+        100% {
+          transform: translateY(0);
+        }
+
+        50% {
+          transform: translateY(-1.8px);
+        }
+      }
+
+      @keyframes boot-splash-pulse {
+        0%,
+        100% {
+          opacity: 0.45;
+        }
+
+        50% {
+          opacity: 1;
+        }
+      }
+
+      @keyframes boot-splash-progress {
+        from {
+          transform: scaleX(0.15);
+        }
+
+        to {
+          transform: scaleX(1);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #boot-splash {
+          animation: none;
+        }
+
+        .boot-splash__drift {
+          animation: none;
+        }
+
+        .boot-splash__pulse {
+          animation: none;
+          opacity: 1;
+        }
+
+        .boot-splash__fill {
+          animation: none;
+          transform: scaleX(1);
+        }
+      }
+    </style>
   </head>
   <body>
+    <!--
+      Static boot splash: painted before any JS module runs. SplashPage keeps
+      #boot-splash-status in step with the boot phases; the fill animates once.
+    -->
+    <div id="boot-splash" data-tauri-drag-region>
+      <div class="boot-splash__brand">
+        <div class="boot-splash__mark" aria-hidden="true">
+          <svg
+            class="boot-splash__logo"
+            viewBox="0 0 72 72"
+            width="80"
+            height="80"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <g class="boot-splash__sheet boot-splash__sheet--back">
+              <g class="boot-splash__drift">
+                <rect class="boot-splash__card" x="21" y="13" width="30" height="38" rx="5" />
+              </g>
+            </g>
+            <g class="boot-splash__sheet boot-splash__sheet--mid">
+              <g class="boot-splash__drift">
+                <rect class="boot-splash__card" x="21" y="16" width="30" height="38" rx="5" />
+              </g>
+            </g>
+            <g class="boot-splash__sheet boot-splash__sheet--top">
+              <g class="boot-splash__drift">
+                <rect
+                  class="boot-splash__card boot-splash__card--front"
+                  x="21"
+                  y="19"
+                  width="30"
+                  height="38"
+                  rx="5"
+                />
+                <g class="boot-splash__ink">
+                  <rect x="27" y="27" width="12" height="2.6" rx="1.3" opacity="0.6" />
+                  <rect x="27" y="33.5" width="18" height="2.2" rx="1.1" opacity="0.4" />
+                  <rect x="27" y="39" width="14.5" height="2.2" rx="1.1" opacity="0.32" />
+                  <rect x="27" y="44.5" width="17" height="2.2" rx="1.1" opacity="0.26" />
+                </g>
+              </g>
+            </g>
+          </svg>
+        </div>
+        <div class="boot-splash__title">
+          <h1 class="boot-splash__name">researchSpace</h1>
+          <span class="boot-splash__version">0.1.0</span>
+        </div>
+      </div>
+
+      <div class="boot-splash__boot">
+        <div class="boot-splash__progress" aria-hidden="true">
+          <div class="boot-splash__track">
+            <div class="boot-splash__fill"></div>
+          </div>
+        </div>
+        <p class="boot-splash__status" role="status" aria-live="polite">
+          <span class="boot-splash__pulse" aria-hidden="true"></span>
+          <span id="boot-splash-status">Starting…</span>
+        </p>
+        <p class="boot-splash__tagline">Your local-first research library</p>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
