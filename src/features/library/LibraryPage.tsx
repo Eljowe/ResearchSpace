@@ -1,42 +1,75 @@
-import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { StatusChip } from '../../components/StatusChip';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
+import { useNavigate } from 'react-router-dom';
 import { PlusIcon } from '../../components/Icons';
 import { repository } from '../../db/memory';
-import type { Source } from '../../lib/db/types';
-import type { CslItem, CslName } from '../../lib/csl/types';
 import { metadataComplete } from '../../lib/csl/derive';
-import type { ImportResult, SourceMetadata } from '../../services/contracts';
+import type { CslItem, CslName } from '../../lib/csl/types';
+import type { Source } from '../../lib/db/types';
+import type { ReadingStatus } from '../../lib/readingStatus';
+import {
+  IpcError,
+  type ImportResult,
+  type SourceListRow,
+  type SourceMetadata,
+} from '../../services/contracts';
+import { isTauriRuntime } from '../../services/ipc';
+import {
+  listSources,
+  readBrowserReadingStatus,
+  setReadingStatus,
+  type ListSourcesQuery,
+} from '../../services/sources';
 import { ExportDialog } from '../export/ExportDialog';
 import Collections, { type CollectionFilter } from './Collections';
 import { DuplicateDialog } from './DuplicateDialog';
 import ImportButton from './ImportButton';
 import MetadataForm from './MetadataForm';
+import PaperRow, { ReadingStatusControl } from './PaperRow';
 import TagEditor from './TagEditor';
-import { distinctTags, filterByTag, normalizeTags } from './tagModel';
-import { filterByMembership } from './collectionsModel';
+import {
+  buildLibraryRows,
+  defaultSortOrder,
+  filterLibraryRows,
+  legacyReadingStatus,
+  LIBRARY_OVERSCAN,
+  LIBRARY_ROW_HEIGHT,
+  nextRowIndex,
+  sortLibraryRows,
+  visibleRowRange,
+  type LibrarySort,
+  type LibrarySortOrder,
+} from './libraryModel';
 import {
   defaultKeepId,
   findDuplicateGroups,
   type DuplicateEntry,
   type DuplicateScanRow,
 } from './mergeModel';
+import { distinctTags, normalizeTags } from './tagModel';
 
-type FilterId = 'all' | 'reading' | 'read' | 'queued' | 'pdf';
+type FilterId = 'all' | ReadingStatus;
+type ListState = 'idle' | 'loading' | 'ready' | 'failed';
 
 const FILTERS: Array<{ id: FilterId; label: string }> = [
   { id: 'all', label: 'All' },
-  { id: 'reading', label: 'Reading' },
+  { id: 'unread', label: 'Unread' },
+  { id: 'skimming', label: 'Skimming' },
   { id: 'read', label: 'Read' },
-  { id: 'queued', label: 'Queued' },
-  { id: 'pdf', label: 'PDF imports' },
 ];
 
-function matchesFilter(source: Source, filter: FilterId): boolean {
-  if (filter === 'all') return true;
-  if (filter === 'pdf') return source.kind === 'pdf';
-  return source.status === filter;
-}
+const STATUS_LABELS: Record<ReadingStatus, string> = {
+  unread: 'unread',
+  skimming: 'skimming',
+  read: 'read',
+};
 
 function newId(): string {
   return `src-${Math.random().toString(36).slice(2, 10)}`;
@@ -88,10 +121,53 @@ function cslFromSource(source: Source): CslItem {
   return csl;
 }
 
+/** A list row as the inspector's form needs it, for the desktop path. */
+function sourceFromRow(row: SourceListRow): Source {
+  const authors = row.authors
+    .split('; ')
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0);
+
+  return {
+    id: row.id,
+    title: row.title,
+    authors,
+    year: row.year,
+    venue: row.container ?? '',
+    status:
+      row.readingStatus === 'read'
+        ? 'read'
+        : row.readingStatus === 'skimming'
+          ? 'reading'
+          : 'queued',
+    tags: [...row.tags],
+    kind: 'pdf',
+    addedAt: row.addedAt,
+    doi: null,
+  };
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.tagName === 'INPUT' ||
+    target.tagName === 'TEXTAREA' ||
+    target.tagName === 'SELECT' ||
+    target.isContentEditable
+  );
+}
+
+function errorText(caught: unknown): string {
+  if (caught instanceof IpcError) return `${caught.code}: ${caught.message}`;
+  if (caught instanceof Error) return `E_INTERNAL: ${caught.message}`;
+  return 'E_INTERNAL: The request failed.';
+}
+
 export default function Library() {
   const navigate = useNavigate();
+  const isDesktop = isTauriRuntime();
   const [sources, setSources] = useState<Source[]>(() => repository.listSources());
-  const [filter, setFilter] = useState<FilterId>('all');
+  const [statusFilter, setStatusFilter] = useState<FilterId>('all');
   const [doi, setDoi] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -111,9 +187,35 @@ export default function Library() {
     sourceIds: null,
   });
 
+  // Reading status is written through `services/sources`; the overlay is what
+  // the browser list re-renders from, and the desktop reload reads the DB.
+  const [readingOverlay, setReadingOverlay] = useState<Record<string, ReadingStatus>>({});
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  const [sort, setSort] = useState<LibrarySort>('added');
+  const [order, setOrder] = useState<LibrarySortOrder>('desc');
+
+  const [desktopRows, setDesktopRows] = useState<SourceListRow[] | null>(null);
+  const [listState, setListState] = useState<ListState>('idle');
+  const [listError, setListError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
+
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(600);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
   const tagsFor = useCallback(
     (source: Source): readonly string[] => tagOverlay[source.id] ?? source.tags,
     [tagOverlay],
+  );
+
+  const statusFor = useCallback(
+    (source: Source): ReadingStatus =>
+      readingOverlay[source.id] ??
+      readBrowserReadingStatus(source.id) ??
+      legacyReadingStatus(source),
+    [readingOverlay],
   );
 
   const liveSources = useMemo(
@@ -121,13 +223,102 @@ export default function Library() {
     [sources, mergedAway],
   );
 
-  const visible = useMemo(() => {
-    const byStatus = liveSources.filter((source) => matchesFilter(source, filter));
-    const inCollection = filterByMembership(byStatus, collectionFilter.sourceIds);
-    return filterByTag(inCollection, tagFilter, tagsFor);
-  }, [liveSources, filter, collectionFilter, tagFilter, tagsFor]);
+  const browserRows = useMemo(() => {
+    const rows = buildLibraryRows(liveSources, {
+      readTags: tagsFor,
+      readReadingStatus: statusFor,
+    });
 
-  const availableTags = useMemo(() => distinctTags(liveSources, tagsFor), [liveSources, tagsFor]);
+    return sortLibraryRows(
+      filterLibraryRows(rows, {
+        readingStatus: statusFilter === 'all' ? null : statusFilter,
+        tag: tagFilter,
+        memberIds: collectionFilter.sourceIds,
+      }),
+      sort,
+      order,
+    );
+  }, [
+    liveSources,
+    tagsFor,
+    statusFor,
+    statusFilter,
+    tagFilter,
+    collectionFilter.sourceIds,
+    sort,
+    order,
+  ]);
+
+  useEffect(() => {
+    if (!isDesktop) return undefined;
+
+    let cancelled = false;
+    setListState('loading');
+
+    const query: ListSourcesQuery = { sort, order, hiddenIds: mergedAway };
+    if (statusFilter !== 'all') query.readingStatus = statusFilter;
+    if (collectionFilter.collectionId !== null) query.collectionId = collectionFilter.collectionId;
+    if (tagFilter !== null) query.tag = tagFilter;
+
+    listSources(query)
+      .then((rows) => {
+        if (cancelled) return;
+        setDesktopRows(rows);
+        setListState('ready');
+        setListError(null);
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setDesktopRows([]);
+        setListState('failed');
+        setListError(errorText(caught));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isDesktop,
+    sort,
+    order,
+    statusFilter,
+    collectionFilter.collectionId,
+    tagFilter,
+    mergedAway,
+    reloadToken,
+    sources,
+    tagOverlay,
+    readingOverlay,
+  ]);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (element === null) return undefined;
+
+    const measure = (): void => setViewportHeight(element.clientHeight || 600);
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
+
+  useEffect(() => {
+    setStatusNotice(null);
+  }, [selectedId]);
+
+  const displayRows = isDesktop ? (desktopRows ?? []) : browserRows;
+
+  const rowWindow = visibleRowRange({
+    scrollTop,
+    viewportHeight,
+    rowHeight: LIBRARY_ROW_HEIGHT,
+    total: displayRows.length,
+    overscan: LIBRARY_OVERSCAN,
+  });
+  const windowRows = displayRows.slice(rowWindow.start, rowWindow.end);
+  const topSpacer = rowWindow.offset;
+  const bottomSpacer = rowWindow.totalHeight - rowWindow.end * LIBRARY_ROW_HEIGHT;
+
+  const availableTags = useMemo(() => distinctTags(displayRows, (row) => row.tags), [displayRows]);
 
   // Keep an active filter on screen even when its last paper lost the tag, so
   // the row never becomes an invisible filter the user cannot clear.
@@ -142,22 +333,34 @@ export default function Library() {
 
   const handleTagsSaved = useCallback((sourceId: string, tags: string[]): void => {
     setTagOverlay((previous) => ({ ...previous, [sourceId]: tags }));
+    setReloadToken((token) => token + 1);
   }, []);
 
   // Notes feed the cited-only scope; they are read fresh whenever the library
   // refreshes because the browser repository is the same store both screens use.
   const notes = useMemo(() => repository.listNotes(), [sources]);
 
-  const selected = liveSources.find((source) => source.id === selectedId);
+  const selectedRow = displayRows.find((row) => row.id === selectedId) ?? null;
+  const selectedLive = liveSources.find((source) => source.id === selectedId);
+  const selected =
+    isDesktop || selectedLive === undefined
+      ? selectedRow === null
+        ? undefined
+        : sourceFromRow(selectedRow)
+      : selectedLive;
   const selectedCsl = selected === undefined ? null : cslFromSource(selected);
+  const selectedTags = selectedRow?.tags ?? (selected === undefined ? [] : tagsFor(selected));
+  const selectedStatus =
+    selectedRow?.readingStatus ?? (selected === undefined ? 'unread' : statusFor(selected));
 
   const refresh = (message: string | null): void => {
     setSources(repository.listSources());
+    setReloadToken((token) => token + 1);
     setNotice(message);
   };
 
   const handleImported = (result: ImportResult): void => {
-    if (repository.getSource(result.sourceId) === undefined) {
+    if (!isDesktop && repository.getSource(result.sourceId) === undefined) {
       repository.addSource({
         id: result.sourceId,
         title: result.status === 'duplicate' ? 'Existing PDF' : 'Imported PDF',
@@ -207,6 +410,7 @@ export default function Library() {
     }
 
     setSources(repository.listSources());
+    setReloadToken((token) => token + 1);
     setNotice('Duplicate merged into the kept paper.');
   };
 
@@ -273,6 +477,69 @@ export default function Library() {
     refresh(`Queued ${value}. Metadata lookup is stubbed in the browser build.`);
   };
 
+  const handleSortChange = (next: LibrarySort): void => {
+    setSort(next);
+    setOrder(defaultSortOrder(next));
+  };
+
+  const handleSetReadingStatus = (next: ReadingStatus): void => {
+    if (selected === undefined || statusBusy) return;
+
+    setStatusBusy(true);
+    void setReadingStatus(selected.id, next)
+      .then((saved) => {
+        setReadingOverlay((previous) => ({
+          ...previous,
+          [saved.sourceId]: saved.readingStatus,
+        }));
+        setReloadToken((token) => token + 1);
+        setStatusNotice(
+          saved.readingStatus === next
+            ? `Reading status set to ${STATUS_LABELS[saved.readingStatus]}.`
+            : `Kept ${STATUS_LABELS[saved.readingStatus]}: reading status never downgrades.`,
+        );
+      })
+      .catch((caught: unknown) => {
+        setStatusNotice(errorText(caught));
+      })
+      .finally(() => {
+        setStatusBusy(false);
+      });
+  };
+
+  const revealRow = (index: number): void => {
+    const element = scrollRef.current;
+    if (element === null) return;
+
+    const top = index * LIBRARY_ROW_HEIGHT;
+    const bottom = top + LIBRARY_ROW_HEIGHT;
+    if (top < element.scrollTop) element.scrollTop = top;
+    else if (bottom > element.scrollTop + element.clientHeight) {
+      element.scrollTop = bottom - element.clientHeight;
+    }
+  };
+
+  const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (isEditableTarget(event.target)) return;
+
+    if (event.key === 'j' || event.key === 'k') {
+      event.preventDefault();
+      const current = displayRows.findIndex((row) => row.id === selectedId);
+      const nextIndex = nextRowIndex(current, event.key === 'j' ? 1 : -1, displayRows.length);
+      const next = displayRows[nextIndex];
+      if (next !== undefined) {
+        setSelectedId(next.id);
+        revealRow(nextIndex);
+      }
+      return;
+    }
+
+    if ((event.key === 'Enter' || event.key === 'o') && selectedId !== null) {
+      event.preventDefault();
+      navigate(`/reader/${selectedId}`);
+    }
+  };
+
   return (
     <div className="page">
       <div className="page__head">
@@ -280,7 +547,7 @@ export default function Library() {
           <p className="eyebrow">Library</p>
           <h1 className="page__title">Sources</h1>
           <p className="page__sub">
-            {liveSources.length} papers · {visible.length} shown · all data is local to this session
+            {displayRows.length} shown · {liveSources.length} in this session · all data is local
           </p>
         </div>
         <div className="page__actions">
@@ -306,16 +573,28 @@ export default function Library() {
 
       <div className="page__body">
         {notice !== null ? <div className="library-notice">{notice}</div> : null}
+        {listError !== null ? (
+          <div className="library-notice" role="alert">
+            {listError}{' '}
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => setReloadToken((token) => token + 1)}
+            >
+              Retry
+            </button>
+          </div>
+        ) : null}
 
         <div className="library-toolbar">
-          <div className="chip-row" role="group" aria-label="Filter sources">
+          <div className="chip-row" role="group" aria-label="Filter sources by reading status">
             {FILTERS.map((item) => (
               <button
                 key={item.id}
                 type="button"
-                className={filter === item.id ? 'chip chip--active' : 'chip'}
-                aria-pressed={filter === item.id}
-                onClick={() => setFilter(item.id)}
+                className={statusFilter === item.id ? 'chip chip--active' : 'chip'}
+                aria-pressed={statusFilter === item.id}
+                onClick={() => setStatusFilter(item.id)}
               >
                 {item.label}
               </button>
@@ -344,6 +623,22 @@ export default function Library() {
             </div>
           ) : null}
 
+          <div className="form-row" style={{ marginLeft: 'auto', gap: 6 }}>
+            <label className="field__hint" htmlFor="library-sort">
+              Sort
+            </label>
+            <select
+              id="library-sort"
+              className="input"
+              value={sort}
+              onChange={(event) => handleSortChange(event.target.value as LibrarySort)}
+            >
+              <option value="added">Added (newest)</option>
+              <option value="title">Title (A–Z)</option>
+              <option value="year">Year (newest)</option>
+            </select>
+          </div>
+
           <form className="doi-form" onSubmit={handleAddByDoi}>
             <input
               className="input"
@@ -369,72 +664,53 @@ export default function Library() {
 
           <div style={{ flex: '1 1 560px', minWidth: 0 }}>
             <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th style={{ width: '34%' }}>Title</th>
-                    <th style={{ width: '15%' }}>Authors</th>
-                    <th style={{ width: '6%' }}>Year</th>
-                    <th style={{ width: '15%' }}>Venue</th>
-                    <th style={{ width: '8%' }}>Status</th>
-                    <th style={{ width: '10%' }}>Tags</th>
-                    <th style={{ width: '12%' }}>Metadata</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visible.map((source) => (
-                    <tr
-                      key={source.id}
-                      style={
-                        selectedId === source.id ? { background: 'var(--panel-2)' } : undefined
-                      }
-                    >
-                      <td className="table__title-cell">
-                        <Link className="source-title" to={`/reader/${source.id}`}>
-                          {source.title}
-                        </Link>
-                        <span className="source-kind">{source.kind}</span>
-                      </td>
-                      <td>
-                        <div className="source-authors truncate" title={source.authors.join(', ')}>
-                          {authorLine(source.authors)}
-                        </div>
-                      </td>
-                      <td className="cell-num">{source.year ?? '—'}</td>
-                      <td>
-                        <div className="truncate" title={source.venue}>
-                          {source.venue}
-                        </div>
-                      </td>
-                      <td>
-                        <StatusChip status={source.status} />
-                      </td>
-                      <td>
-                        <div className="tag-row">
-                          {tagsFor(source)
-                            .slice(0, 3)
-                            .map((tag) => (
-                              <span className="tag" key={tag}>
-                                {tag}
-                              </span>
-                            ))}
-                        </div>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="btn btn--sm"
-                          aria-pressed={selectedId === source.id}
-                          onClick={() => setSelectedId(source.id)}
-                        >
-                          {selectedId === source.id ? 'Editing' : 'Edit metadata'}
-                        </button>
-                      </td>
+              <div
+                ref={scrollRef}
+                role="region"
+                aria-label="Paper list. Use j and k to move, Enter to open."
+                tabIndex={0}
+                onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+                onKeyDown={handleListKeyDown}
+                style={{ maxHeight: '70vh', overflowY: 'auto' }}
+              >
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: '34%' }}>Title</th>
+                      <th style={{ width: '15%' }}>Authors</th>
+                      <th style={{ width: '6%' }}>Year</th>
+                      <th style={{ width: '15%' }}>Venue</th>
+                      <th style={{ width: '9%' }}>Status</th>
+                      <th style={{ width: '11%' }}>Tags</th>
+                      <th style={{ width: '10%' }}>Metadata</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              {visible.length === 0 ? (
+                  </thead>
+                  <tbody>
+                    {topSpacer > 0 ? (
+                      <tr aria-hidden="true" style={{ height: topSpacer }}>
+                        <td colSpan={7} style={{ padding: 0, border: 0 }} />
+                      </tr>
+                    ) : null}
+                    {windowRows.map((row) => (
+                      <PaperRow
+                        key={row.id}
+                        row={row}
+                        selected={selectedId === row.id}
+                        onSelect={setSelectedId}
+                      />
+                    ))}
+                    {bottomSpacer > 0 ? (
+                      <tr aria-hidden="true" style={{ height: bottomSpacer }}>
+                        <td colSpan={7} style={{ padding: 0, border: 0 }} />
+                      </tr>
+                    ) : null}
+                  </tbody>
+                </table>
+              </div>
+              {listState === 'loading' && displayRows.length === 0 ? (
+                <div className="empty">Loading papers…</div>
+              ) : null}
+              {listState !== 'loading' && displayRows.length === 0 ? (
                 <div className="empty">No sources match this filter yet.</div>
               ) : null}
             </div>
@@ -470,17 +746,33 @@ export default function Library() {
                     <dt className="field__label">Year</dt>
                     <dd style={{ margin: 0 }}>{selected.year ?? '—'}</dd>
                     <dt className="field__label">Status</dt>
-                    <dd style={{ margin: 0 }}>
-                      <StatusChip status={selected.status} />
-                    </dd>
+                    <dd style={{ margin: 0 }}>{STATUS_LABELS[selectedStatus]}</dd>
                   </dl>
+                </div>
+
+                <div>
+                  <p className="field__label" id="reading-status-label">
+                    Reading status
+                  </p>
+                  <ReadingStatusControl
+                    status={selectedStatus}
+                    onChange={handleSetReadingStatus}
+                    disabled={statusBusy}
+                  />
+                  {statusNotice === null ? null : (
+                    <p className="field__hint" role="status">
+                      {statusNotice}
+                    </p>
+                  )}
                 </div>
 
                 <MetadataForm
                   key={selected.id}
                   sourceId={selected.id}
                   initialCsl={selectedCsl}
-                  metadataIncomplete={!metadataComplete(selectedCsl)}
+                  metadataIncomplete={
+                    selectedRow?.metadataIncomplete ?? !metadataComplete(selectedCsl)
+                  }
                   onSaved={handleSaved}
                 />
 
@@ -488,7 +780,7 @@ export default function Library() {
                   <TagEditor
                     key={`tags-${selected.id}`}
                     sourceId={selected.id}
-                    initialTags={tagsFor(selected)}
+                    initialTags={selectedTags}
                     onSaved={handleTagsSaved}
                   />
                 </div>

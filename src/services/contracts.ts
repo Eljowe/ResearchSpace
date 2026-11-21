@@ -176,6 +176,117 @@ export const updateSourceMetadataResultSchema = z.object({
 export type UpdateSourceMetadataResult = z.infer<typeof updateSourceMetadataResultSchema>;
 
 /**
+ * Reading-status contracts; mirror `ReadingStatus` and `SourceListRow` in
+ * `src-tauri/src/db/sources_list.rs` and the arguments of `sources_list` /
+ * `source_reading_status_set` in `src-tauri/src/commands/sources.rs`.
+ *
+ * The rank order is `unread < skimming < read` and a write never downgrades,
+ * matching `src/lib/readingStatus.ts` and UX section 14.
+ */
+export const READING_STATUSES = ['unread', 'skimming', 'read'] as const;
+
+export const readingStatusSchema = z.enum(READING_STATUSES);
+
+export type ReadingStatus = z.infer<typeof readingStatusSchema>;
+
+export const LIBRARY_SORTS = ['added', 'year', 'title'] as const;
+
+export const librarySortSchema = z.enum(LIBRARY_SORTS);
+
+export type LibrarySort = z.infer<typeof librarySortSchema>;
+
+export const LIBRARY_SORT_ORDERS = ['asc', 'desc'] as const;
+
+export const librarySortOrderSchema = z.enum(LIBRARY_SORT_ORDERS);
+
+export type LibrarySortOrder = z.infer<typeof librarySortOrderSchema>;
+
+/**
+ * `sources_list` payload. Every filter is optional and they compose; an absent
+ * filter means "all". Defaults match the library's initial view (newest first).
+ */
+export const sourcesListPayloadSchema = z.object({
+  sort: librarySortSchema.default('added'),
+  order: librarySortOrderSchema.default('desc'),
+  readingStatus: readingStatusSchema.optional(),
+  collectionId: z.string().trim().min(1).optional(),
+  tag: z.string().trim().min(1).optional(),
+});
+
+export type SourcesListPayload = z.infer<typeof sourcesListPayloadSchema>;
+
+/** One derived row of the library list. `authors` is the `; `-joined text. */
+export const sourceListRowSchema = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  authors: z.string(),
+  year: z.number().int().nullable(),
+  container: z.string().nullable(),
+  readingStatus: readingStatusSchema,
+  citeKey: z.string().min(1),
+  tags: z.array(z.string().min(1)),
+  metadataIncomplete: z.boolean(),
+  addedAt: z.string().min(1),
+});
+
+export type SourceListRow = z.infer<typeof sourceListRowSchema>;
+
+/** `sources_list` response. */
+export const sourceListResultSchema = z.object({ rows: z.array(sourceListRowSchema) });
+
+export type SourceListResult = z.infer<typeof sourceListResultSchema>;
+
+/** `source_reading_status_set` payload. */
+export const sourceReadingStatusSetPayloadSchema = z.object({
+  sourceId: z.string().trim().min(1),
+  status: readingStatusSchema,
+});
+
+export type SourceReadingStatusSetPayload = z.infer<typeof sourceReadingStatusSetPayloadSchema>;
+
+/** One source's status after a write. */
+export const sourceReadingStatusSchema = z.object({
+  sourceId: z.string().min(1),
+  readingStatus: readingStatusSchema,
+  updatedAt: z.string().min(1),
+});
+
+export type SourceReadingStatus = z.infer<typeof sourceReadingStatusSchema>;
+
+/** `source_reading_status_set` response: the stored row in `{ source }`. */
+export const sourceReadingStatusResultSchema = z.object({ source: sourceReadingStatusSchema });
+
+export type SourceReadingStatusResult = z.infer<typeof sourceReadingStatusResultSchema>;
+
+/**
+ * Search contracts; mirror `SearchHit` in `src-tauri/src/db/search.rs` and the
+ * `search_all` command. `score` is `bm25`: lower is more relevant.
+ */
+export const SEARCH_KINDS = ['source', 'note'] as const;
+
+export const searchAllPayloadSchema = z.object({
+  query: z.string(),
+  limit: z.number().int().min(1).max(50).optional(),
+});
+
+export type SearchAllPayload = z.infer<typeof searchAllPayloadSchema>;
+
+export const searchHitSchema = z.object({
+  kind: z.enum(SEARCH_KINDS),
+  id: z.string().min(1),
+  title: z.string(),
+  snippet: z.string(),
+  score: z.number().finite(),
+});
+
+export type SearchHit = z.infer<typeof searchHitSchema>;
+
+/** `search_all` response. */
+export const searchResultSchema = z.object({ results: z.array(searchHitSchema) });
+
+export type SearchResult = z.infer<typeof searchResultSchema>;
+
+/**
  * Duplicate and merge contracts; mirror `DuplicateStatus`, `MergeError`, and
  * the commands in `src-tauri/src/commands/merge.rs`.
  *
@@ -577,6 +688,9 @@ export const commandResultSchemas = {
   import_pdf: importResultSchema,
   lookup_metadata: lookupMetadataResultSchema,
   update_source_metadata: updateSourceMetadataResultSchema,
+  sources_list: sourceListResultSchema,
+  source_reading_status_set: sourceReadingStatusResultSchema,
+  search_all: searchResultSchema,
   merge_duplicate: mergeDuplicateResultSchema,
   link_source_file: linkSourceFileResultSchema,
   duplicate_status: duplicateStatusSchema,

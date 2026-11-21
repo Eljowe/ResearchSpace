@@ -1,44 +1,116 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { SearchIcon } from '../../components/Icons';
-import { StatusChip } from '../../components/StatusChip';
-import { repository } from '../../db/memory';
-import { truncateWords } from '../../lib/text/sentences';
+import type { SearchHit } from '../../services/contracts';
+import { searchAll } from '../../services/search';
+import { groupSearchResults, splitSnippetMarks } from './searchModel';
 
 const SUGGESTIONS = ['routing', 'transformers', 'retrieval', 'attention'];
+const DEBOUNCE_MS = 200;
+
+type SearchState = 'idle' | 'loading' | 'ready' | 'failed';
+
+function HighlightedSnippet({ snippet }: { snippet: string }) {
+  const segments = splitSnippetMarks(snippet);
+  if (segments.length === 0) {
+    return <div className="search-result__snippet">No preview available.</div>;
+  }
+
+  return (
+    <div className="search-result__snippet">
+      {segments.map((segment, index) =>
+        segment.marked ? (
+          <mark
+            key={index}
+            style={{
+              background: 'var(--highlight)',
+              color: 'inherit',
+              borderRadius: 2,
+              padding: '0 2px',
+            }}
+          >
+            {segment.text}
+          </mark>
+        ) : (
+          <span key={index}>{segment.text}</span>
+        ),
+      )}
+    </div>
+  );
+}
 
 export default function Search() {
-  const [params] = useSearchParams();
-  const query = (params.get('q') ?? '').trim();
-  const needle = query.toLowerCase();
+  const [params, setParams] = useSearchParams();
+  const urlQuery = (params.get('q') ?? '').trim();
 
-  const sources = useMemo(() => repository.listSources(), []);
-  const notes = useMemo(() => repository.listNotes(), []);
+  const [draft, setDraft] = useState(urlQuery);
+  const [state, setState] = useState<SearchState>('idle');
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
 
-  const sourceHits = useMemo(() => {
-    if (needle.length === 0) return [];
-    return sources.filter((source) => {
-      const haystack = [
-        source.title,
-        source.authors.join(' '),
-        source.venue,
-        source.tags.join(' '),
-        String(source.year ?? ''),
-      ]
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(needle);
-    });
-  }, [sources, needle]);
+  useEffect(() => {
+    setDraft(urlQuery);
+  }, [urlQuery]);
 
-  const noteHits = useMemo(() => {
-    if (needle.length === 0) return [];
-    return notes.filter((note) =>
-      `${note.title} ${note.body} ${note.tags.join(' ')}`.toLowerCase().includes(needle),
-    );
-  }, [notes, needle]);
+  // 200 ms debounce: typing updates the URL, and the URL is the search input's
+  // single source of truth, so reloads and back/forward links work.
+  useEffect(() => {
+    if (draft.trim() === urlQuery) return undefined;
 
-  const total = sourceHits.length + noteHits.length;
+    const timer = window.setTimeout(() => {
+      const next = new URLSearchParams(params);
+      const trimmed = draft.trim();
+      if (trimmed.length === 0) next.delete('q');
+      else next.set('q', trimmed);
+      setParams(next, { replace: true });
+    }, DEBOUNCE_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [draft, urlQuery, params, setParams]);
+
+  useEffect(() => {
+    if (urlQuery.length === 0) {
+      setState('idle');
+      setHits([]);
+      setError(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setState('loading');
+    setError(null);
+    setHits([]);
+
+    searchAll(urlQuery, 50)
+      .then((results) => {
+        if (cancelled) return;
+        setHits(results);
+        setState('ready');
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setHits([]);
+        setState('failed');
+        setError(caught instanceof Error ? caught.message : 'The search request failed.');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [urlQuery, reloadToken]);
+
+  const groups = useMemo(() => groupSearchResults(hits), [hits]);
+  const total = hits.length;
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const next = new URLSearchParams(params);
+    const trimmed = draft.trim();
+    if (trimmed.length === 0) next.delete('q');
+    else next.set('q', trimmed);
+    setParams(next, { replace: true });
+  };
 
   return (
     <div className="page">
@@ -46,20 +118,55 @@ export default function Search() {
         <div className="page__head-main">
           <p className="eyebrow">Search</p>
           <h1 className="page__title">
-            {query.length === 0 ? 'Search the workspace' : `Results for “${query}”`}
+            {urlQuery.length === 0 ? 'Search the workspace' : `Results for “${urlQuery}”`}
           </h1>
           <p className="page__sub">
-            {query.length === 0
-              ? 'Titles, authors, venues, tags, and note bodies. Full-text search arrives with the desktop index.'
-              : `${total} ${total === 1 ? 'result' : 'results'} across sources and notes`}
+            {urlQuery.length === 0
+              ? 'Titles, authors, venues, full paper text, and note bodies.'
+              : `${total} ${total === 1 ? 'result' : 'results'} across papers and notes`}
           </p>
         </div>
       </div>
 
       <div className="page__body">
         <div className="search-page">
-          {query.length === 0 ? (
-            <div className="card settings__card">
+          <form role="search" className="form-row" style={{ gap: 8 }} onSubmit={handleSubmit}>
+            <input
+              className="input"
+              style={{ flex: 1 }}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              placeholder="Search papers and notes…"
+              aria-label="Search papers and notes"
+              autoFocus
+            />
+            <button type="submit" className="btn" disabled={draft.trim().length === 0}>
+              <SearchIcon size={14} />
+              Search
+            </button>
+          </form>
+
+          {state === 'loading' ? (
+            <p className="field__hint" role="status" style={{ marginTop: 10 }}>
+              Searching…
+            </p>
+          ) : null}
+
+          {state === 'failed' ? (
+            <div className="library-notice" role="alert" style={{ marginTop: 10 }}>
+              <p>Search index unavailable. {error}</p>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={() => setReloadToken((token) => token + 1)}
+              >
+                Retry
+              </button>
+            </div>
+          ) : null}
+
+          {urlQuery.length === 0 ? (
+            <div className="card settings__card" style={{ marginTop: 18 }}>
               <p className="eyebrow">Try a query</p>
               <div className="chip-row" style={{ marginTop: 10 }}>
                 {SUGGESTIONS.map((suggestion) => (
@@ -76,54 +183,41 @@ export default function Search() {
             </div>
           ) : null}
 
-          {query.length > 0 && total === 0 ? (
+          {urlQuery.length > 0 && state === 'ready' && total === 0 ? (
             <div className="empty">
               <SearchIcon size={22} />
-              <p>Nothing matched “{query}”.</p>
+              <p>No matches for “{urlQuery}”.</p>
               <p className="muted" style={{ fontSize: 11.5 }}>
-                Source text is not indexed yet; try an author, title, or tag.
+                Search inside PDF text requires extraction to be complete.
               </p>
             </div>
           ) : null}
 
-          {sourceHits.length > 0 ? (
-            <section className="search-group" aria-label="Sources">
+          {groups.sources.length > 0 ? (
+            <section className="search-group" aria-label="Papers">
               <h2 className="search-group__title">
-                Sources <span className="mono">{sourceHits.length}</span>
+                Papers <span className="mono">{groups.sources.length}</span>
               </h2>
-              {sourceHits.map((source) => (
-                <Link className="search-result" key={source.id} to={`/reader/${source.id}`}>
-                  <div className="search-result__title">{source.title}</div>
-                  <div className="search-result__meta">
-                    {source.authors.join(', ')} · {source.year ?? '—'} · {source.venue}
-                  </div>
-                  <div className="tag-row" style={{ marginTop: 6 }}>
-                    <StatusChip status={source.status} />
-                    {source.tags.map((tag) => (
-                      <span className="tag" key={tag}>
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
+              {groups.sources.map((hit) => (
+                <Link className="search-result" key={hit.id} to={`/reader/${hit.id}`}>
+                  <div className="search-result__title">{hit.title}</div>
+                  <HighlightedSnippet snippet={hit.snippet} />
+                  <div className="search-result__meta">Open paper in the reader</div>
                 </Link>
               ))}
             </section>
           ) : null}
 
-          {noteHits.length > 0 ? (
+          {groups.notes.length > 0 ? (
             <section className="search-group" aria-label="Notes">
               <h2 className="search-group__title">
-                Notes <span className="mono">{noteHits.length}</span>
+                Notes <span className="mono">{groups.notes.length}</span>
               </h2>
-              {noteHits.map((note) => (
-                <Link className="search-result" key={note.id} to="/notes">
-                  <div className="search-result__title">{note.title}</div>
-                  <div className="search-result__snippet">
-                    {truncateWords(note.body, 24).replace(/\[@[^\]]+\]/g, '')}
-                  </div>
-                  <div className="search-result__meta mono" style={{ fontSize: 10 }}>
-                    {note.tags.join(' · ')}
-                  </div>
+              {groups.notes.map((hit) => (
+                <Link className="search-result" key={hit.id} to="/notes">
+                  <div className="search-result__title">{hit.title}</div>
+                  <HighlightedSnippet snippet={hit.snippet} />
+                  <div className="search-result__meta">Open notes</div>
                 </Link>
               ))}
             </section>

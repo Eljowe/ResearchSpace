@@ -1,0 +1,237 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildLibraryRows,
+  filterLibraryRows,
+  LIBRARY_OVERSCAN,
+  LIBRARY_ROW_HEIGHT,
+  nextRowIndex,
+  rowFromSource,
+  sortLibraryRows,
+  visibleRowRange,
+  type LibraryRow,
+} from '../../../src/features/library/libraryModel';
+import type { Source } from '../../../src/lib/db/types';
+
+function source(overrides: Partial<Source> = {}): Source {
+  return {
+    id: 'src-1',
+    title: 'Attention Is All You Need',
+    authors: ['Ashish Vaswani', 'Noam Shazeer'],
+    year: 2017,
+    venue: 'NeurIPS',
+    status: 'read',
+    tags: ['nlp', 'transformers'],
+    kind: 'pdf',
+    addedAt: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function row(overrides: Partial<LibraryRow> = {}): LibraryRow {
+  return {
+    id: 'src-1',
+    title: 'A paper',
+    authors: 'Doe, Jane',
+    year: 2020,
+    container: 'Journal',
+    readingStatus: 'unread',
+    citeKey: 'doe2020paper',
+    tags: ['ml'],
+    metadataIncomplete: false,
+    addedAt: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('rowFromSource', () => {
+  it('projects the derived columns and detects incomplete metadata', () => {
+    expect(rowFromSource(source(), 'read')).toEqual({
+      id: 'src-1',
+      title: 'Attention Is All You Need',
+      authors: 'Ashish Vaswani; Noam Shazeer',
+      year: 2017,
+      container: 'NeurIPS',
+      readingStatus: 'read',
+      citeKey: 'src-1',
+      tags: ['nlp', 'transformers'],
+      metadataIncomplete: false,
+      addedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    const incomplete = rowFromSource(
+      source({ authors: [], year: null, venue: '  ', doi: null }),
+      'unread',
+    );
+    expect(incomplete.metadataIncomplete).toBe(true);
+  });
+
+  it('lets callers override tags and status for the browser overlays', () => {
+    const rows = buildLibraryRows([source({ status: 'read' })], {
+      readTags: () => ['saved-tag'],
+      readReadingStatus: () => 'skimming',
+    });
+
+    expect(rows[0]?.tags).toEqual(['saved-tag']);
+    expect(rows[0]?.readingStatus).toBe('skimming');
+  });
+});
+
+describe('filterLibraryRows', () => {
+  const rows = [
+    row({ id: 'a', readingStatus: 'unread', tags: ['ML', 'review'] }),
+    row({ id: 'b', readingStatus: 'read', tags: ['ml'] }),
+    row({ id: 'c', readingStatus: 'read', tags: ['methods'] }),
+  ];
+
+  it('composes status, membership, and case-insensitive tag filters', () => {
+    expect(filterLibraryRows(rows, { readingStatus: 'read' }).map((entry) => entry.id)).toEqual([
+      'b',
+      'c',
+    ]);
+    expect(filterLibraryRows(rows, { tag: 'ml' }).map((entry) => entry.id)).toEqual(['a', 'b']);
+
+    const members = new Set(['a', 'b']);
+    expect(
+      filterLibraryRows(rows, { readingStatus: 'read', tag: 'ml', memberIds: members }).map(
+        (entry) => entry.id,
+      ),
+    ).toEqual(['b']);
+  });
+
+  it('treats null filters as no filter', () => {
+    expect(
+      filterLibraryRows(rows, { readingStatus: null, tag: null, memberIds: null }),
+    ).toHaveLength(3);
+  });
+});
+
+describe('sortLibraryRows', () => {
+  const rows = [
+    row({ id: 'old', title: 'Zebra', year: 2019, addedAt: '2026-01-01T00:00:00.000Z' }),
+    row({ id: 'new', title: 'apple', year: null, addedAt: '2026-03-01T00:00:00.000Z' }),
+    row({ id: 'mid', title: 'Mango', year: 2021, addedAt: '2026-02-01T00:00:00.000Z' }),
+  ];
+
+  it('sorts added and title with the requested direction', () => {
+    expect(sortLibraryRows(rows, 'added', 'desc').map((entry) => entry.id)).toEqual([
+      'new',
+      'mid',
+      'old',
+    ]);
+    expect(sortLibraryRows(rows, 'title', 'asc').map((entry) => entry.id)).toEqual([
+      'new',
+      'mid',
+      'old',
+    ]);
+  });
+
+  it('keeps missing years last in both directions', () => {
+    expect(sortLibraryRows(rows, 'year', 'desc').map((entry) => entry.id)).toEqual([
+      'mid',
+      'old',
+      'new',
+    ]);
+    expect(sortLibraryRows(rows, 'year', 'asc').map((entry) => entry.id)).toEqual([
+      'old',
+      'mid',
+      'new',
+    ]);
+  });
+
+  it('does not mutate the input', () => {
+    const before = rows.map((entry) => entry.id);
+    sortLibraryRows(rows, 'title', 'asc');
+    expect(rows.map((entry) => entry.id)).toEqual(before);
+  });
+});
+
+describe('visibleRowRange', () => {
+  it('returns an empty window for an empty list', () => {
+    expect(visibleRowRange({ scrollTop: 0, viewportHeight: 600, rowHeight: 64, total: 0 })).toEqual(
+      {
+        start: 0,
+        end: 0,
+        offset: 0,
+        totalHeight: 0,
+      },
+    );
+  });
+
+  it('keeps the mounted window bounded for 2,000 rows', () => {
+    const total = 2000;
+    const viewportHeight = 600;
+    let largest = 0;
+
+    for (let scrollTop = 0; scrollTop <= total * LIBRARY_ROW_HEIGHT; scrollTop += 37) {
+      const window = visibleRowRange({
+        scrollTop,
+        viewportHeight,
+        rowHeight: LIBRARY_ROW_HEIGHT,
+        total,
+        overscan: LIBRARY_OVERSCAN,
+      });
+
+      const mounted = window.end - window.start;
+      largest = Math.max(largest, mounted);
+
+      expect(window.start).toBeGreaterThanOrEqual(0);
+      expect(window.end).toBeLessThanOrEqual(total);
+      expect(window.start).toBeLessThanOrEqual(window.end);
+      expect(window.totalHeight).toBe(total * LIBRARY_ROW_HEIGHT);
+    }
+
+    // ceil(600 / 64) = 10 visible rows, plus 5 on each side: 20 at most.
+    expect(largest).toBe(20);
+    expect(largest).toBeLessThan(50);
+  });
+
+  it('positions the spacer and clamp at the edges', () => {
+    const input = {
+      viewportHeight: 600,
+      rowHeight: LIBRARY_ROW_HEIGHT,
+      total: 2000,
+      overscan: LIBRARY_OVERSCAN,
+    };
+
+    const top = visibleRowRange({ ...input, scrollTop: 0 });
+    expect(top.start).toBe(0);
+    expect(top.end).toBe(15);
+    expect(top.offset).toBe(0);
+
+    const middle = visibleRowRange({ ...input, scrollTop: 500 * LIBRARY_ROW_HEIGHT });
+    expect(middle.start).toBe(495);
+    expect(middle.end).toBe(515);
+    expect(middle.offset).toBe(495 * LIBRARY_ROW_HEIGHT);
+
+    const bottom = visibleRowRange({
+      ...input,
+      scrollTop: 2000 * LIBRARY_ROW_HEIGHT,
+    });
+    expect(bottom.end).toBe(2000);
+  });
+
+  it('resolves degenerate geometry deterministically', () => {
+    const window = visibleRowRange({
+      scrollTop: Number.NaN,
+      viewportHeight: -10,
+      rowHeight: 0,
+      total: 3,
+      overscan: Number.NaN,
+    });
+
+    expect(window.start).toBe(0);
+    expect(window.end).toBeGreaterThanOrEqual(1);
+    expect(window.end).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('nextRowIndex', () => {
+  it('moves within the list and selects the first row from none', () => {
+    expect(nextRowIndex(-1, 1, 3)).toBe(0);
+    expect(nextRowIndex(0, 1, 3)).toBe(1);
+    expect(nextRowIndex(2, 1, 3)).toBe(2);
+    expect(nextRowIndex(0, -1, 3)).toBe(0);
+    expect(nextRowIndex(1, -1, 3)).toBe(0);
+    expect(nextRowIndex(0, 1, 0)).toBe(-1);
+  });
+});

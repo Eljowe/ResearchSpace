@@ -9,8 +9,10 @@ pub mod connection;
 pub mod merge;
 pub mod migrate;
 pub mod notes;
+pub mod search;
 pub mod settings;
 pub mod sources;
+pub mod sources_list;
 pub mod tags;
 
 use std::path::{Path, PathBuf};

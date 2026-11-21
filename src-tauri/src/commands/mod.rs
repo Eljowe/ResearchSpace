@@ -9,6 +9,7 @@ pub mod import;
 pub mod merge;
 pub mod metadata;
 pub mod notes;
+pub mod search;
 pub mod secrets;
 pub mod sources;
 pub mod store;
@@ -25,9 +26,13 @@ pub use merge::{
 };
 pub use metadata::lookup_metadata;
 pub use notes::{notes_create, notes_delete, notes_get, notes_list, notes_update};
+pub use search::{search_all, SearchResult};
 pub use secrets::{
     llm_key_delete, llm_key_set, llm_key_status, llm_settings_get, llm_settings_set,
 };
-pub use sources::{update_source_metadata, UpdateSourceMetadataResult};
+pub use sources::{
+    source_reading_status_set, sources_list, update_source_metadata, SourceReadingStatusResult,
+    SourcesListResult, UpdateSourceMetadataResult,
+};
 pub use store::{store_delete, store_read, store_write, StoredFile};
 pub use tags::source_tags_set;

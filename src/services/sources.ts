@@ -14,18 +14,193 @@ import { citeKey } from '../lib/csl/citeKey';
 import { deriveColumns, metadataComplete } from '../lib/csl/derive';
 import type { CslItem } from '../lib/csl/types';
 import {
+  buildLibraryRows,
+  filterLibraryRows,
+  legacyReadingStatus,
+  sortLibraryRows,
+  type LibrarySort,
+  type LibrarySortOrder,
+} from '../features/library/libraryModel';
+import { canTransition, type ReadingStatus } from '../lib/readingStatus';
+import {
   IpcError,
+  sourceReadingStatusSetPayloadSchema,
+  sourcesListPayloadSchema,
   updateSourceMetadataPayloadSchema,
+  type SourceListResult,
+  type SourceListRow,
   type SourceMetadata,
+  type SourceReadingStatus,
+  type SourceReadingStatusResult,
+  type SourcesListPayload,
   type UpdateSourceMetadataResult,
   type UpdateSourceMetadataPayload,
 } from './contracts';
 import { invoke, isTauriRuntime } from './ipc';
+import { repository } from '../db/memory';
+import { listCollectionMembers } from './collections';
+import { readBrowserTags } from './tags';
 
 /** The form builds CSL from its fields; validation happens in the service. */
 export interface UpdateSourceMetadataInput {
   sourceId: string;
   csl: CslItem;
+}
+
+/**
+ * Browser fallback reading status. The desktop row lives in `sources`; in a
+ * browser the map is the session store, seeded from the repository's legacy
+ * `status` so the sample library still shows a mix.
+ */
+const browserReadingStatus = new Map<string, ReadingStatus>();
+
+/** Resets the browser status store; tests call this between cases. */
+export function resetBrowserReadingStatus(): void {
+  browserReadingStatus.clear();
+}
+
+/** The browser store's current status for one source, if a write happened. */
+export function readBrowserReadingStatus(sourceId: string): ReadingStatus | undefined {
+  return browserReadingStatus.get(sourceId);
+}
+
+/** Library list query; `hiddenIds` only applies to the browser fallback. */
+export interface ListSourcesQuery {
+  sort?: LibrarySort;
+  order?: LibrarySortOrder;
+  readingStatus?: ReadingStatus;
+  collectionId?: string;
+  tag?: string;
+  /** Rows merged away in this session; the desktop query has no such concept. */
+  hiddenIds?: ReadonlySet<string>;
+}
+
+function parseListQuery(query: ListSourcesQuery): SourcesListPayload {
+  const input: Record<string, unknown> = {};
+  if (query.sort !== undefined) input.sort = query.sort;
+  if (query.order !== undefined) input.order = query.order;
+  if (query.readingStatus !== undefined) input.readingStatus = query.readingStatus;
+  if (query.collectionId !== undefined) input.collectionId = query.collectionId;
+  if (query.tag !== undefined) input.tag = query.tag;
+
+  const parsed = sourcesListPayloadSchema.safeParse(input);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    throw new IpcError({
+      code: 'E_VALIDATION',
+      message: first?.message ?? 'The library query is not valid.',
+      details: {
+        issues: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          code: issue.code,
+        })),
+      },
+    });
+  }
+  return parsed.data;
+}
+
+async function listSourcesInBrowser(
+  payload: SourcesListPayload,
+  hiddenIds: ReadonlySet<string> | undefined,
+): Promise<SourceListRow[]> {
+  const sources = repository
+    .listSources()
+    .filter((source) => hiddenIds === undefined || !hiddenIds.has(source.id));
+
+  const memberIds =
+    payload.collectionId === undefined
+      ? null
+      : new Set(await listCollectionMembers(payload.collectionId));
+
+  const rows = buildLibraryRows(sources, {
+    readTags: (source) => readBrowserTags(source.id) ?? source.tags,
+    readReadingStatus: (source) =>
+      readBrowserReadingStatus(source.id) ?? legacyReadingStatus(source),
+  });
+
+  return sortLibraryRows(
+    filterLibraryRows(rows, {
+      readingStatus: payload.readingStatus ?? null,
+      tag: payload.tag ?? null,
+      memberIds,
+    }),
+    payload.sort,
+    payload.order,
+  );
+}
+
+/**
+ * Lists live sources for the library table.
+ *
+ * Desktop: `sources_list` sorts and filters in SQLite. Browser: the same model
+ * functions run over the shared in-memory repository, with the saved tag map
+ * and reading-status map layered on top.
+ */
+export async function listSources(query: ListSourcesQuery = {}): Promise<SourceListRow[]> {
+  const payload = parseListQuery(query);
+  if (!isTauriRuntime()) {
+    return listSourcesInBrowser(payload, query.hiddenIds);
+  }
+
+  const result = await invoke<SourceListResult>('sources_list', payload);
+  return result.rows;
+}
+
+/**
+ * Sets one source's reading status, never downgrading.
+ *
+ * The desktop command returns the stored status, which is the current one when
+ * the request was a downgrade. The browser fallback applies `canTransition`
+ * before writing, so both paths answer the same way.
+ *
+ * @throws {IpcError} `E_VALIDATION` for a bad status, `E_NOT_FOUND` for a
+ * missing source.
+ */
+export async function setReadingStatus(
+  sourceId: string,
+  status: ReadingStatus,
+): Promise<SourceReadingStatus> {
+  const parsed = sourceReadingStatusSetPayloadSchema.safeParse({ sourceId, status });
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    throw new IpcError({
+      code: 'E_VALIDATION',
+      message: first?.message ?? 'The reading status is not valid.',
+      details: {
+        issues: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          code: issue.code,
+        })),
+      },
+    });
+  }
+
+  if (isTauriRuntime()) {
+    const result = await invoke<SourceReadingStatusResult>(
+      'source_reading_status_set',
+      parsed.data,
+    );
+    return result.source;
+  }
+
+  const source = repository.getSource(parsed.data.sourceId);
+  if (source === undefined) {
+    throw new IpcError({
+      code: 'E_NOT_FOUND',
+      message: `No source with id ${parsed.data.sourceId}.`,
+    });
+  }
+
+  const current = readBrowserReadingStatus(parsed.data.sourceId) ?? legacyReadingStatus(source);
+  const effective = canTransition(current, parsed.data.status) ? parsed.data.status : current;
+  browserReadingStatus.set(parsed.data.sourceId, effective);
+
+  return {
+    sourceId: parsed.data.sourceId,
+    readingStatus: effective,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 function validate(input: UpdateSourceMetadataInput): UpdateSourceMetadataPayload {
