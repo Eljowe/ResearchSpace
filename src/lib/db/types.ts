@@ -79,6 +79,48 @@ export interface BriefRecord {
   createdAt: string;
 }
 
+export type BoardNodeKind = 'paper' | 'note' | 'text' | 'group';
+
+/** The five relation kinds a board edge may carry (UX section 11). */
+export type BoardEdgeKind = 'cites' | 'extends' | 'supports' | 'contradicts' | 'related';
+
+/** One node of the board layout. Coordinates are board units, not screen pixels. */
+export interface BoardNode {
+  id: string;
+  kind: BoardNodeKind;
+  /** Source id for `paper`, note id for `note`; null for `text` and `group`. */
+  refId: string | null;
+  x: number;
+  y: number;
+  /** Persisted frame size; only groups are resizable. */
+  w?: number;
+  h?: number;
+  /** Persisted stacking order, stable across reloads. */
+  z: number;
+  collapsed: boolean;
+  /** Group node id when the node belongs to a group frame. */
+  parent?: string;
+  /** Display snapshot so a placeholder stays readable after its reference is gone. */
+  title?: string;
+  /** Body of a free-text node. */
+  body?: string;
+}
+
+export interface BoardEdge {
+  id: string;
+  from: string;
+  to: string;
+  kind: BoardEdgeKind;
+  label?: string;
+}
+
+/** Pan/zoom position of the board canvas, in React Flow viewport units. */
+export interface BoardViewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
 /**
  * The persistence seam. The in-memory implementation backs the browser build;
  * a SQLite-backed implementation will target the Tauri shell behind this same
@@ -107,4 +149,20 @@ export interface Repository {
   saveBrief(record: BriefRecord): BriefRecord;
   /** Every anchor row of every brief for the source, in brief order. */
   listAnchors(sourceId: string): ClaimAnchor[];
+
+  /*
+   * Board persistence (`board_nodes`, `board_edges`, one viewport row). The
+   * Tauri commands land behind these same methods; the memory store is the
+   * browser-build implementation of the seam.
+   */
+  listBoardNodes(): BoardNode[];
+  /** Upsert by id; returns the stored rows. */
+  saveBoardNodes(nodes: readonly BoardNode[]): BoardNode[];
+  /** Removes the node and every edge touching it. */
+  deleteBoardNode(id: string): boolean;
+  listBoardEdges(): BoardEdge[];
+  saveBoardEdges(edges: readonly BoardEdge[]): BoardEdge[];
+  deleteBoardEdge(id: string): boolean;
+  getBoardViewport(): BoardViewport | null;
+  saveBoardViewport(viewport: BoardViewport): BoardViewport;
 }

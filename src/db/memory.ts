@@ -1,5 +1,8 @@
 import type {
   Annotation,
+  BoardEdge,
+  BoardNode,
+  BoardViewport,
   BriefCacheKey,
   BriefRecord,
   Note,
@@ -14,6 +17,9 @@ export interface MemorySeed {
   notes?: Note[];
   annotations?: Annotation[];
   briefs?: BriefRecord[];
+  boardNodes?: BoardNode[];
+  boardEdges?: BoardEdge[];
+  boardViewport?: BoardViewport | null;
 }
 
 function cloneSource(source: Source): Source {
@@ -22,6 +28,78 @@ function cloneSource(source: Source): Source {
 
 function cloneNote(note: Note): Note {
   return { ...note, sourceIds: [...note.sourceIds], tags: [...note.tags] };
+}
+
+function cloneBoardNode(node: BoardNode): BoardNode {
+  return { ...node };
+}
+
+function cloneBoardEdge(edge: BoardEdge): BoardEdge {
+  return { ...edge };
+}
+
+/**
+ * Starter layout for the browser build: the first three library papers and one
+ * note, wired with two seeded relations. It is deliberately derived from the
+ * shared fixtures so a custom `sources` seed starts with an empty board.
+ */
+function defaultBoardNodes(): BoardNode[] {
+  const papers = seedLibrary.slice(0, 3).map((source, index) => ({
+    id: `board-${source.id}`,
+    kind: 'paper' as const,
+    refId: source.id,
+    x: 70 + index * 290,
+    y: index === 1 ? 170 : 70,
+    z: index + 1,
+    collapsed: false,
+    title: source.title,
+  }));
+
+  const notes = seedNoteData.slice(0, 1).map((note, index) => ({
+    id: `board-${note.id}`,
+    kind: 'note' as const,
+    refId: note.id,
+    x: 120,
+    y: 360,
+    z: papers.length + index + 1,
+    collapsed: false,
+    title: note.title,
+  }));
+
+  return [...papers, ...notes];
+}
+
+function defaultBoardEdges(): BoardEdge[] {
+  const [first, second, third] = seedLibrary;
+  const note = seedNoteData[0];
+  const edges: BoardEdge[] = [];
+
+  if (first !== undefined && second !== undefined) {
+    edges.push({
+      id: `edge-${first.id}-${second.id}`,
+      from: `board-${first.id}`,
+      to: `board-${second.id}`,
+      kind: 'cites',
+    });
+  }
+  if (second !== undefined && third !== undefined) {
+    edges.push({
+      id: `edge-${second.id}-${third.id}`,
+      from: `board-${second.id}`,
+      to: `board-${third.id}`,
+      kind: 'extends',
+    });
+  }
+  if (first !== undefined && note !== undefined) {
+    edges.push({
+      id: `edge-${note.id}-${first.id}`,
+      from: `board-${note.id}`,
+      to: `board-${first.id}`,
+      kind: 'supports',
+    });
+  }
+
+  return edges;
 }
 
 function cloneAnnotation(annotation: Annotation): Annotation {
@@ -62,6 +140,19 @@ export function createMemoryRepository(seed: MemorySeed = {}): Repository {
   const notes: Note[] = (seed.notes ?? seedNoteData).map(cloneNote);
   const annotations: Annotation[] = (seed.annotations ?? seedAnnotationData).map(cloneAnnotation);
   const briefs: BriefRecord[] = (seed.briefs ?? []).map(cloneBriefRecord);
+  // A caller who brings its own sources gets an empty board unless it also
+  // supplies nodes; the shared fixtures get the starter layout.
+  const usesSharedSources = seed.sources === undefined;
+  const boardNodes: BoardNode[] = (
+    seed.boardNodes ?? (usesSharedSources ? defaultBoardNodes() : [])
+  ).map(cloneBoardNode);
+  const boardEdges: BoardEdge[] = (
+    seed.boardEdges ?? (usesSharedSources ? defaultBoardEdges() : [])
+  ).map(cloneBoardEdge);
+  let boardViewport: BoardViewport | null =
+    seed.boardViewport === undefined || seed.boardViewport === null
+      ? null
+      : { ...seed.boardViewport };
 
   const findSource = (id: string): Source | undefined => sources.find((source) => source.id === id);
   const findNote = (id: string): Note | undefined => notes.find((note) => note.id === id);
@@ -170,6 +261,71 @@ export function createMemoryRepository(seed: MemorySeed = {}): Repository {
         .filter((record) => record.sourceId === sourceId)
         .flatMap((record) => record.anchors)
         .map((anchor) => structuredClone(anchor));
+    },
+
+    listBoardNodes(): BoardNode[] {
+      return boardNodes
+        .slice()
+        .sort((a, b) => a.z - b.z || a.id.localeCompare(b.id))
+        .map(cloneBoardNode);
+    },
+
+    saveBoardNodes(nodes: readonly BoardNode[]): BoardNode[] {
+      for (const node of nodes) {
+        const index = boardNodes.findIndex((candidate) => candidate.id === node.id);
+        if (index === -1) boardNodes.push(cloneBoardNode(node));
+        else boardNodes[index] = cloneBoardNode(node);
+      }
+      return nodes.map(cloneBoardNode);
+    },
+
+    deleteBoardNode(id: string): boolean {
+      const index = boardNodes.findIndex((node) => node.id === id);
+      if (index === -1) return false;
+      boardNodes.splice(index, 1);
+
+      // A group is a frame, not an owner: its children keep their place.
+      for (const node of boardNodes) {
+        if (node.parent === id) delete node.parent;
+      }
+
+      // SQLite will cascade this through `board_edges`; the seam mirrors it.
+      for (let edgeIndex = boardEdges.length - 1; edgeIndex >= 0; edgeIndex -= 1) {
+        const edge = boardEdges[edgeIndex];
+        if (edge !== undefined && (edge.from === id || edge.to === id)) {
+          boardEdges.splice(edgeIndex, 1);
+        }
+      }
+      return true;
+    },
+
+    listBoardEdges(): BoardEdge[] {
+      return boardEdges.map(cloneBoardEdge);
+    },
+
+    saveBoardEdges(edges: readonly BoardEdge[]): BoardEdge[] {
+      for (const edge of edges) {
+        const index = boardEdges.findIndex((candidate) => candidate.id === edge.id);
+        if (index === -1) boardEdges.push(cloneBoardEdge(edge));
+        else boardEdges[index] = cloneBoardEdge(edge);
+      }
+      return edges.map(cloneBoardEdge);
+    },
+
+    deleteBoardEdge(id: string): boolean {
+      const index = boardEdges.findIndex((edge) => edge.id === id);
+      if (index === -1) return false;
+      boardEdges.splice(index, 1);
+      return true;
+    },
+
+    getBoardViewport(): BoardViewport | null {
+      return boardViewport === null ? null : { ...boardViewport };
+    },
+
+    saveBoardViewport(viewport: BoardViewport): BoardViewport {
+      boardViewport = { ...viewport };
+      return { ...boardViewport };
     },
   };
 }

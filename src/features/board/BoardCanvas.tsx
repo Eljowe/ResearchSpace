@@ -1,0 +1,254 @@
+/**
+ * The board canvas: a controlled React Flow instance fed by `buildBoardGraph`.
+ *
+ * Node positions are previewed while dragging and committed once on release;
+ * a group drag previews its whole subtree through `moveGroupBy`. The standalone
+ * instance is captured in `onInit` (no provider) so the page can fit the view.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ReactFlow,
+  type Connection,
+  type EdgeChange,
+  type EdgeTypes,
+  type Node,
+  type NodeChange,
+  type NodeTypes,
+  type ReactFlowInstance,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import type { BoardEdge, BoardNode, BoardViewport } from '../../lib/db/types';
+import { buildBoardGraph, type BoardGraphRefs } from './boardGraph';
+import {
+  canConnect,
+  MAX_BOARD_ZOOM,
+  MIN_BOARD_ZOOM,
+  moveGroupBy,
+  type BoardCanvasSize,
+} from './boardModel';
+import { GroupNode } from './GroupNode';
+import { NoteNode } from './NoteNode';
+import { PaperNode } from './PaperNode';
+import { RelationEdge } from './RelationEdge';
+import { TextNode } from './TextNode';
+import {
+  useBoardActions,
+  type BoardFlowEdge,
+  type BoardFlowNode,
+  type BoardNodeBox,
+} from './boardUi';
+
+/* The node components all read `BoardFlowNode`; the map itself is untyped. */
+const NODE_TYPES = {
+  paper: PaperNode,
+  note: NoteNode,
+  text: TextNode,
+  group: GroupNode,
+} as NodeTypes;
+
+const EDGE_TYPES = { relation: RelationEdge } as EdgeTypes;
+
+export interface BoardCanvasProps {
+  nodes: readonly BoardNode[];
+  edges: readonly BoardEdge[];
+  viewport: BoardViewport;
+  initialViewport: BoardViewport | null;
+  previewGroupBox: Readonly<Record<string, BoardNodeBox>>;
+  openEdgeId: string | null;
+  refs: BoardGraphRefs;
+  onInit(instance: ReactFlowInstance<BoardFlowNode, BoardFlowEdge>): void;
+  onCanvasSize(size: BoardCanvasSize): void;
+  onViewportChange(viewport: BoardViewport): void;
+  onCommitPosition(id: string, x: number, y: number): void;
+  onConnect(from: string, to: string): void;
+}
+
+interface DragPreview {
+  id: string;
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+}
+
+export function BoardCanvas({
+  nodes,
+  edges,
+  viewport,
+  initialViewport,
+  previewGroupBox,
+  openEdgeId,
+  refs,
+  onInit,
+  onCanvasSize,
+  onViewportChange,
+  onCommitPosition,
+  onConnect,
+}: BoardCanvasProps) {
+  const actions = useBoardActions();
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<DragPreview | null>(null);
+  const [selectedNodeIds, setSelectedNodeIds] = useState<ReadonlySet<string>>(new Set());
+  const [selectedEdgeIds, setSelectedEdgeIds] = useState<ReadonlySet<string>>(new Set());
+
+  useEffect(() => {
+    const element = wrapRef.current;
+    if (element === null) return;
+
+    const measure = (): void => {
+      onCanvasSize({ width: element.clientWidth, height: element.clientHeight });
+    };
+    measure();
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [onCanvasSize]);
+
+  useEffect(() => {
+    if (openEdgeId === null) return;
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') actions.closeEdgeMenu();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [actions, openEdgeId]);
+
+  /** Nodes with the drag preview applied; the stored layout stays untouched. */
+  const previewNodes = useMemo((): readonly BoardNode[] => {
+    if (drag === null) return nodes;
+    const stored = nodes.find((candidate) => candidate.id === drag.id);
+    if (stored === undefined) return nodes;
+    if (stored.kind === 'group') return moveGroupBy(nodes, drag.id, drag.dx, drag.dy);
+    return nodes.map((candidate) =>
+      candidate.id === drag.id ? { ...candidate, x: drag.x, y: drag.y } : candidate,
+    );
+  }, [drag, nodes]);
+
+  const graph = useMemo(
+    () => buildBoardGraph(previewNodes, edges, { viewport, previewGroupBox, openEdgeId, refs }),
+    [edges, openEdgeId, previewGroupBox, previewNodes, refs, viewport],
+  );
+
+  /** Controlled selection: React Flow only reports changes, the props decide. */
+  const flowNodes = useMemo(
+    () =>
+      graph.flowNodes.map((node) => ({
+        ...node,
+        selected: selectedNodeIds.has(node.id),
+      })),
+    [graph.flowNodes, selectedNodeIds],
+  );
+
+  const flowEdges = useMemo(
+    () =>
+      graph.flowEdges.map((edge) => ({
+        ...edge,
+        selected: selectedEdgeIds.has(edge.id),
+      })),
+    [graph.flowEdges, selectedEdgeIds],
+  );
+
+  const onNodesChange = useCallback((changes: NodeChange<BoardFlowNode>[]): void => {
+    const selection = changes.filter((change) => change.type === 'select');
+    if (selection.length === 0) return;
+    setSelectedNodeIds((current) => {
+      const next = new Set(current);
+      for (const change of selection) {
+        if (change.selected) next.add(change.id);
+        else next.delete(change.id);
+      }
+      return next;
+    });
+  }, []);
+
+  const onEdgesChange = useCallback((changes: EdgeChange<BoardFlowEdge>[]): void => {
+    const selection = changes.filter((change) => change.type === 'select');
+    if (selection.length === 0) return;
+    setSelectedEdgeIds((current) => {
+      const next = new Set(current);
+      for (const change of selection) {
+        if (change.selected) next.add(change.id);
+        else next.delete(change.id);
+      }
+      return next;
+    });
+  }, []);
+
+  const isValidConnection = useCallback(
+    (connection: Connection | BoardFlowEdge): boolean =>
+      canConnect(
+        connection.source,
+        connection.target,
+        edges.map((edge) => ({ from: edge.from, to: edge.to })),
+      ).ok,
+    [edges],
+  );
+
+  const startDrag = useCallback(
+    (_event: unknown, node: Node): void => {
+      const stored = nodes.find((candidate) => candidate.id === node.id);
+      if (stored === undefined) return;
+      setDrag({
+        id: node.id,
+        x: node.position.x,
+        y: node.position.y,
+        dx: node.position.x - stored.x,
+        dy: node.position.y - stored.y,
+      });
+    },
+    [nodes],
+  );
+
+  const moveDrag = useCallback(
+    (event: unknown, node: Node): void => {
+      startDrag(event, node);
+    },
+    [startDrag],
+  );
+
+  const endDrag = useCallback(
+    (_event: unknown, node: Node): void => {
+      setDrag(null);
+      onCommitPosition(node.id, node.position.x, node.position.y);
+    },
+    [onCommitPosition],
+  );
+
+  const viewportProps =
+    initialViewport === null
+      ? { fitView: true, fitViewOptions: { padding: 0.24, maxZoom: 1 } }
+      : { defaultViewport: initialViewport };
+
+  return (
+    <div className="board-flow" ref={wrapRef}>
+      <ReactFlow<BoardFlowNode, BoardFlowEdge>
+        {...viewportProps}
+        nodes={flowNodes}
+        edges={flowEdges}
+        nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        minZoom={MIN_BOARD_ZOOM}
+        maxZoom={MAX_BOARD_ZOOM}
+        onInit={onInit}
+        onMoveEnd={(_event, next) => onViewportChange({ x: next.x, y: next.y, zoom: next.zoom })}
+        onNodeDragStart={startDrag}
+        onNodeDrag={moveDrag}
+        onNodeDragStop={endDrag}
+        isValidConnection={isValidConnection}
+        onConnect={(connection) => {
+          if (connection.source === null || connection.target === null) return;
+          onConnect(connection.source, connection.target);
+        }}
+        onPaneClick={actions.closeEdgeMenu}
+        nodesFocusable={false}
+        edgesFocusable={false}
+        deleteKeyCode={null}
+        proOptions={{ hideAttribution: true }}
+      />
+    </div>
+  );
+}
