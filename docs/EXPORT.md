@@ -1,0 +1,244 @@
+# EXPORT
+
+## 1. Principle
+
+CSL-JSON is the pivot. Everything stored, imported, cited, and exported goes through it. No feature stores BibTeX or RIS as truth, and no exporter reads SQLite directly: `sources.csl_json` -> `CslItem[]` -> a pure renderer.
+
+```ts
+// src/lib/csl/types.ts (subset of CSL-JSON 1.0.2)
+export interface CslName { family?: string; given?: string; literal?: string; suffix?: string }
+export interface CslDate { 'date-parts': [[number]?] | [[number, number]?] | [[number, number, number]?] }
+export interface CslItem {
+  id: string;
+  type: string;
+  title?: string;
+  author?: CslName[];
+  editor?: CslName[];
+  'container-title'?: string;
+  'collection-title'?: string;
+  volume?: string | number;
+  issue?: string | number;
+  page?: string;
+  'number-of-pages'?: string;
+  issued?: CslDate;
+  accessed?: CslDate;
+  publisher?: string;
+  'publisher-place'?: string;
+  DOI?: string;
+  URL?: string;
+  ISBN?: string;
+  ISSN?: string;
+  language?: string;
+  abstract?: string;
+  note?: string;
+  event?: { name?: string; 'event-place'?: string };
+  [key: string]: unknown;
+}
+```
+
+`id` in CSL is the internal source id; `cite_key` is passed alongside as `citation-key` when rendering and is the key used in notes. This split avoids changing CSL `id` semantics when a key is regenerated.
+
+## 2. Format support
+
+| Format | Engine | Scope |
+|---|---|---|
+| APA 7 | citation-js + CSL `apa` | Bibliography, in-text citation |
+| Chicago author-date | CSL `chicago-author-date` | Bibliography, in-text citation |
+| Chicago notes-bibliography | CSL `chicago-note-bibliography` (fallback: author-date) | Bibliography; notes style in note preview only |
+| IEEE | CSL `ieee` | Bibliography, numeric citation |
+| Vancouver | CSL `vancouver` | Bibliography, numeric citation |
+| BibTeX | `@citation-js/plugin-bibtex` | `.bib` file |
+| RIS | `@citation-js/plugin-bibtex` RIS support | `.ris` file |
+| Markdown notes | Template writer | `.md` + `.bib` |
+| CSL-JSON | `JSON.stringify` | Backup/interchange |
+
+## 3. Field mapping
+
+CSL -> BibTeX and RIS. `citation-js` performs most of this; the table is the contract for tests and for fields we fill or repair ourselves.
+
+| CSL | BibTeX | RIS | Notes |
+|---|---|---|---|
+| `type` | entry type (below) | `TY` | Unknown -> `@misc` / `GEN` |
+| `citation-key` | `@type{key,` | - | We supply; citation-js would generate `AuthorYear` |
+| `author[].family/given` | `author = {Family, Given and ...}` | `AU  - Family, Given` | `literal` names pass through |
+| `editor` | `editor` | `A2` / `ED` | - |
+| `title` | `title = {{...}}` | `TI` | Double braces preserve case |
+| `container-title` | `journal` (article), `booktitle` (inproceedings) | `JO` / `T2` | - |
+| `volume` | `volume` | `VL` | - |
+| `issue` | `number` | `IS` | - |
+| `page` | `pages = {12--18}` | `SP` + `EP` | Split on `-` or `--`; single page -> `SP` only |
+| `issued.date-parts[0]` | `year` | `PY` | Full date -> `PY  - 2017/06/12` |
+| `publisher` | `publisher` | `PB` | - |
+| `publisher-place` | `address` | `CY` | - |
+| `DOI` | `doi` | `DO` | URL form stripped to bare DOI |
+| `URL` | `url` | `UR` | - |
+| `accessed` | `urldate` | `Y2` | Only for web sources |
+| `ISBN` / `ISSN` | `isbn` / `issn` | `SN` | - |
+| `abstract` | `abstract` | `AB` | Optional in `.bib`; off by default |
+| `language` | `language` | `LA` | BCP-47 where known |
+| `event.name` | `eventtitle` | `CONF` | Conference papers |
+| `note` | `note` | `N1` | Free text; kept on import |
+
+CSL type -> BibTeX:
+
+| CSL type | BibTeX | RIS |
+|---|---|---|
+| `article-journal` | `@article` | `JOUR` |
+| `paper-conference` | `@inproceedings` | `CONF` |
+| `book` | `@book` | `BOOK` |
+| `chapter` | `@incollection` | `CHAP` |
+| `thesis` | `@phdthesis` / `@mastersthesis` | `THES` |
+| `report` | `@techreport` | `RPRT` |
+| `webpage` | `@misc` | `ELEC` |
+| `manuscript` | `@unpublished` | `UNPB` |
+| `preprint` | `@misc` | `GEN` |
+| anything else | `@misc` | `GEN` |
+
+## 4. citation-js usage
+
+```ts
+// src/lib/export/csl.ts
+import { Cite } from '@citation-js/core';
+import '@citation-js/plugin-bibtex';
+import '@citation-js/plugin-csl';
+
+export type BibStyle = 'apa' | 'chicago-author-date' | 'chicago-note-bibliography' | 'ieee' | 'vancouver';
+
+export function renderBibliography(items: CslItem[], style: BibStyle): string {
+  if (items.length === 0) return '';
+  return new Cite(items).format('bibliography', {
+    format: 'text',
+    template: style,
+    lang: 'en-US',
+  });
+}
+
+export function renderCitation(keys: string[], style: BibStyle, items: CslItem[]): string {
+  return new Cite(items).format('citation', {
+    format: 'text',
+    template: style,
+    lang: 'en-US',
+    entry: keys,
+  });
+}
+```
+
+Rules:
+
+- Load once at module scope; citation-js registration is global and must not run per call.
+- `format: 'text'` in lists and notes; `format: 'html'` only inside the preview iframe, with sanitisation disabled because the input is our own rendered bibliography (still escaped by citation-js).
+- Sort bibliography by the style's rules (citation-js does it); for BibTeX, sort keys alphabetically for stable diffs.
+- Never mutate `CslItem` objects; clone before adding `citation-key`.
+- BibTeX output: `new Cite(items).format('bibtex')`; post-process only line endings and key formatting, never field contents.
+
+## 5. Cite keys
+
+Generated at import/metadata-save time and stored in `sources.cite_key`:
+
+```
+base = ascii(lower(family of first author)) + year
+       + first significant title word (stopwords removed, max 12 chars)
+       e.g. vaswani2017attention, devlin2019bert, ioannidis2005why
+no author  -> "anon" + year
+no year    -> family + "nd"
+non-latin  -> transliterate via a small mapping; fallback "ref" + short id
+```
+
+Collision handling:
+
+1. If the key is free among non-deleted sources, use it.
+2. Otherwise append `a`, `b`, ... to the year (`smith2020a`), then to the whole key (`smith2020aa`).
+3. Regeneration is explicit (metadata edit shows the key with a "regenerate" button). Changing a key rewrites `note_refs.cite_key` and the note body's `[@old]` markers in one transaction after confirmation, because a broken citation is worse than an ugly key.
+4. Duplicate keys in imported `.bib` are suffixed on import; the import report lists both.
+
+`citeKey(item)` is pure in `src/lib/csl/citeKey.ts` and takes the set of existing keys, so exports of a library with pre-existing collisions are deterministic.
+
+## 6. Export scopes
+
+| Scope | Query | Use |
+|---|---|---|
+| Whole library | all non-deleted sources | Backup, moving to another manager |
+| Collection | `collection_items` for collection | Reading list handoff |
+| Selection | explicit ids | Ad-hoc |
+| Cited only | distinct `cite_key` in `note_refs` for chosen notes | Thesis chapter bibliography |
+| Note | keys cited in one note, plus that note as Markdown | Draft handoff |
+
+Cited-only is computed from `note_refs`, not by parsing Markdown. A fallback parser scans `[@key]` in note bodies and reports unknown keys as warnings, so hand-typed citations are not silently omitted.
+
+```sql
+SELECT DISTINCT s.* FROM note_refs r
+JOIN sources s ON s.id = r.source_id
+WHERE r.note_id IN (/* selected notes */) AND s.deleted_at IS NULL
+ORDER BY s.cite_key;
+```
+
+## 7. Notes to Markdown and Pandoc
+
+Export produces a folder or zip:
+
+```
+chapter-3.md
+chapter-3.bib
+```
+
+`chapter-3.md`:
+
+```markdown
+---
+title: "Chapter 3 - Attention"
+exported: 2026-11-21
+csl-style: apa
+---
+
+The Transformer replaces recurrence with self-attention [@vaswani2017attention].
+The claim is supported by the reported BLEU gains [@vaswani2017attention, p. 8].
+
+## References
+
+::: {#refs}
+:::
+```
+
+- Citation markers stay as Pandoc-compatible `[@key]`.
+- The appended `References` div is optional; when exporting for Pandoc, leave it empty and pass `--citeproc` so the style comes from CSL.
+- `chapter-3.bib` contains only cited entries, keys matching `cite_key`.
+- Command printed in the export dialog:
+
+```
+pandoc chapter-3.md --citeproc --bibliography=chapter-3.bib \
+  --csl=apa.csl -o chapter-3.docx
+```
+
+- In-app preview renders citations with citation-js and a generated References list, so the user sees the style before exporting.
+- Passage-level quotes are exported as blockquotes with a page locator, not as citation metadata: `> "We employ..."\n> -- Vaswani et al., p. 4`.
+
+## 8. File writing
+
+- Exports go to a user-chosen folder via the native save dialog (default `Documents/researchSpace`).
+- Written by Rust with the same atomic-write helper as the store: temp file, fsync, rename.
+- Names: `<library-slug>-<date>.bib`, `<library-slug>-<date>.ris`, `<note-slug>.md`, `<note-slug>.bib`. Illegal Windows characters replaced; collisions get ` (2)`.
+- A manifest line is shown after export: counts, style, skipped items, file paths. "Open folder" action.
+- Export never deletes or moves source files.
+
+## 9. Missing metadata
+
+| Missing | Behaviour | Export |
+|---|---|---|
+| Title | Falls back to filename at import; flagged incomplete | Export as-is with warning |
+| Authors | `authors_text = ''`, CSL author omitted | citation-js renders "n.a."; warning lists the item |
+| Year | `year = NULL`, `issued` omitted | `n.d.` in APA/Chicago; BibTeX omits `year`; warning |
+| Container | Omitted | `@misc` for journal-like items; warning |
+| Pages | Omitted | No `pages`/`SP`; warning |
+| DOI | Omitted; no fabricated DOI | No `doi` field |
+| Publisher | Omitted | No `publisher` |
+
+The export dialog shows "N items have incomplete metadata" with a link to filter the library by `metadata_incomplete = 1`. Export proceeds if the user confirms; the produced file includes a comment header for BibTeX listing skipped fields? No: comments break some parsers. Instead, warnings are written to a sidecar `export-report.txt` and shown in the dialog.
+
+## 10. Tests
+
+- Round trip: `BibTeX fixture -> CSL -> BibTeX` preserves author family/given, title case, year, DOI, pages.
+- Style snapshots: one 6-item fixture library rendered in all five CSL styles; snapshots reviewed on change.
+- Key collisions: three `smith2020` papers produce `smith2020`, `smith2020a`, `smith2020b` in insertion order.
+- Cited-only: notes citing 2 of 10 papers export 2 entries plus a report of unknown markers.
+- Unicode: names with diacritics survive BibTeX (UTF-8, no LaTeX escaping beyond citation-js defaults).
+- Empty library: export buttons disabled with a reason; direct call returns `E_EXPORT` with a clear message.

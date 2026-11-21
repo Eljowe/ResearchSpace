@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-ssr/
+coverage/
+*.local
+*.log
+.DS_Store
+Thumbs.db
+.vite/
+src-tauri/target/
+src-tauri/gen/
+.env
+.env.*
+!.env.example

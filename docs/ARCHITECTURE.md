@@ -1,0 +1,363 @@
+# ARCHITECTURE
+
+## 1. Goals and constraints
+
+- Single-user, offline-first Windows desktop app. Files and SQLite are the source of truth.
+- The LLM is untrusted input. Every generated claim must be verified against extracted text before it is shown as grounded.
+- No server, no accounts, no sync in v1. The only network calls are metadata lookup (Crossref/arXiv) and the selected LLM provider.
+- v1 has exactly one PDF runtime: pdf.js in the renderer. A Python/Docling worker is a later implementation of the same `ingest` interface, not a parallel path.
+- Target library: 30-300 papers (hard warning above 2,000). Target PDF: 1-100 MB, up to 1,000 pages.
+
+## 2. Processes
+
+| Process | Runtime | Responsibility |
+|---|---|---|
+| Tauri shell | Rust | Window, filesystem, SQLite, network metadata, job leasing for Rust-owned jobs, keychain, updater |
+| Renderer | WebView2 + React 19 | UI, pdf.js rendering and extraction, LLM calls, anchor resolution, citation rendering, board |
+| pdf.js worker | Web worker | PDF parsing and text extraction off the UI thread |
+| Python sidecar (not in v1) | CPython + Docling/GROBID | Future `ingest` implementation for hard PDFs; spawned and supervised by Rust, JSON over stdio |
+
+Two runtimes already exist in Tauri (Rust shell + JS renderer); adding Python would add a third packaging and IPC surface for a capability pdf.js mostly provides. The `ingest` interface keeps that door open cheaply.
+
+The renderer can be reloaded; a job in progress is leased and resumes or is retried. No long-lived state lives only in JS memory.
+
+## 3. Layers and module boundaries
+
+```
++---------------------------------------------------------------+
+| app/            router, shell, providers, error boundary       |
++---------------------------------------------------------------+
+| features/       library | reader | notes | board | search | settings
+|                 one folder per screen; hooks + api.ts per feature
++---------------------------------------------------------------+
+| components/     shared presentational UI (no I/O)              |
++---------------------------------------------------------------+
+| services/       typed IPC, pdf extraction, llm, files, export  |
+|                 the only place that talks to Tauri or network  |
++---------------------------------------------------------------+
+| lib/            pure logic: text, anchor, brief, csl, board    |
+|                 no React, no Tauri, no I/O, deterministic      |
++---------------------------------------------------------------+
+        |  invoke(cmd, payload) / events
+        v
++---------------------------------------------------------------+
+| Rust: commands -> db | store | ingest | jobs | secrets         |
+|       SQLite (WAL, FTS5) + filesystem under app data dir       |
++---------------------------------------------------------------+
+```
+
+Dependency rule: `lib` imports only `lib`; `services` imports `lib`; `features` imports `services`, `components`, `lib`; `components` imports `lib` and styles. `invoke` appears only in `src/services/ipc.ts` and `src/features/*/api.ts` wrappers. Rust modules never call Tauri commands; commands call modules.
+
+Cross-boundary types are defined once: TS in `src/db/types.ts` and `src/services/contracts.ts`, mirrored by serde structs in Rust. Every command validates its payload with zod on the TS side and explicit checks on the Rust side; responses are parsed with zod too.
+
+## 4. End-to-end data flow
+
+```
+PDF file/DOI/arXiv
+   -> import command (Rust): validate, hash, copy to sources/<id>/original.pdf, insert source
+   -> job ingest.metadata (Rust): Crossref/arXiv or manual, CSL-JSON, cite key
+   -> job ingest.extract (renderer):
+        pdf.js worker -> items + per-page text
+        assemble docText + char ranges
+        normalize -> segments
+        detect sections
+        save text.json + layout.json (Rust)
+        FTS body update
+   -> job brief.generate (renderer): LLM -> zod -> brief.json
+   -> job brief.anchor (renderer): resolve quotes -> anchors rows -> coverage
+   -> UI: reader, hover peek, jump-to-rect, annotations, notes, board, export
+```
+
+## 5. Ingest pipeline
+
+1. **Intake.** Accept a path from drag-drop or file dialog, or a DOI/arXiv/URL string. Reject > 200 MB and non-PDF magic bytes. Read in 1 MB chunks, computing SHA-256 while copying to a temp file under `sources/.incoming/`.
+2. **Identity.** `id = uuidv7()`. Move temp file to `sources/<id>/original.pdf` atomically (`rename` on the same volume). Insert `sources` + `source_files`.
+3. **Duplicate check.** SHA-256 match -> stop and offer "Open existing / Import anyway as copy". DOI match on a different hash -> link as another `source_files` row or merge (user choice).
+4. **Metadata.** Try PDF `/Info` and XMP; scan page 1-2 text for DOI/arXiv patterns; call Crossref (`https://api.crossref.org/works/<doi>`) or arXiv Atom. Normalise into CSL-JSON, derive searchable columns, generate `cite_key`. On failure, insert with `title = filename`, flag `metadata_incomplete`, open the edit form.
+5. **Extraction.** `extractPdf` in a worker: `getDocument({ data, disableAutoFetch: false })`; per page `getTextContent()`. For each item compute bbox from `Util.transform(viewport.transform, item.transform)` and `item.width/height`, convert to top-left PDF points. Items keep `str`, page, bbox, font name, font size.
+6. **Assembly.** Sort items by page, then y, then x. Join within a line with a space when the horizontal gap exceeds `0.25 * avgCharWidth`; start a new line when `abs(y - lastY) > 0.5 * fontSize`; join lines with `\n`, inserting a dehyphenation marker when the line ends in `-` and the next starts lowercase. The assembled `docText` is the original coordinate system for all char offsets.
+7. **Normalisation.** `normalize(docText)` produces `norm` plus a segment map back to original offsets (section 6).
+8. **Sections.** `detectSections({ items, docText, norm, segments })` uses font-size/weight outliers and numbering patterns, returns a tree of ranges in original offsets. Fallback: one section per page.
+9. **Persist.** Write `text.json` (pages, docText, page char ranges), `layout.json` (items with bbox + char ranges), insert `sections`, update `source_fts.body`.
+10. **Finish.** Set source status `ready` (or `needs_attention` with warnings), release the job, emit `source:updated`.
+
+Extraction warnings are user-visible: `low_text` (< 100 chars/page average), `encrypted`, `no_text_layer` (likely scanned), `partial` (some pages failed), `timeout`.
+
+## 6. Text model and normalisation
+
+Original offsets index `docText` exactly as assembled. Layout items carry `charStart`/`charEnd` in that space, so any original range maps to page + items.
+
+```ts
+// src/lib/text/normalize.ts
+export interface NormalizedText {
+  norm: string;
+  /** Each produced normalised run and the original run it came from. */
+  segments: MappingSegment[];
+}
+export interface MappingSegment {
+  normStart: number; normEnd: number; // end-exclusive
+  origStart: number; origEnd: number; // end-exclusive
+}
+export function normalize(raw: string): NormalizedText;
+export function origRangeFor(
+  range: { start: number; end: number },
+  segments: MappingSegment[]
+): { start: number; end: number };
+```
+
+Rules, applied in order, each emitting a segment:
+
+1. NFKC per code point. Expanding compatibility forms (ligatures, full-width) produce one segment covering the original code point.
+2. Ligature expansion for `fi fl ffi ffl` when NFKC did not already do it; same segment rule.
+3. Soft hyphen U+00AD removed, merging adjacent segments.
+4. Hyphen + newline rejoin: `([a-z])-\r?\n([a-z])` -> concatenation, one segment spanning both sides. Also handles an em/en dash at line end only when it is a genuine hyphenation break (lowercase both sides).
+5. All whitespace runs (spaces, tabs, newlines, NBSP) -> single space U+0020.
+6. Quote unification: U+2018/U+2019/U+201B/U+2032 -> `'`; U+201C/U+201D/U+201E/U+2033 -> `"`.
+7. Dash unification: U+2010..U+2015, U+2212 -> `-`.
+8. Trim leading/trailing whitespace.
+
+The map is a segment list rather than a per-character array because NFKC and ligature expansion are one-to-many; mapping a matched range back must expand to whole original segments, never split a ligature. `origRangeFor` binary-searches segments and returns the union of overlapping original ranges. Composed with the layout item char ranges, this is the normalized-range -> `{page, item, bbox}` index the resolver and overlay consume.
+
+## 7. Anchor resolution
+
+The LLM returns quotes and an optional page hint. The page hint is a tiebreaker only: it may rank candidates but may never reject a match or create one.
+
+```ts
+// src/lib/anchor/types.ts
+export type AnchorMethod = 'exact' | 'fuzzy' | 'context' | 'orphan';
+export interface AnchorRect { page: number; x: number; y: number; w: number; h: number } // points, top-left
+export interface AnchorMatch {
+  page: number;
+  rects: AnchorRect[];
+  charStart: number; charEnd: number; // original offsets
+  quote: string;
+  prefix: string; suffix: string;   // 32 original chars each, whitespace-collapsed
+  method: AnchorMethod;
+  confidence: number;                // exact 1.0, fuzzy = similarity, context 0.75, orphan 0
+}
+
+// src/lib/anchor/resolve.ts
+export function resolveQuote(
+  doc: DocIndex,          // norm, segments, layout, pageAt(offset)
+  quote: string,
+  opts?: { pageHint?: number; minSimilarity?: number } // default 0.90
+): AnchorMatch | null;
+```
+
+### 7.1 Exact pass
+
+`q = normalize(quote).norm`. Find every `indexOf(q, pos)` occurrence (cap 50). If any, rank by `abs(pageAt(start) - pageHint)` (no hint: 0) then position; method `exact`, confidence 1.0. Multiple identical quotes are ambiguous: the earliest is kept and the tie count is added to the brief's warnings. The UI can re-run an exact search to show other occurrences without storing them.
+
+### 7.2 Fuzzy pass
+
+Triggered only when exact finds nothing.
+
+```
+qt       = tokens(q)                    // {text,start,end}, lowercased? no: case preserved
+if qt.length < 4: full-scan fallback over norm with banded Levenshtein
+seeds    = occurrences of qt[0..3] joined by \u0001 in doc token stream
+for each seed at token index i, max 200 seeds:
+  for factor in [0.8, 0.9, 1.0, 1.1, 1.2]:
+    j    = i + round(qt.length * factor)
+    win  = norm.slice(tokens[i].start, tokens[j-1].end)
+    sim  = 1 - levenshtein(q, win) / max(q.length, win.length)
+    keep best sim >= 0.90
+```
+
+Levenshtein is banded at `ceil((1 - 0.90) * maxLen)` and aborts over budget. Tie-break by similarity, then page hint distance, then earliest position. Method `fuzzy`, confidence = similarity rounded to 3 decimals. Cap quote input at 25 words / 300 chars; longer quotes are rejected at brief validation, not resolved.
+
+### 7.3 Range to rectangles
+
+```ts
+// src/lib/anchor/rects.ts
+export function rectsForRange(layout: PaperLayout, start: number, end: number): AnchorRect[];
+```
+
+Select items where `item.charEnd > start && item.charStart < end`; group by page and line (`new line` when `abs(y - prevY) > 0.5 * fontSize`); per group union the boxes `[x, y, x+w, y+h]`; add 1 pt padding. Coordinates are PDF points with top-left origin, so the overlay scales by `viewport.scale` without re-deriving text positions.
+
+### 7.4 Stored anchor
+
+`{ sourceId, page, rects, quote, prefix, suffix, method, confidence, charStart, charEnd, sectionId }`. Prefix/suffix are taken from original text around `charStart`/`charEnd` with whitespace collapsed, so they can be searched in a re-extracted document.
+
+### 7.5 Re-anchoring
+
+Runs per source after re-extraction or an extractor version change:
+
+1. Exact quote in the new normalised text.
+2. Prefix/suffix context: find the 32-char prefix exactly; within `expected_len * 1.5` chars of its end, find the suffix; fuzzy-compare the middle; accept >= 0.90 inside the window.
+3. Otherwise mark `method = 'orphan'`, `orphaned_at = now`, clear rects. The claim stays visible with a warning and "Locate manually" action. Never delete a claim because its anchor failed.
+
+Report: `{ exact, fuzzy, context, orphaned, total }` shown after re-extraction.
+
+### 7.6 Coverage
+
+`coverage = resolvedClaims / totalClaims` where resolved means `method != 'orphan'` and confidence >= 0.90. A claim with multiple quotes counts as resolved only if all its quotes resolve; the UI can show partial. Below `GROUNDING_WARN = 0.8`, the badge turns amber, a banner explains which sections are weak, and "Regenerate section" is offered.
+
+## 8. Brief generation
+
+```ts
+// src/services/llm/provider.ts
+export interface ModelInfo { id: string; label: string; contextTokens: number; inputUsdPerMTok: number; outputUsdPerMTok: number }
+export interface CompletionRequest {
+  model: string;
+  system: string;
+  user: string;
+  maxOutputTokens: number;
+  temperature: number;      // briefs use 0
+  signal?: AbortSignal;
+}
+export interface CompletionResult {
+  text: string;
+  usage: { inputTokens: number; outputTokens: number };
+  finishReason: 'stop' | 'length' | 'error';
+}
+export interface LlmProvider {
+  id: 'anthropic' | 'openai' | 'google' | 'mock' | string;
+  models(): ModelInfo[];
+  complete(req: CompletionRequest): Promise<CompletionResult>;
+  completeStream?(req: CompletionRequest, onDelta: (s: string) => void): Promise<CompletionResult>;
+}
+```
+
+`buildBriefPrompt(source, sections, opts)` lives in `src/services/llm/prompts.ts`, reads `prompts/brief.vN.md`, and inserts section text with explicit section ids and char ranges (ranges are shown to the model as context, never trusted on return). `PROMPT_VERSION = 'brief@1'`.
+
+Output schema (zod, in `src/lib/brief/schema.ts`):
+
+```ts
+{
+  tldr: string,                                   // <= 60 words
+  sections: [{
+    sectionId: string,                            // must exist in the section tree
+    summary: string,                              // <= 80 words
+    claims: [{
+      id: string,
+      text: string,
+      kind: 'method' | 'result' | 'claim' | 'limitation',
+      quotes: [{ text: string, page?: number }]   // 1-3, each <= 25 words
+    }]
+  }],
+  terms: [{ term: string, definition: string }],
+  openQuestions: string[]
+}
+```
+
+Validation failures: one retry with the zod error appended ("Your previous output failed validation: ..."), then job failure with `E_LLM_SCHEMA` and a "Try again" action. Claims with zero quotes are dropped before validation passes? No: validation rejects them; the retry instructs the model to add quotes or drop the claim. Dropped claims are logged in the brief's `warnings`.
+
+Caching: brief JSON stored at `sources/<id>/brief.json` and indexed in `briefs`; key `(contentHash, promptVersion, model)`. `contentHash = sha256(normText + "\u0000" + sectionRanges.join(","))` so a re-extraction invalidates. Token and cost accounting stored per brief; the library can total cost.
+
+## 9. Job queue
+
+One SQLite-backed queue, two consumers:
+
+| Owner | Kinds |
+|---|---|
+| Rust runner | `ingest.copy`, `ingest.metadata`, `backup.create`, `maintenance.purge` |
+| Renderer runner | `ingest.extract`, `brief.generate`, `brief.anchor`, `reanchor.source`, `export.citation`, `export.bibliography` |
+
+Claiming uses a lease so a crashed window does not wedge the queue:
+
+```sql
+UPDATE jobs SET status='running', attempts=attempts+1, lease_until=?, started_at=?
+WHERE id = (
+  SELECT id FROM jobs
+  WHERE status='queued' AND kind IN (/* owner's kinds */)
+  ORDER BY priority ASC, created_at ASC LIMIT 1
+) AND status='queued' RETURNING *;
+```
+
+- Poll on startup and on `jobs:queued` event; a 2 s fallback tick catches lost events.
+- Lease 60 s for LLM (renewed by heartbeat), 10 min for extraction of large PDFs. Expired leases return to `queued` if `attempts < max_attempts`.
+- Concurrency: Rust 2, renderer 1 extraction, 3 LLM calls, 1 anchoring pass.
+- Cancellation sets `status='cancelled'`; handlers check an `AtomicBool` / `AbortSignal` at page and chunk boundaries.
+- Progress is `0..1` written at most every 250 ms and emitted as `job:progress`; failures store `error_code` and a user-safe message.
+- Idempotency: each handler checks whether its output already exists for the same key (file present, brief cached) before doing work.
+
+## 10. Hashing and caching
+
+| Hash | Input | Used for |
+|---|---|---|
+| `fileSha256` | PDF bytes | Duplicate detection, integrity, re-extraction trigger |
+| `extractHash` | extractor id + version + fileSha256 | Cache `text.json`/`layout.json` |
+| `contentHash` | normalised text + section ranges | Brief cache, anchor validity |
+| `promptVersion` | `brief@N` | Cache key |
+
+Cache invalidation is explicit and visible: changing the model or prompt version produces a new brief row; the old one is retained for cost history until purged.
+
+## 11. Error taxonomy
+
+| Code | Cause | Retry | User action |
+|---|---|---|---|
+| `E_IO` | Read/write/copy failure, disk full | No | Check disk, retry |
+| `E_PDF_ENCRYPTED` | Password-protected PDF | No | Remove protection externally |
+| `E_PDF_CORRUPT` | pdf.js parse failure | No | Re-download |
+| `E_PDF_NO_TEXT` | < 100 chars/page, likely scanned | No | Warning; v1 does not OCR |
+| `E_PDF_TIMEOUT` | Extraction > 5 min | 1 | Try again, or split file |
+| `E_METADATA_NOT_FOUND` | No DOI/Crossref/arXiv hit | Yes (later) | Add details manually |
+| `E_METADATA_RATE_LIMIT` | 429 from Crossref/arXiv | Yes, backoff | Automatic |
+| `E_LLM_AUTH` | Missing/invalid key | No | Open provider settings |
+| `E_LLM_RATE_LIMIT` | Provider 429 | Yes, jittered backoff | Automatic |
+| `E_LLM_TIMEOUT` | No response in 120 s | 1 | Try again |
+| `E_LLM_SCHEMA` | Invalid brief JSON after retry | No | Regenerate, switch model |
+| `E_LLM_CONTEXT` | Sections exceed context | No | Per-section generation |
+| `E_ANCHOR_UNRESOLVED` | Quote not found | No (per quote) | Claim marked ungrounded |
+| `E_VALIDATION` | Bad IPC payload | No | Bug; logged |
+| `E_DB` | SQLite failure | Sometimes | Restart, backup |
+| `E_EXPORT` | Renderer/exporter failure | No | Copy metadata manually |
+
+Each error has `{ code, message, details?, retryable }`. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
+
+## 12. Disk layout
+
+```
+%APPDATA%\researchSpace\            (Tauri appDataDir)
+  app.db                            SQLite, WAL
+  app.db-wal / app.db-shm
+  sources\
+    01J9Z...\
+      original.pdf
+      text.json                     { version, docText, pages:[{page,text,charStart,charEnd,widthPt,heightPt}] }
+      layout.json                   { version, items:[{id,page,charStart,charEnd,x,y,w,h,fontSize,fontName}] }
+      brief.json                    { promptVersion, model, contentHash, brief, warnings, coverage, usage }
+  exports\
+    2026-11-21-library.bib
+  backups\
+    researchSpace-2026-11-21.zip
+  logs\
+    app-2026-11-21.log              rotating, content-redacted
+  cache\
+    crossref\<doi-hash>.json
+```
+
+Paths are always derived from ids, never from user filenames. Deletion is soft in SQLite (`deleted_at`) and a `maintenance.purge` job removes files and rows after 30 days.
+
+## 13. Performance
+
+| Concern | Approach | Budget |
+|---|---|---|
+| PDF rendering | Render only visible page +/- 1; canvas DPR capped at 2; recycle canvases | Scroll at 60 fps with 20 rendered pages |
+| Large PDFs | Stream text extraction page by page; cap worker memory; warn > 100 MB or > 800 pages | 200 MB / 1,000 pages extracts < 90 s |
+| Text size | Normalised text of a 30-page paper ~80-120 KB; page text kept only in files | Reader open < 300 ms warm |
+| Anchor pass | Single pass per brief; exact `indexOf` first; fuzzy capped at 200 candidates | p95 < 150 ms per claim |
+| Library list | Virtualised rows; paginated/keyset queries | 2,000 rows scroll smoothly |
+| Search | FTS5, `bm25()`, snippet(); prefix index on metadata | < 200 ms on 2,000 papers |
+| Board | React Flow with `onlyRenderVisibleElements`, positions debounced 250 ms | 200 nodes drag >= 50 fps |
+| Brief streaming | Optional token streaming into the pane; final validation only at end | First text < 3 s after request |
+| SQLite | WAL, `synchronous=NORMAL`, `busy_timeout=5000`, indexes per DATA-MODEL | - |
+
+## 14. Security and privacy
+
+- **Keys.** Stored in the OS keychain via the `keyring` crate (Windows Credential Manager), behind a `KeyStore` trait so a portable encrypted vault (tauri-plugin-stronghold) can replace it later. Stronghold requires an app password and adds unlock friction; keyring is chosen for v1. Trade-off: same-user malware can read the secret, as with any app using Credential Manager; the vault is not in the DB or settings.
+- **Network allowlist.** CSP `connect-src` only provider endpoints plus `api.crossref.org` and `export.arxiv.org`. No telemetry, no analytics, no crash upload.
+- **Data flow statement.** Settings and the first brief show: "Papers stay on this machine. To generate a brief, the text of the selected sections (~N tokens) is sent to <provider>." A per-paper indicator records provider, model, and token count for the last call.
+- **PDF handling.** Validate magic bytes, cap size, resolve all paths under the app data dir, reject traversal and symlink escapes, never execute PDF JavaScript (`isEvalSupported: false`), never open embedded attachments.
+- **Untrusted LLM output.** Zod validation, quote length cap, rendered as text/Markdown with raw HTML disabled (`react-markdown` + `skipHtml`), URLs in output are not auto-linked.
+- **Logs.** No paper text, prompts, quotes, notes, keys. Log ids, hashes, lengths, durations, error codes.
+- **Local DB.** Not encrypted at rest; it lives in the user profile and inherits OS file permissions. Documented in settings; backup archives are unencrypted by default with a warning.
+- **Updater.** Signed updates only, public key pinned in the Tauri config; signature verification failure blocks install.
+
+## 15. Interfaces meant to change
+
+- `PdfExtractor` (`src/services/pdf/extractor.ts`): `id`, `version`, `extract(bytes, opts): Promise<ExtractionResult>`. Future `DoclingExtractor` is spawned by Rust; renderer calls it through a command with the same result shape. Downstream code never learns which extractor ran.
+- `LlmProvider`: adding a provider touches one file, the registry, keychain accounts, settings schema, and EVALS.
+- `renderX(items: CslItem[])`: exporters are pure and registered, so a new citation style or RIS is additive.
+- `AnchorResolver`: a pure function over `DocIndex`; swapping fuzzy scoring does not affect storage as long as `AnchorMatch` is stable.

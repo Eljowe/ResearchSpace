@@ -1,0 +1,71 @@
+/* Design tokens. Dark is the default; light is an override on [data-theme]. */
+:root {
+  color-scheme: dark;
+
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, ui-monospace, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 13px;
+
+  --bg: #0a0b0d;
+  --panel: #101216;
+  --panel-2: #15181d;
+  --rail: #0d0f12;
+  --line: #22262e;
+  --line-strong: #2f353f;
+  --fg: #e9edf2;
+  --muted: #929ba8;
+  --muted-2: #6c7583;
+  --accent: #7aa2f7;
+  --accent-strong: #a6c0ff;
+  --accent-fg: #08111f;
+  --accent-soft: rgba(122, 162, 247, 0.12);
+  --accent-line: rgba(122, 162, 247, 0.36);
+  --success: #5ac99c;
+  --success-soft: rgba(90, 201, 156, 0.12);
+  --warning: #d8b45f;
+  --warning-soft: rgba(216, 180, 95, 0.12);
+  --danger: #e28282;
+  --page-bg: #12151a;
+  --page-fg: #dfe4ea;
+  --highlight: rgba(122, 162, 247, 0.2);
+  --highlight-line: rgba(122, 162, 247, 0.6);
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.32);
+  --shadow-page: 0 18px 50px rgba(0, 0, 0, 0.35);
+  --grid-line: rgba(255, 255, 255, 0.045);
+  --grid-dot: rgba(255, 255, 255, 0.09);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #f5f5f2;
+  --panel: #ffffff;
+  --panel-2: #eff0ec;
+  --rail: #eceee9;
+  --line: #dfdfd9;
+  --line-strong: #cbcdc5;
+  --fg: #16181c;
+  --muted: #5c6470;
+  --muted-2: #7d8591;
+  --accent: #2f5fd0;
+  --accent-strong: #1d4ab4;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(47, 95, 208, 0.09);
+  --accent-line: rgba(47, 95, 208, 0.3);
+  --success: #1d7a55;
+  --success-soft: rgba(29, 122, 85, 0.1);
+  --warning: #8a6516;
+  --warning-soft: rgba(138, 101, 22, 0.1);
+  --danger: #b23b3b;
+  --page-bg: #fffefa;
+  --page-fg: #23262b;
+  --highlight: rgba(47, 95, 208, 0.13);
+  --highlight-line: rgba(47, 95, 208, 0.45);
+  --shadow-card: 0 8px 20px rgba(20, 24, 30, 0.08);
+  --shadow-page: 0 16px 40px rgba(20, 24, 30, 0.1);
+  --grid-line: rgba(20, 24, 30, 0.06);
+  --grid-dot: rgba(20, 24, 30, 0.12);
+}

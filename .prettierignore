@@ -1,0 +1,9 @@
+node_modules
+dist
+src-tauri
+docs
+prompts
+README.md
+TASKS.md
+AGENTS.md
+package-lock.json

@@ -1,0 +1,342 @@
+# UX
+
+## 1. Principles
+
+- One primary action per screen. The library imports; the reader reads; nothing competes with the paper.
+- Provenance is always visible, never modal. A claim carries its quote in a hover/focus peek and its page in text.
+- The PDF is never replaced by the brief. Brief and paper sit side by side; jumping moves the paper, not the brief.
+- Failures are states, not alerts. Every async surface has empty, loading, partial, and failed variants.
+- Keyboard first for the reading loop; pointer for arranging the board.
+- Windows conventions (Ctrl, not Cmd). Shortcuts are listed in the app under `?`.
+
+## 2. Screens
+
+| Screen | Route | Purpose |
+|---|---|---|
+| Library | `/library` | Browse, filter, import, open papers |
+| Reader | `/reader/:sourceId` | PDF + brief + sections + annotations |
+| Notes list | `/notes` | All notes, search, create |
+| Note editor | `/notes/:noteId` | Markdown editing, citations, backlinks |
+| Board | `/board` | Spatial arrangement of papers and notes |
+| Search | `/search?q=` | Global search across papers and notes |
+| Settings | `/settings/:tab?` | Providers, models, storage, privacy, appearance |
+| Import dialog | overlay on Library | Drop zone, DOI/arXiv input, queue |
+
+The shell is constant: title bar with app mark, primary nav (Library, Board, Notes), a search field, and a settings button. The search field opens the command palette with `Ctrl+K`.
+
+## 3. Library
+
+```
++--------------------------------------------------------------------------+
+| researchSpace    Library   Board   Notes          [Search papers  Ctrl+K] |
++-------------------+------------------------------------------------------+
+| COLLECTIONS       |  All papers (128)            [Import v]   Sort: Added |
+|  All papers   128 |  [Search in library...]      Status: Any  Tag: Any   |
+|  Starred       12 |  +------------------------------------------------+  |
+|  Read later     9 |  | [ ] Attention Is All You Need       2017  o read |  |
+|  Transformer    34|  |     Vaswani, Shazeer, Parmar...     arXiv  86%   |  |
+|  Methods        21|  | [ ] BERT: Pre-training of Deep...  2019  o skim |  |
+|                   |  |     Devlin, Chang, Lee...           ACL    78%!  |  |
+| TAGS              |  | [ ] Estimating the Reproducibility 2015  o new  |  |
+|  #theory      (14)|  |     Open Science Collaboration      Science  --  |  |
+|  #nlp         (22)|  +------------------------------------------------+  |
+|  #to-read     (31)|  128 papers - 3 importing - 2 need attention         |
++-------------------+------------------------------------------------------+
+```
+
+- Row: checkbox, title (one line, ellipsis), authors (one line), year, venue, reading-status dot, coverage badge or `--`.
+- Coverage `< 80%` shows amber with `!`; clicking opens the coverage panel.
+- Selected row shows a right-side inspector when the window is >= 1280 px; below that, the inspector is a drawer. Inspector: metadata, abstract, tags, collections, reading status, actions (Open, Generate brief, Export citation, Delete).
+- Sorting: Added, Title, Year, Last read. Filters combine: status, tag, collection, has PDF, metadata incomplete.
+- Bulk actions on selection: add to collection, tag, set status, export, delete.
+
+## 4. Import
+
+Dialog has three inputs in one surface: a drop zone, a DOI/arXiv/URL field, and a file picker. Dropping anywhere on Library also opens it.
+
+```
++--------------------------------------------------------------+
+| Import papers                                            [x] |
+|                                                              |
+|   +------------------------------------------------------+   |
+|   |  Drop PDFs here, or browse                           |   |
+|   +------------------------------------------------------+   |
+|                                                              |
+|   DOI, arXiv ID, or PDF URL                                  |
+|   [ 10.1371/journal.pmed.0020124            ]  [ Add ]       |
+|                                                              |
+|   Queue                                                      |
+|   attention.pdf        copying...        [cancel]            |
+|   10.48550/arXiv.1706.03762  metadata...  [cancel]           |
+|   resnet.pdf           done   [Open]                         |
+|   scanned.pdf          needs attention: no text layer        |
++--------------------------------------------------------------+
+```
+
+Import states per item: `queued`, `copying`, `hashing`, `metadata`, `extracting` (with page progress), `indexing`, `done`, `duplicate` (with Open existing), `needs_attention` (encrypted/scanned/corrupt), `failed` (retry). Rows never disappear on failure; they stay with an action.
+
+## 5. Reader
+
+Three panes, resizable, widths persisted per window size. Minimum window 1100 px; below that the rail collapses to icons and the brief can be toggled.
+
+```
++--------------------------------------------------------------------------+
+| < Library   Attention Is All You Need            [Brief v]  [Aa]  [...]  |
++------------+---------------------------------+---------------------------+
+| SECTIONS   | BRIEF           91% grounded    |  Page 3 / 15   [-][Fit][+]|
+|            |                                 | +-----------------------+ |
+| Abstract   | TL;DR                           | |                       | |
+| 1 Intro    | The paper proposes the Transformer| |   (PDF page)         | |
+| 2 Background| architecture, replacing recurrence| |                       | |
+| 3 Model  > | with self-attention...          | |   highlighted sentence| |
+|   3.1 Enc  |                                 | |   with yellow overlay | |
+|   3.2 Dec  | 3 Model                         | |                       | |
+| 4 Results  | Summary: encoder/decoder stacks..| |                       | |
+| 5 Conclusion|  * The encoder maps input ...   | |                       | |
+| References |    [quote] p.3                  | |                       | |
+|            |  * Multi-head attention ...     | |                       | |
+| ANNOTATIONS|    [quote] p.4                  | +-----------------------+ |
+|  p.3 note  |                                 |  [thumbnails strip]       |
+|  p.4 high  | TERMS  OPEN QUESTIONS           |                           |
++------------+---------------------------------+---------------------------+
+```
+
+### 5.1 Rail
+
+- Sections tree from detection, indented by level; current section highlighted from scroll position.
+- Toggle between Sections and Annotations; annotations listed by page with colour dot and first words.
+- Clicking a section scrolls the PDF to its start; clicking an annotation jumps to its rects.
+- Footer: "N pages - M annotations - Reading: skimming" with a status menu.
+
+### 5.2 Brief pane
+
+- Header: coverage badge, model used (small), regenerate menu (whole paper / this section).
+- TL;DR in 2-3 lines; section summaries grouped by section; claims under each summary as a vertical list.
+- Claim row: kind glyph (text label, not colour alone: `METHOD`, `RESULT`, `CLAIM`, `LIMIT`), claim text, quote count. Claims with unresolved quotes render with a dashed left border and "quote not found" label.
+- Terms and open questions collapse at the bottom.
+- If no brief: empty state with model selector, estimated cost, and one button. If brief failed: error code, message, "Try again", "Switch model".
+
+### 5.3 Document pane
+
+- Continuous vertical scroll, pages stacked with a 12 px gap.
+- Toolbar: page indicator, zoom out/in, Fit width, Fit page, rotate (view only), search in document (`Ctrl+F` local), annotation colour.
+- Text layer enabled for selection; selection opens a small toolbar: Highlight (4 colours), Underline, Add note, Copy quote, Cite in note.
+- Annotation overlay: translucent rects, 20% opacity, multiply blend; hover raises to 35% and shows the comment; click selects and shows the inspector popover.
+- Page thumbnails toggle in the toolbar; hidden by default.
+
+## 6. Claim hover peek
+
+Trigger: pointer rests on a claim for 150 ms, or the claim receives keyboard focus. Dismiss: pointer leaves both claim and popover (200 ms grace), `Esc`, or scroll.
+
+```
++--------------------------------------------------------+
+| "We employ a multi-head attention mechanism..."        |
+| p. 4 - exact match                                     |
+|                                                        |
+| Click to jump to this sentence       Esc to dismiss    |
++--------------------------------------------------------+
+```
+
+Contents: quote in quotation marks (max 4 lines, then ellipsis), page number, method badge (`exact` / `fuzzy 0.94` / `context`), and the hint line. If the claim has several quotes, show the first and `+2 more`; `Tab` cycles them inside the popover. If method is `orphan`: "Quote not found in the current PDF. Locate manually."
+
+Behaviour: the popover is non-interactive except for the "other quotes" navigation; it never covers the claim that spawned it; it flips above/below based on space. `aria-describedby` on the claim points at the quote text, so screen readers get it without the popover.
+
+## 7. Click-to-jump
+
+1. Save current scroll offset of the document pane and the focused element.
+2. Set zoom to Fit width (if already wider than fit, keep the user's zoom; if narrower, increase to fit).
+3. Scroll the page so the union of the anchor rects is centred, clamped to page bounds.
+4. Draw the anchor rects at full opacity with a 1.2 s pulse (two cycles), then settle to the normal highlight style.
+5. Move DOM focus to the PDF page container with `aria-label="Page 4, highlighted passage"`; announce "Jumped to page 4" in a live region.
+6. Show a small "Back to brief" button in the document toolbar and bind `Esc` to return to the saved scroll offset and the claim.
+
+Reduced motion: no pulse; a static 2 px outline appears for 1.2 s instead. Jump duration is instant (`scrollTo` without smooth) when reduced motion is on.
+
+## 8. Annotations
+
+- Selection toolbar appears within 120 px of the selection, above it when space allows.
+- Highlight creates an `annotation` plus an `anchor` row; note annotations open a small composer with Markdown body.
+- Annotation inspector: colour swatches, comment editor, "Cite in note", "Delete". Deleting is immediate with a 5 s undo toast.
+- Annotations are keyboard reachable from the rail; each is a button labelled `Highlight, page 4: "quote..."`.
+
+## 9. Notes
+
+```
++--------------------------------------------------------------------------+
+| Notes            [+ New note]        [Search notes...]                   |
++---------------------+----------------------------------------------------+
+| All notes      24   |  Transformer architecture and attention            |
+| This week       6   |  ------------------------------------------------- |
+| Linked to papers 11 |  The Transformer replaces recurrence with          |
+|                     |  self-attention [@vaswani2017]. The claim that     |
+|                     |  attention is sufficient is supported by ...       |
+|                     |                                                    |
+|                     |  > "We employ a multi-head attention..."           |
+|                     |  > - p. 4  [open]                                  |
+|                     |                                                    |
+|                     |  References                                        |
+|                     |  Vaswani et al. (2017) ...                         |
++---------------------+----------------------------------------------------+
+| Backlinks: Attention Is All You Need (3 refs)  Export: MD | DOCX | PDF  |
++--------------------------------------------------------------------------+
+```
+
+- Editor is Markdown with a formatting toolbar and a live preview toggle; autosave after 800 ms idle, with "Saved 12:04" status.
+- `Ctrl+Shift+C` or the `Cite` button opens the citation picker: search library, choose paper, optionally choose an annotation/claim quote, insert `[@key]` or `[@key, p. 4]`. The passage is stored in `note_refs`.
+- References section is generated at the bottom of the note from cited keys; it is not editable text.
+- Backlinks panel lists papers and passages referencing this note; "Open" jumps to the anchored PDF passage.
+
+## 10. Search
+
+Command palette (`Ctrl+K`) searches actions and recent papers; `Enter` on "Search all papers for ..." goes to `/search?q=`.
+
+Results page groups Papers and Notes. Paper hits show title, authors, year, and a snippet with `<mark>` around the match; clicking opens the reader at the best matching page if available, otherwise page 1. Note hits show note title and snippet; clicking opens the note with the match scrolled into view.
+
+```
++--------------------------------------------------------------------------+
+| Search: "attention"                                    24 results       |
++--------------------------------------------------------------------------+
+| PAPERS (8)                                                               |
+| Attention Is All You Need            2017   p.2, p.4        [open]       |
+|   ... replaces recurrence with self-[attention] ...                       |
+| BERT: Pre-training of Deep ...       2019   p.3             [open]       |
+|   ... [attention] heads ...                                               |
+| NOTES (3)                                                                |
+| Chapter 3 - Attention                "...the [attention] mechanism..."   |
++--------------------------------------------------------------------------+
+```
+
+Empty query shows recent searches and suggested tags. No results: "No matches for X. Search inside PDF text requires extraction to be complete."
+
+## 11. Board
+
+```
++--------------------------------------------------------------------------+
+| Board        [+ Paper] [+ Note] [Group]   [Fit] [100%]     Auto-arrange   |
++--------------------------------------------------------------------------+
+|   +----------------+          +----------------+                        |
+|   | Attention...   |--------->| BERT           |     +------------+     |
+|   | 2017  86%      |  cites   | 2019  78%!     |     | Theme:     |     |
+|   +----------------+          +----------------+     | grounding  |     |
+|          |                          |                +------------+     |
+|          v                          v                                   |
+|   +----------------+          +----------------+                        |
+|   | Note: attn     |          | Note: pretrain |                        |
+|   +----------------+          +----------------+                        |
++--------------------------------------------------------------------------+
+```
+
+- Canvas pan with drag on empty space or space+drag; zoom with wheel+Ctrl; minimap bottom-right; fit view `0`.
+- Node click selects; double-click opens the paper or note; `Enter` opens the selected node. Node drag is local until drop, then one debounced update.
+- Edge creation: drag from a node handle to another node; choose relation in a small menu. Edge label editable inline.
+- Groups are resizable frames; dragging a group moves its children.
+- Deleted papers render as a placeholder node until removed, so the board never silently loses layout.
+
+## 12. Settings and providers
+
+Tabs: Providers, Models, Reading, Storage, Appearance, Privacy, About.
+
+```
++--------------------------------------------------------------------------+
+| Settings                                                                 |
+| [Providers] [Models] [Reading] [Storage] [Appearance] [Privacy] [About]  |
++--------------------------------------------------------------------------+
+| Anthropic                                      key: stored  [Replace]    |
+|   default: claude-...      200k ctx   $3 / $15 per Mtok     [Test]       |
+| OpenAI                                         key: missing [Add key]    |
+| Google                                         key: missing [Add key]    |
+|                                                                          |
+| Default model [anthropic/claude-... v]        Monthly cap [$10.00]       |
+| [ ] Send an extra retry when the brief fails schema validation            |
++--------------------------------------------------------------------------+
+```
+
+Providers tab per provider: key status ("Stored in Windows Credential Manager"), model list with context and price, "Test connection", default model. Missing key shows an inline field with "Save to keychain"; the key is never displayed after save, only "Replace".
+
+Privacy tab states, in plain text: "Papers stay on this machine. Briefs send the text of selected sections to the provider you choose. Metadata lookups send DOIs/titles to Crossref and arXiv. No telemetry." Storage shows data dir, size, backup, restore, purge deleted.
+
+## 13. Grounding coverage badge
+
+| Range | Style | Text | Click |
+|---|---|---|---|
+| >= 90% | green dot, neutral text | `91% grounded` | Breakdown panel |
+| 80-89% | neutral | `84% grounded` | Breakdown panel |
+| < 80% | amber, warning icon | `74% grounded` | Panel + "Regenerate weakest section" |
+| 0% / no brief | grey | `Not briefed` | Generate |
+
+Badge tooltip: `43 of 50 claims resolved (38 exact, 5 fuzzy, 7 orphaned)`. Panel lists orphaned claims with quotes and section names, plus a regenerate action per section. A paper with unresolved claims never shows a "complete" state.
+
+## 14. Reading status
+
+| Status | Meaning | Set by |
+|---|---|---|
+| `unread` | Default on import | System |
+| `skimming` | Opened, not finished | Auto after 20 s and <= 60% of pages viewed, or manual |
+| `read` | Finished or explicitly marked | Auto when the last page is viewed for 5 s, or manual |
+
+Auto transitions only upgrade (`unread -> skimming -> read`) and never downgrade; manual changes win and set `status_locked` in settings for that paper (a per-paper flag stored in `tags`? no: a `reading_status` update is manual, auto rules skip papers whose status changed in the last 24 h). The status menu is in the rail footer and the library inspector.
+
+## 15. Keyboard map
+
+| Keys | Action |
+|---|---|
+| `j` / `k` | Next / previous claim (brief pane) or result row |
+| `Enter` | Jump to focused claim's quote; open focused paper |
+| `Esc` | Dismiss popover; leave jump (return to brief); close dialog |
+| `o` | Open focused paper in reader |
+| `Ctrl+K` | Command palette |
+| `/` | Focus search in current screen |
+| `g` then `l` / `b` / `n` | Go to Library / Board / Notes |
+| `n` | New note (Notes screen) |
+| `h` | Highlight selection (document pane) |
+| `Ctrl+Enter` | Save note immediately |
+| `Ctrl+Shift+C` | Cite in note (Notes screen) |
+| `Ctrl+F` | Search inside the open PDF |
+| `?` | Shortcut help |
+| `0` | Fit page in reader; fit view on board |
+| `1`..`4` | Highlight colour (when a selection exists) |
+
+Single-letter shortcuts are ignored while an input, textarea, or contenteditable has focus.
+
+## 16. States
+
+| Surface | Empty | Loading | Failed |
+|---|---|---|---|
+| Library | Illustration-free text, "Import your first papers", drop zone button | Skeleton rows; import queue visible | DB open failure: full-screen with data dir path and "Open folder" |
+| Reader | No paper: return to library | Page skeleton, "Extracting page 3 of 15" | PDF parse error code + "Re-import" |
+| Brief | Model selector, cost estimate, Generate | Streaming text with a subtle caret, coverage "pending" | Error code, retry, switch model, regenerate section |
+| Search | Recent searches, tags | Inline spinner in input, results skeleton | "Search index unavailable" + rebuild action |
+| Notes | "Write your first note" + create | Autosave indicator | "Could not save" with retry and local draft copy |
+| Board | Drop papers here / add from library | Imported nodes fade in | Layout load failure: "Start with an empty board" |
+| Export | Nothing selected: disabled with reason | Progress per format | Per-item errors listed; successful files still written |
+
+## 17. Design tokens
+
+CSS variables in `src/styles/tokens.css`; both themes defined, `prefers-color-scheme` by default, manual override in Appearance.
+
+| Token | Light | Dark |
+|---|---|---|
+| `--bg` | `#fbfbfa` | `#16171a` |
+| `--bg-elevated` | `#ffffff` | `#1f2126` |
+| `--fg` | `#1b1c1e` | `#e8e6e3` |
+| `--fg-muted` | `#5f6368` | `#a0a4ab` |
+| `--border` | `#e2e1de` | `#2f3238` |
+| `--accent` | `#2f6feb` | `#6a9bff` |
+| `--warn` | `#b26a00` | `#e0a249` |
+| `--danger` | `#b3261e` | `#f2776f` |
+| `--ok` | `#1e7a3c` | `#5fbf7f` |
+| `--highlight` | `#ffe58a` | `#7a6520` |
+| `--focus` | `#2f6feb` | `#8fb3ff` |
+
+Type: UI in Inter 14 px/1.45 (12 px secondary); document text is the PDF itself; brief body 15 px/1.6. Mono for ids, keys, and code at 13 px. Spacing scale 4, 8, 12, 16, 24, 32. Radii 6 px (controls), 10 px (panes), 999 px (badges). One shadow level for popovers: `0 8px 24px rgb(0 0 0 / 0.14)`.
+
+## 18. Accessibility
+
+- Visible focus ring on every interactive element: 2 px `var(--focus)`, 2 px offset; never removed without an equivalent.
+- Claims are buttons with `aria-expanded` for the peek and `aria-describedby` pointing at the quote text. Annotations are buttons with a full label including page and quote prefix.
+- The coverage badge has a text label, not colour alone, and `role="status"` updates when coverage changes.
+- Popovers close on `Esc` and return focus to their trigger. Dialogs trap focus and have a labelled title. The command palette is a combobox with `aria-activedescendant`.
+- Minimum target 24x24 px; toolbar buttons 32x32. Text contrast >= 4.5:1; muted text on `--bg-elevated` verified in both themes.
+- The reader passes a keyboard-only pass: rail, brief, document, annotations, and back-to-brief all reachable in a sensible order.
+- Motion: honour `prefers-reduced-motion`; no smooth scrolling, no pulse, no node fade. The board still updates positions without animation.
+- PDF content is canvas-based; the text layer remains selectable and screen readers get page text via an off-screen text layer with `aria-label` per page. Anchored passages are announced by the live region on jump.

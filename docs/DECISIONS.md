@@ -1,0 +1,102 @@
+# DECISIONS
+
+Architecture Decision Records. Statuses: `accepted`, `deferred`, `superseded`. Dates are decision dates, not review dates. A new decision that changes one of these gets a new ADR and marks the old one `superseded`.
+
+| ID | Decision | Status | Date |
+|---|---|---|---|
+| ADR-001 | Tauri v2 over Electron | accepted | 2026-11-18 |
+| ADR-002 | Local-first SQLite over a server database | accepted | 2026-11-18 |
+| ADR-003 | pdfjs-dist extraction over Python/Docling in v1 | accepted | 2026-11-18 |
+| ADR-004 | Ground on verbatim quotes, never model-emitted offsets | accepted | 2026-11-18 |
+| ADR-005 | CSL-JSON as the reference pivot | accepted | 2026-11-19 |
+| ADR-006 | Pluggable LLM providers behind one interface | accepted | 2026-11-19 |
+| ADR-007 | FTS5 first, local embeddings deferred | accepted | 2026-11-19 |
+| ADR-008 | React Flow for the spatial board | accepted | 2026-11-20 |
+| ADR-009 | No auth, no sync, no collaboration in v1 | accepted | 2026-11-20 |
+| ADR-010 | One SQLite job queue with two consumers | accepted | 2026-11-21 |
+
+## ADR-001: Tauri v2 over Electron
+
+**Context.** The app needs filesystem access, SQLite, keychain, a native window, and a small installer. Electron bundles Chromium and Node; Tauri uses the system WebView2 and a Rust core.
+
+**Decision.** Tauri v2 with React in the renderer.
+
+**Consequences.** Installer is roughly 5-10 MB plus the PDF/LLM code versus 100 MB+ for Electron; memory is lower on a 300-paper library. The cost is a Rust sidecar for files, DB, and jobs, and WebView2 variance across Windows versions. Rust is also the place where PDF extraction cannot live (pdf.js is JS), which forces the split-consumer job design (ADR-010). If WebView2 rendering of pdf.js proves problematic, Electron would be the fallback, but no evidence yet.
+
+## ADR-002: Local-first SQLite over a server database
+
+**Context.** The target user works alone on one machine and expects their library to work offline. A server adds accounts, hosting, backups, and failure modes that do not serve the core loop.
+
+**Decision.** SQLite file in the app data directory, WAL mode, schema migrations, no network dependency for reading or searching.
+
+**Consequences.** Zero-latency queries and a trivially portable library. No multi-device access, no sharing, and the user is responsible for backups (addressed in M6 with backup/restore). Sync, if ever added, must be designed as an explicit layer over the local DB, not by replacing it.
+
+## ADR-003: pdfjs-dist extraction over Python/Docling in v1
+
+**Context.** Docling/GROBID-style extraction handles layout, tables, and reading order better than pdf.js on hard PDFs, but requires a Python runtime. v1 must ship an installer, not a toolchain.
+
+**Decision.** v1 extracts text and per-item bounding boxes with pdf.js in a worker. A Python sidecar is deferred behind the `PdfExtractor` interface; the future implementation must return the same `text.json`/`layout.json` shape.
+
+**Consequences.** One runtime, one installer, no model downloads. Reading order and multi-column text are heuristic; the M0.5 fixture set measures the damage. Low-text and scanned PDFs are detected and flagged rather than silently mangled. Adding Docling later costs a sidecar (~100+ MB), process supervision, and a second text model, but no downstream rewrite if the interface holds.
+
+## ADR-004: Ground on verbatim quotes, never model-emitted offsets
+
+**Context.** LLMs are unreliable at character offsets and page numbers, especially after normalisation. Trusting them produces highlights that drift or point at unrelated text, which destroys the product's promise.
+
+**Decision.** The model returns claims with verbatim quotes (<= 25 words) and an optional page hint. A deterministic resolver searches normalised text, maps back to original offsets, and computes rectangles from text items. The page hint only breaks ties.
+
+**Consequences.** The worst failure is an unresolved claim, which is visible and recoverable; the system never creates a confident wrong highlight. Requires a normalisation map, fuzzy matching, and re-anchoring, all tested in M0.5. Quote extraction quality becomes a prompt concern, and the brief schema must reject claims without quotes. Resolver bugs are contained to `lib/anchor` and measurable with fixtures.
+
+## ADR-005: CSL-JSON as the reference pivot
+
+**Context.** References arrive as PDFs, DOIs, BibTeX, and RIS, and must export to APA, Chicago, IEEE, Vancouver, BibTeX, and RIS. Every pair-wise converter is a maintenance trap.
+
+**Decision.** Store CSL-JSON (`sources.csl_json`) as the authoritative record; derive searchable columns; render with citation-js.
+
+**Consequences.** One mapping layer in and out, broad style coverage from CSL, and structured names/dates that survive round trips. CSL is verbose and some publisher-specific fields are lost; the derived columns must be kept in sync by a single function and a test. BibTeX users may find keys unfamiliar, so keys are stable and editable.
+
+## ADR-006: Pluggable LLM providers behind one interface
+
+**Context.** Model quality, price, and availability change monthly; users have existing keys and preferences. Hard-coding one provider would age badly and complicate tests.
+
+**Decision.** `LlmProvider` with `models()`, `complete()`, optional streaming; Anthropic, OpenAI, Google first, mock for tests, OpenAI-compatible local endpoints later. Keys in the OS keychain.
+
+**Consequences.** Provider-specific request/response mapping is isolated; the brief pipeline sees `CompletionResult` only. Cost tables and context limits must be maintained per model, and schema adherence varies, so the validation-retry path is mandatory. A provider outage degrades to another configured provider or a clear error, not a broken paper.
+
+## ADR-007: FTS5 first, local embeddings deferred
+
+**Context.** Search must work offline on day one. Embeddings would require a model runtime, an index lifecycle, and re-embedding on every note edit; semantic search is not required for the core loop.
+
+**Decision.** SQLite FTS5 over titles, authors, abstracts, page text, and notes. No vector store in v1.
+
+**Consequences.** Sub-200 ms keyword search with snippets, no model download, trivial backup. Users cannot search by meaning; queries must share tokens with the text. The schema keeps `contentHash` and per-page text, so an embedding index can be added later without re-extracting. Revisit after beta if keyword search is the top complaint.
+
+## ADR-008: React Flow for the board
+
+**Context.** The board needs pan/zoom, draggable nodes, edges, groups, minimap, and accessible focus handling. Building this from scratch is weeks of work and a source of subtle bugs.
+
+**Decision.** `@xyflow/react` 12.x with custom paper/note/group nodes, persistence in `board_nodes`/`board_edges`, and debounced position writes.
+
+**Consequences.** Mature interaction model and a small API surface; positions are plain numbers we own. The library's DOM structure constrains accessibility; keyboard navigation and labels are added around it. Board state is not the source of truth for papers or notes, only placement and relations, so a board reset never loses library data.
+
+## ADR-009: No auth, no sync, no collaboration in v1
+
+**Context.** Accounts and sync imply a server, identity, conflict resolution, encryption, and support. The product thesis is local trust and traceability, not teamwork.
+
+**Decision.** Single-user local app. No login, no cloud storage, no sharing links, no real-time collaboration.
+
+**Consequences.** The security surface is the local machine, the metadata APIs, and the chosen LLM provider. Backup/restore and export are the sharing mechanisms. Multi-device users will be underserved; the schema uses UUIDs and ISO timestamps, and every row has a stable id, so a future sync layer is not blocked by the data model.
+
+## ADR-010: One SQLite job queue with two consumers
+
+**Context.** Extraction, LLM calls, and citation rendering need JavaScript (pdf.js, provider SDKs, citation-js), while file operations, metadata lookup, and backups fit Rust. Two independent queues would duplicate leases, progress, and retry logic.
+
+**Decision.** One `jobs` table. Rust and the renderer each claim only their kinds, using the same lease protocol; expired leases are retried. The renderer claims on startup and on a `jobs:queued` event, with a 2 s fallback poll.
+
+**Consequences.** One place to inspect failures and progress, and work survives window reloads because state is in SQLite. The renderer must be open for extraction and briefs; the UI shows "waiting for reader" if a job is queued while no window is active, which is always true in a desktop app. A future background mode or Python worker can claim its own kinds without changing the protocol.
+
+## How decisions change
+
+Propose a new ADR in a PR that names the decision it supersedes. The discussion lives in the PR; the ADR records only the outcome, the alternatives that lost, and the trigger for revisiting. An accepted ADR is never edited to reverse itself: add a new one, mark the old `superseded`, and update the table.
+
+Review the table at each milestone boundary. An ADR whose assumptions no longer hold (for example, quote resolution failing the M0.5 gate) is reopened before dependent work continues, not after.

@@ -1,0 +1,169 @@
+# EVALS
+
+The anchor layer is the product's load-bearing assumption, so it gets a fixture set, hand labels, thresholds, and a gate. Brief quality is evaluated as grounding, not prose: a beautiful summary with unresolved quotes fails.
+
+## 1. Fixture set
+
+Ten open-access papers, chosen for layout variety, not topic. PDFs are downloaded by `npm run fixtures:fetch` into `tests/fixtures/pdfs/` (gitignored); the manifest with URLs and SHA-256 is committed.
+
+| ID | Paper | Identifier | Layout / stress |
+|---|---|---|---|
+| E01 | Vaswani et al., Attention Is All You Need (2017) | arXiv:1706.03762 | Single column, equations, figures |
+| E02 | Devlin et al., BERT (2019) | arXiv:1810.04805 | ACL two column, tables |
+| E03 | He et al., Deep Residual Learning (2016) | arXiv:1512.03385 | CVPR two column, captions |
+| E04 | Goodfellow et al., Generative Adversarial Nets (2014) | arXiv:1406.2661 | NeurIPS single column, older LaTeX |
+| E05 | Ioannidis, Why Most Published Research Findings Are False (2005) | doi:10.1371/journal.pmed.0020124 | Journal two column, sidebars, long references |
+| E06 | Rajpurkar et al., SQuAD (2016) | arXiv:1606.05250 | ACL two column, appendix |
+| E07 | Pennington et al., GloVe (2014) | arXiv:1405.3531 | EMNLP two column, dense tables |
+| E08 | Brown et al., Language Models are Few-Shot Learners (2020) | arXiv:2005.14165 | 75 pages, long report, slow tier |
+| E09 | Kingma and Welling, Auto-Encoding Variational Bayes (2014) | arXiv:1312.6114 | Single column, math-heavy |
+| E10 | Mikolov et al., word2vec (2013) | arXiv:1301.3781 | Single column, older Type 1 fonts |
+
+Slow tier: E08 is excluded from the default run (`EVAL_INCLUDE_SLOW=0`) and included before releases. All ten are used for the M0.5 gate; nine for routine runs.
+
+Manifest entry:
+
+```json
+{
+  "id": "E01",
+  "url": "https://arxiv.org/pdf/1706.03762",
+  "sha256": "<committed>",
+  "pages": 15,
+  "license": "arXiv non-exclusive",
+  "tier": "default"
+}
+```
+
+## 2. Hand-labelled quotes
+
+Per paper, 20 claims are sampled from a reference brief (8 results, 6 method, 4 claim/limitation, 2 random), yielding 200 labelled claims. Labels are built once, reviewed, and frozen; they are not regenerated when prompts change.
+
+```json
+{
+  "paperId": "E01",
+  "extractor": "pdfjs@5.4",
+  "claims": [
+    {
+      "id": "E01-c01",
+      "section": "3.2 Multi-Head Attention",
+      "quote": "We found it beneficial to linearly project the queries, keys and values h times with different, learned linear projections",
+      "page": 4,
+      "charStart": 18234,
+      "charEnd": 18357,
+      "labeler": "J",
+      "checked": true
+    }
+  ]
+}
+```
+
+Procedure:
+
+1. Run the reference brief (current model, `temperature=0`) on the paper; export claims to CSV.
+2. For each sampled claim, open the PDF, select the supporting sentence(s) in the text layer, and use `scripts/label-range.ts` to print original `charStart`/`charEnd` and page.
+3. Reject claims that are not supported by any single contiguous passage; replace them with another sample.
+4. Render the label overlay in the reader and confirm the box covers the intended words.
+5. A second person checks 10% of labels, including all `charEnd` boundaries; disagreements are resolved and the label frozen.
+6. Store at `tests/fixtures/labels/<paperId>.json` and commit. Changing a label requires a note in the PR.
+
+Labels are offsets in the extraction produced by the pinned extractor version. Re-extracting with a new pdf.js version requires re-freezing labels (the harness recomputes offsets from quote text if the hash of `text.json` differs, and flags that labels moved).
+
+Section boundaries are labelled separately for the same ten papers: expected section titles and start pages, at least Abstract/Introduction/Method/Results/Conclusion/References where present.
+
+## 3. Metrics and thresholds
+
+| Metric | Definition | Gate |
+|---|---|---|
+| Quote match rate | claims with >= 1 resolved quote / total labelled claims | >= 95% |
+| Range precision | resolved claims whose original char range has IoU >= 0.5 with the label / resolved claims | >= 99% |
+| False positives | resolved to a range that does not overlap the label | 0 on fixtures |
+| Fuzzy share | matches with method `fuzzy` / resolved | <= 15% (higher means quotes are paraphrased) |
+| Coverage | resolved claims / claims in generated brief, per paper | median >= 80%, none < 60% without a warning |
+| Hallucination rate | spot-checked claims judged unsupported by their quote / checked | <= 2% |
+| Orphan accounting | unresolved claims that remain visible or are reported / unresolved | 100% |
+| Resolution latency | `resolveQuote` per claim, p50 and p95 | p95 < 150 ms |
+| Re-anchor survival | anchors re-resolved after simulated re-extraction / anchors | >= 99%, remainder orphaned and visible |
+| Section precision | detected section starts within +/- 1 page of label / labels | >= 90% |
+| Section recall | labelled sections detected / labels | >= 85% |
+| Cost per paper | USD from token accounting for one default brief | reported, budget cap enforced |
+| Brief latency | request to validated brief, p50/p95 | p95 < 90 s for a 20-page paper |
+
+The M0.5 gate uses match rate, range precision, false positives, latency, and re-anchor survival. Coverage, hallucination, section metrics, and cost become release gates from M2 onward.
+
+## 4. Hallucination spot check
+
+10 claims per paper (100 total) are judged by a human against their resolved quote, without reading the rest of the paper:
+
+| Judgement | Meaning |
+|---|---|
+| Supported | The quote entails the claim as written |
+| Partial | The quote supports a weaker or narrower version |
+| Unsupported | The quote does not support the claim, or the claim adds facts absent from it |
+
+Unsupported claims are recorded with paper, claim id, and quote. A rate above 2% blocks release; above 1% requires a prompt review entry in the run report. The quote is the only evidence considered: if a claim is true but its quote does not show it, it is unsupported for this metric.
+
+## 5. Two evaluation tiers
+
+**Tier 1, deterministic (every PR that touches anchors, brief schema, or prompts).**
+
+- Recorded LLM outputs at `tests/fixtures/llm/<model>/<paper>.json`, captured once per model/prompt version and committed.
+- Runs the full pipeline: zod validation -> anchor resolution -> coverage -> DB writes.
+- No network, fixed outputs, so match rate and range precision are stable and diffable.
+- `npm run eval:anchors` and `npm run eval:brief`.
+
+**Tier 2, live (before milestones and releases).**
+
+- Real provider calls, `temperature=0`, 8 default papers, current prompt and model.
+- Measures cost, latency, coverage, hallucination spot check, and provider-specific schema failures.
+- `EVAL_LIVE=1 EVAL_MODEL=anthropic/... npm run eval:brief`
+- Results written to `tests/evals/runs/<date>-<model>.json` (committed) and summarised in the PR or milestone note. No paper text in the result file, only ids, quote hashes, metrics, timings, and costs.
+
+Recorded outputs are never hand-edited to make a test pass. If a prompt changes, new recordings are captured for the new `PROMPT_VERSION`; old recordings stay under the old version for comparison.
+
+## 6. Prompt versioning and regression workflow
+
+1. Change prompt text only by creating `prompts/brief.v(N+1).md` and bumping `PROMPT_VERSION` to `brief@N+1`.
+2. Capture Tier 1 recordings for at least E01, E02, E05, and E08 with the new version; run `npm run eval:brief`.
+3. Run `npm run eval:anchors` unchanged; anchors must not regress because a prompt changed.
+4. Run Tier 2 on at least 3 papers (E01, E05, E08) with the default model; record cost, coverage, hallucination sample, and schema-retry count.
+5. The PR body includes a table: metric, previous, new, delta. A drop greater than 2 percentage points in match rate, range precision, or coverage blocks merge; an increase in retries or cost above 20% needs a written reason.
+6. Merge only when the fixture thresholds in section 3 pass. Never adjust a threshold in the same PR as a prompt change.
+
+Cache keys include the prompt version, so old briefs remain readable and comparable. The UI labels a brief with its version in the details popover.
+
+## 7. Harness
+
+```
+tests/
+  fixtures/
+    pdfs/                 gitignored PDFs
+    labels/<paper>.json   hand labels (committed)
+    llm/<model>/<paper>.json  recorded outputs (committed)
+  evals/
+    extract.eval.ts       text quality: chars/page, dehyphenation, order
+    resolve.eval.ts       match rate, precision, false positives, latency
+    reanchor.eval.ts      simulated re-extraction survival
+    sections.eval.ts      section precision/recall
+    brief.eval.ts         schema, coverage, deterministic anchoring
+```
+
+- Each eval prints a table and writes JSON to `tests/evals/last-run/` (gitignored).
+- CI runs Tier 1 on every push from M6; before that, the reviewer runs it locally and pastes the summary.
+- Extraction eval checks: no page with 0 chars unless flagged, reading order monotonic by (page, y), hyphenation errors sampled 20 per paper, and char ranges contiguous across pages.
+- Re-anchoring simulation: prepend a header line to `docText` and shift page boundaries by inserting a blank page, then re-run resolution over stored anchors; every anchor must be re-found or explicitly orphaned.
+
+## 8. Reporting template
+
+```
+Model: anthropic/claude-...   Prompt: brief@3   Extractor: pdfjs@5.4
+Papers: E01 E02 E03 E04 E05 E06 E07 E09 E10
+Match rate: 97.1% (was 96.4%)        Range precision: 99.6% (was 99.5%)
+Fuzzy share: 8.2%                    False positives: 0
+Coverage median: 88%                 Lowest: E05 81%
+Unsupported (100 sampled): 1%        Schema retries: 2/10
+p50 resolution: 4 ms  p95: 61 ms     Brief p95: 54 s
+Cost/paper: $0.031                   Total run: $0.28
+Notes: E05 sidebar quotes resolve to the sidebar; acceptable.
+```
+
+A run without the "was" column is not a regression run; it is a baseline.

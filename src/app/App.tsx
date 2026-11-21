@@ -1,0 +1,168 @@
+import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react';
+import { HashRouter, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import {
+  BoardIcon,
+  LibraryIcon,
+  MoonIcon,
+  NotesIcon,
+  ReaderIcon,
+  SearchIcon,
+  SettingsIcon,
+  SunIcon,
+  type IconProps,
+} from '../components/Icons';
+import { AppRoutes } from './router';
+
+type Theme = 'dark' | 'light';
+
+const THEME_KEY = 'researchSpace.theme';
+
+interface NavItem {
+  to: string;
+  label: string;
+  icon: (props: IconProps) => JSX.Element;
+  end?: boolean;
+}
+
+const NAV: NavItem[] = [
+  { to: '/', label: 'Library', icon: LibraryIcon, end: true },
+  { to: '/reader', label: 'Reader', icon: ReaderIcon },
+  { to: '/board', label: 'Board', icon: BoardIcon },
+  { to: '/notes', label: 'Notes', icon: NotesIcon },
+  { to: '/search', label: 'Search', icon: SearchIcon },
+  { to: '/settings', label: 'Settings', icon: SettingsIcon },
+];
+
+function readTheme(): Theme {
+  try {
+    return window.localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+function Shell() {
+  const [theme, setTheme] = useState<Theme>(readTheme);
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      // Storage is optional; the theme still applies for this session.
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const section = NAV.find((item) =>
+      item.to === '/' ? location.pathname === '/' : location.pathname.startsWith(item.to),
+    );
+    document.title = section === undefined ? 'researchSpace' : `${section.label} · researchSpace`;
+  }, [location.pathname]);
+
+  const submitSearch = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const trimmed = query.trim();
+    navigate(trimmed.length > 0 ? `/search?q=${encodeURIComponent(trimmed)}` : '/search');
+  };
+
+  return (
+    <div className="app">
+      <aside className="rail" aria-label="Primary">
+        <div className="rail__brand" aria-hidden="true">
+          rS
+        </div>
+        <nav className="rail__nav">
+          {NAV.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                className={({ isActive }) =>
+                  isActive ? 'rail__link rail__link--active' : 'rail__link'
+                }
+                title={item.label}
+                aria-label={item.label}
+              >
+                <Icon size={19} />
+              </NavLink>
+            );
+          })}
+        </nav>
+        <div className="rail__bottom">
+          <button
+            type="button"
+            className="rail__link"
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          >
+            {theme === 'dark' ? <SunIcon size={18} /> : <MoonIcon size={18} />}
+          </button>
+        </div>
+      </aside>
+
+      <div className="main">
+        <header className="topbar">
+          <div className="topbar__name">
+            researchSpace <span>alpha</span>
+          </div>
+
+          <form className="topbar__search" role="search" onSubmit={submitSearch}>
+            <span className="searchbox__icon">
+              <SearchIcon size={15} />
+            </span>
+            <input
+              ref={searchRef}
+              className="searchbox__input"
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search papers, claims and notes"
+              aria-label="Search papers, claims and notes"
+            />
+            <span className="searchbox__hint" aria-hidden="true">
+              Ctrl K
+            </span>
+          </form>
+
+          <div className="topbar__right">
+            <span className="topbar__status" title="No network calls are made in this build">
+              <span className="dot" aria-hidden="true" />
+              Offline · Mock provider
+            </span>
+          </div>
+        </header>
+
+        <main className="content">
+          <AppRoutes />
+        </main>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <HashRouter>
+      <Shell />
+    </HashRouter>
+  );
+}

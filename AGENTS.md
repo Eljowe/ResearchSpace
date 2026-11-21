@@ -1,0 +1,176 @@
+# AGENTS.md
+
+Conventions for humans and AI agents working in this repository. Read this file, the task in `TASKS.md`, and the relevant doc under `docs/` before changing code. If the task contradicts these conventions, stop and report the conflict.
+
+## 1. Stack and versions
+
+Windows 10/11 x64 is the primary target; WebView2 is assumed present. macOS/Linux are untested in v1.
+
+| Layer | Choice |
+|---|---|
+| Shell | Tauri 2.x (Rust stable, 1.80+) |
+| UI | React 19.x, TypeScript 5.7+, Vite 7.x |
+| Routing | React Router 7.x (library mode) |
+| Styling | Plain CSS with design tokens in `src/styles/tokens.css`; no CSS-in-JS |
+| State | TanStack Query 5.x for server/DB state; React state for ephemeral UI; no Redux |
+| Validation | zod 4.x at every boundary |
+| PDF | pdfjs-dist 5.x (renderer and extraction) |
+| SQLite | rusqlite (bundled SQLite with FTS5), WAL mode |
+| Jobs | In-process Tokio queue backed by the `jobs` table |
+| LLM | Pluggable `LlmProvider`; Anthropic, OpenAI, Google first; mock always available |
+| Citations | `@citation-js/core` 0.7.x with `plugin-bibtex` and `plugin-csl` |
+| Board | `@xyflow/react` 12.x |
+| Tests | Vitest 3.x + Testing Library; Playwright for browser-mode e2e; `cargo test` |
+| Node | 22 LTS, npm 10 |
+
+If a version must change, change it in one commit with the reason, and update this table.
+
+## 2. Commands
+
+Run from the repository root.
+
+Commands marked † arrive with the milestone shown in brackets and are not part of the definition of done until then.
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Vite dev server only; Tauri IPC is mocked in the browser |
+| `npm run tauri dev` † | Full desktop app with Rust backend [M0] |
+| `npm run build` | `tsc --noEmit` then Vite production build |
+| `npm run tauri build` † | Windows installer (MSI/NSIS) [M0] |
+| `npm test` | Vitest unit + integration tests, single run |
+| `npm run test:watch` | Vitest watch |
+| `npm run test:e2e` † | Playwright against `npm run dev` with mocked IPC [M1] |
+| `npm run lint` | ESLint flat config, zero warnings allowed |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run format` | Prettier write; `format:check` in review |
+| `npm run fixtures:fetch` † | Download eval PDFs into gitignored `tests/fixtures/pdfs/` [M0.5] |
+| `npm run eval:anchors` † | Run the anchor fixture eval and print metrics [M0.5] |
+| `npm run eval:brief` † | Run brief regression against recorded LLM responses [M2] |
+| `cargo test --manifest-path src-tauri/Cargo.toml` † | Rust tests [M0] |
+| `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings` † | Rust lint [M0] |
+
+A task is not done while any of these fail for code you touched.
+
+## 3. Directory map
+
+```
+src/
+  main.tsx                 React entry
+  app/                     Shell, router, providers, error boundary
+  features/                One folder per screen/domain (library, reader, notes, board, search, settings)
+  components/              Shared presentational components
+  lib/                     Pure TypeScript: no React, no Tauri, no I/O, deterministic
+  services/                I/O boundaries: typed IPC, PDF, LLM, export, files
+  db/                      TS types mirroring SQL rows and query helpers over IPC
+  workers/                 Web workers (pdf extraction)
+  styles/                  tokens.css, base.css
+src-tauri/
+  src/main.rs              Tauri entry, plugin registration
+  src/commands/            #[tauri::command] handlers; thin, validated, no business logic
+  src/db/                  Connection, migrations runner, queries
+  src/store/               App data dir, atomic file writes, path guards
+  src/jobs/                Job runner and per-kind handlers
+  src/ingest/              PDF extraction, text assembly, hashing
+  migrations/              NNNN_name.sql, forward-only
+prompts/                   Versioned prompt markdown (brief.v1.md, ...)
+docs/                      Design documentation
+tests/
+  unit/                    Vitest unit tests, mirroring src/lib
+  integration/             Tests across services with fake IPC/SQLite
+  evals/                   Fixture-driven anchor and brief evals
+  e2e/                     Playwright specs
+  fixtures/                Committed manifests; PDFs gitignored
+scripts/                   Fixture fetch, release helpers
+```
+
+Rules: `src/lib/**` may import only from `src/lib/**`. `src/services/**` may import `lib` and Tauri APIs. Components import services through hooks in `src/features/*/api.ts`, never `invoke` directly. Rust commands may call `db`, `store`, `jobs`, `ingest`; the reverse is forbidden.
+
+## 4. TypeScript rules
+
+`tsconfig.json` enables `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noFallthroughCasesInSwitch`, `verbatimModuleSyntax`.
+
+- No `any`. Use `unknown` plus a zod schema at the boundary. Justified `as` needs a one-line comment and a runtime check.
+- No non-null assertions outside tests. Narrow explicitly.
+- Model state as discriminated unions (`{ status: 'ready'; data: Brief } | { status: 'failed'; error: AppError }`), not boolean soup.
+- Use `type Result<T, E = AppError> = { ok: true; value: T } | { ok: false; error: E }` for fallible pure functions in `lib/`.
+- Parse every external input with zod: Tauri command payloads and responses, LLM output, JSON files on disk, settings, URL params, citation records, eval labels.
+- Numbers from SQLite are `number`; ids are strings (UUIDv7). Dates cross boundaries as ISO-8601 UTC strings (`2026-11-21T10:00:00.000Z`), never `Date` objects in persisted shapes.
+- Keep functions small and named after what they return. No classes except error types.
+- `lib/text/*` and `lib/anchor/*` must stay allocation-conscious and synchronous; they run inside workers and evals.
+
+## 5. Rust rules
+
+- Commands return `Result<T, CommandError>` where `CommandError` serialises `{ code, message, details? }`. No `unwrap`/`expect` in command paths.
+- Validate every command argument (paths, ids, sizes) before touching disk. Paths are resolved under the app data dir; reject `..`, absolute paths, and symlink escapes.
+- Use `thiserror` internally, map to `CommandError` at the edge.
+- SQL uses prepared statements with named params; no string interpolation of values.
+- Long work never blocks a command: enqueue a job and return its id.
+- Migrations are embedded with `include_str!` and applied in order inside a transaction.
+
+## 6. Tests
+
+- Unit tests live in `tests/unit/<mirror path>.test.ts`. Integration in `tests/integration/`. Eval specs in `tests/evals/`.
+- Every pure function with branching gets a table-driven test. Every bug fix gets a regression test named after the bug.
+- No network in unit tests. Metadata and LLM tests use recorded fixtures under `tests/fixtures/http/` and `tests/fixtures/llm/`.
+- Rust unit tests live in `#[cfg(test)]` modules; DB tests use a temp file database, never `:memory:` when WAL behaviour matters (use a temp dir).
+- Do not assert on full JSON snapshots of LLM output; assert on parsed fields.
+- Golden anchor expectations are char ranges in the normalized fixture, not screenshots.
+
+## 7. Recipes
+
+**Add an LLM provider.** Implement `LlmProvider` in `src/services/llm/<id>.ts` (`id`, `models()`, `complete()`), register it in `src/services/llm/registry.ts`, add a keychain account in `src-tauri/src/secrets.rs`, extend the settings zod schema, add a recorded-response test, and add the provider to the EVALS matrix. Providers never receive more than the prompt assembled by `buildBriefPrompt`; no hidden context.
+
+**Add an exporter.** Pure `renderX(items: CslItem[], opts): string` in `src/lib/export/`, register in `src/lib/export/registry.ts`, add a round-trip fixture test, add the format to the export dialog and `docs/EXPORT.md`. Exporters may not read files or settings.
+
+**Add a route.** Add a lazy route in `src/app/router.tsx`, a nav entry, an empty state, a document title, and a Playwright smoke test. Deep links must survive reload.
+
+**Add a migration.** Create `src-tauri/migrations/NNNN_short_name.sql` with the next number; never edit an applied file. Add the matching TS row type and a migration test that opens a v(N-1) fixture database and upgrades it.
+
+**Add a job kind.** Add the kind to the `jobs.kind` CHECK (new migration), a handler in `src-tauri/src/jobs/handlers/`, registration in the runner, progress events, a cancellation test, and a UI state for failure.
+
+**Change a prompt.** Copy `prompts/brief.vN.md` to `prompts/brief.v(N+1).md`, bump `PROMPT_VERSION` in `src/services/llm/prompts.ts`, run `npm run eval:brief`, and include the metric delta in the PR body. Never edit a released prompt in place; cache keys depend on the version string.
+
+## 8. Prompt and cache rules
+
+- `PROMPT_VERSION` is `brief@N` and is stored on every brief row and in every cache key.
+- The brief cache key is `(contentHash, promptVersion, model)`. Changing the prompt without bumping the version invalidates trust in the evals, not just the cache.
+- Prompt text lives in `prompts/`, not in TS template literals. Variable interpolation is documented at the top of each prompt file.
+- The grounding rule is part of the prompt and the validator: claims must carry verbatim quotes of at most 25 words; quotes are rejected if longer.
+
+## 9. Secrets, PDFs, and personal data
+
+Never commit or paste into logs:
+
+- API keys or `.env` files. Keys live in the OS keychain (Windows Credential Manager) under `researchSpace/<provider>`; settings store only a key reference.
+- PDFs, extracted text, briefs, notes, databases, or backups from a real library. Fixture PDFs are downloaded by script and gitignored; only manifests and hashes are committed.
+- Prompt bodies containing paper text in error reports. Log lengths and hashes, not content.
+
+If a task requires a secret, stop and ask the user to enter it through the app's settings, not in chat.
+
+## 10. Definition of done
+
+A task is complete only when all of these hold:
+
+1. The acceptance check in `TASKS.md` passes, and the PR/commit message records how it was verified.
+2. `npm run lint`, `npm run typecheck`, and `npm test` pass; `cargo test` and `cargo clippy -D warnings` pass if Rust changed.
+3. New pure logic has unit tests; fixed bugs have regression tests.
+4. New boundaries use zod; no new `any`; no `unwrap` in Rust commands.
+5. UI work covers empty, loading, and failed states, is keyboard reachable, and has visible focus.
+6. `docs/ARCHITECTURE.md`, `docs/DATA-MODEL.md`, or `docs/UX.md` updated when behaviour, schema, or interaction changed.
+7. No secrets, PDFs, databases, logs, or generated exports in the diff.
+8. The task id appears in the commit footer.
+
+## 11. Commits and branches
+
+Conventional Commits, imperative mood, one task per commit:
+
+```
+feat(anchors): resolve quotes with fuzzy fallback
+
+Implements exact and fuzzy resolution with page-hint tiebreak.
+Task: M0.5-01
+```
+
+Allowed scopes: `app`, `library`, `reader`, `anchors`, `brief`, `llm`, `notes`, `board`, `export`, `db`, `jobs`, `ingest`, `settings`, `docs`, `deps`, `ci`. Types: `feat`, `fix`, `test`, `docs`, `refactor`, `perf`, `build`, `chore`.
+
+Do not reformat unrelated files in a task commit. Do not add dependencies without naming them in the task or asking first.
