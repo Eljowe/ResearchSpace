@@ -1,0 +1,29 @@
+{
+  "provider": "google",
+  "model": "gemini-2.5-flash",
+  "paper": "E01",
+  "endpointHost": "generativelanguage.googleapis.com",
+  "recordedAt": "2026-11-21T00:00:00.000Z",
+  "note": "SYNTHETIC: hand-crafted from the documented OpenAI-compatible chat-completions shape that the Gemini endpoint returns, not a live capture. Replace with a recorded response once a key is available; no API key is stored here.",
+  "exchanges": [
+    {
+      "request": {
+        "model": "gemini-2.5-flash",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You summarise research papers. You return STRICT JSON only, and every claim you make carries verbatim quotes copied from the supplied section text."
+          },
+          {
+            "role": "user",
+            "content": "## id: s1\n0-10\nSynthetic source text."
+          }
+        ],
+        "max_completion_tokens": 4096
+      },
+      "status": 200,
+      "responseText": "{\n  \"id\": \"chatcmpl-gemini-synthetic-0001\",\n  \"object\": \"chat.completion\",\n  \"created\": 1795273276,\n  \"model\": \"gemini-2.5-flash\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": \"{\\n  \\\"tldr\\\": \\\"Synthetic replay: the Google compat transport maps choices[0].message.content and usage.\\\",\\n  \\\"sections\\\": [\\n    {\\n      \\\"sectionId\\\": \\\"s1\\\",\\n      \\\"summary\\\": \\\"A fixture section used to exercise response mapping only.\\\",\\n      \\\"claims\\\": [\\n        {\\n          \\\"id\\\": \\\"c1\\\",\\n          \\\"text\\\": \\\"The fixture exists to test the transport, not the model.\\\",\\n          \\\"kind\\\": \\\"claim\\\",\\n          \\\"quotes\\\": [\\n            {\\n              \\\"text\\\": \\\"Synthetic replay fixture for the Google Gemini OpenAI-compatible transport, not a live model response.\\\",\\n              \\\"page\\\": 1\\n            }\\n          ]\\n        }\\n      ]\\n    }\\n  ],\\n  \\\"terms\\\": [\\n    {\\n      \\\"term\\\": \\\"replay fixture\\\",\\n      \\\"definition\\\": \\\"A stored response replayed through fetch.\\\"\\n    }\\n  ],\\n  \\\"openQuestions\\\": [\\n    \\\"What will a live Gemini response look like for this prompt?\\\"\\n  ]\\n}\"\n      },\n      \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 900,\n    \"completion_tokens\": 210,\n    \"total_tokens\": 1110\n  }\n}",
+      "text": "{\n  \"tldr\": \"Synthetic replay: the Google compat transport maps choices[0].message.content and usage.\",\n  \"sections\": [\n    {\n      \"sectionId\": \"s1\",\n      \"summary\": \"A fixture section used to exercise response mapping only.\",\n      \"claims\": [\n        {\n          \"id\": \"c1\",\n          \"text\": \"The fixture exists to test the transport, not the model.\",\n          \"kind\": \"claim\",\n          \"quotes\": [\n            {\n              \"text\": \"Synthetic replay fixture for the Google Gemini OpenAI-compatible transport, not a live model response.\",\n              \"page\": 1\n            }\n          ]\n        }\n      ]\n    }\n  ],\n  \"terms\": [\n    {\n      \"term\": \"replay fixture\",\n      \"definition\": \"A stored response replayed through fetch.\"\n    }\n  ],\n  \"openQuestions\": [\n    \"What will a live Gemini response look like for this prompt?\"\n  ]\n}"
+    }
+  ]
+}

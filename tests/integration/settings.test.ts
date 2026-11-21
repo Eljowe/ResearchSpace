@@ -253,7 +253,7 @@ describe('provider registry resolution', () => {
     });
   });
 
-  it.each(['openai', 'google', 'ollama'] as const)(
+  it.each(['openai', 'ollama'] as const)(
     'resolves %s to an unimplemented placeholder that fails with E_LLM_AUTH',
     async (id) => {
       const provider = activeProvider({ provider: id });
@@ -279,6 +279,24 @@ describe('provider registry resolution', () => {
 
     expect(provider.id).toBe('anthropic');
     expect(provider.label).toBe('Anthropic');
+    await expect(provider.complete(completionRequest)).rejects.toMatchObject({
+      code: 'E_LLM_AUTH',
+      message: expect.stringContaining('No API key'),
+    });
+  });
+
+  it('resolves google to the Gemini compat transport and fails without a key', async () => {
+    const provider = activeProvider({
+      provider: 'google',
+      model: 'gemini-2.5-flash',
+      // Google has a fixed endpoint: a user base URL must not change the URL
+      // or turn the first call into an E_VALIDATION.
+      baseUrl: 'https://gateway.example/v1',
+      apiKey: '',
+    });
+
+    expect(provider.id).toBe('google');
+    expect(provider.label).toContain('Gemini');
     await expect(provider.complete(completionRequest)).rejects.toMatchObject({
       code: 'E_LLM_AUTH',
       message: expect.stringContaining('No API key'),

@@ -1,4 +1,5 @@
 import { createAnthropicProvider } from './anthropic';
+import { createGoogleProvider } from './google';
 import { createMockProvider } from './mock';
 import { createOpenAiCompatibleProvider } from './openai-compatible';
 import type { LlmProvider, ProviderId } from './provider';
@@ -121,8 +122,11 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
     id: 'google',
     label: 'Google',
     needsKey: true,
-    defaultModel: 'gemini-2.5-pro',
-    models: ['gemini-2.5-pro'],
+    // Assumption: the ids below are the Gemini generation as known when this
+    // transport landed; model ids cannot be verified offline. `defaultModel`
+    // is the first entry in `models`.
+    defaultModel: 'gemini-2.5-flash',
+    models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
     docsUrl: 'https://ai.google.dev/gemini-api/docs',
   },
   {
@@ -162,18 +166,19 @@ export interface ProviderSelection {
   provider: ProviderId;
   /** `opencode`: chat-completions root from settings; empty fails with E_VALIDATION on first call. */
   baseUrl?: string;
-  /** `opencode`/`anthropic`: model id; empty uses `defaultModel`. */
+  /** `opencode`/`anthropic`/`google`: model id; empty uses `defaultModel`. */
   model?: string;
-  /** `opencode`/`anthropic`: caller-supplied key. Never stored in settings or raised back up. */
+  /** `opencode`/`anthropic`/`google`: caller-supplied key. Never stored in settings or raised back up. */
   apiKey?: string;
 }
 
 const unavailable: Partial<Record<ProviderId, LlmProvider>> = {};
 
 /**
- * A provider that is listed but not implemented yet (M2-05/M2-06 replace this
- * with a real implementation). Every method fails with `E_LLM_AUTH` so a UI
- * that calls it shows the same actionable error as a missing key.
+ * A provider that is listed but not implemented yet (M2-05/M2-06 built
+ * Anthropic and Google; OpenAI and Ollama still resolve here). Every method
+ * fails with `E_LLM_AUTH` so a UI that calls it shows the same actionable
+ * error as a missing key.
  */
 function createUnimplementedProvider(metadata: ProviderMetadata): LlmProvider {
   const fail = (): Promise<never> =>
@@ -198,9 +203,11 @@ function createUnimplementedProvider(metadata: ProviderMetadata): LlmProvider {
  * resolves; `opencode` builds an OpenAI-compatible provider from the settings'
  * base URL and model plus the caller-supplied key; `anthropic` builds the
  * native Messages provider from the settings' model plus the caller-supplied
- * key (it has no base URL field). The remaining network providers resolve to
- * their placeholder until M2-06 installs the real implementation, so the
- * registry shape does not change when that lands.
+ * key (it has no base URL field); `google` builds the Google (Gemini) provider
+ * over its fixed OpenAI-compatible endpoint from the settings' model plus the
+ * caller-supplied key. The remaining network providers resolve to their
+ * placeholder until M2-06 installs the real implementation, so the registry
+ * shape does not change when that lands.
  *
  * @throws {LlmProviderError} `E_VALIDATION` for an id outside `PROVIDERS`.
  */
@@ -226,6 +233,14 @@ export function activeProvider(settings: ProviderSelection): LlmProvider {
   if (metadata.id === 'anthropic') {
     const model = (settings.model ?? '').trim();
     return createAnthropicProvider({
+      model: model.length > 0 ? model : metadata.defaultModel,
+      apiKey: settings.apiKey ?? '',
+    });
+  }
+
+  if (metadata.id === 'google') {
+    const model = (settings.model ?? '').trim();
+    return createGoogleProvider({
       model: model.length > 0 ? model : metadata.defaultModel,
       apiKey: settings.apiKey ?? '',
     });
