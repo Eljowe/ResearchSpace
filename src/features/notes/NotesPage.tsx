@@ -6,7 +6,8 @@ import type { CslItem } from '../../lib/csl/types';
 import type { Source } from '../../lib/db/types';
 import { IpcError, type NoteRecord } from '../../services/contracts';
 import { createNote, deleteNote, listNotes } from '../../services/notes';
-import { NoteEditor, type CitationChip } from './NoteEditor';
+import { NoteEditor } from './NoteEditor';
+import type { CitationSource } from './citationPickerModel';
 import './notes.css';
 
 /** How long a deleted note can be brought back before the row is soft-deleted. */
@@ -86,9 +87,15 @@ export default function Notes() {
   const pendingDelete = useRef<{ id: string; timer: number } | null>(null);
 
   const sources = useMemo(() => repository.listSources(), []);
-  const citations = useMemo<CitationChip[]>(
+  const citationSources = useMemo<CitationSource[]>(
     () =>
-      sources.slice(0, 4).map((source) => ({ key: citationKeyFor(source), title: source.title })),
+      sources.map((source) => ({
+        id: source.id,
+        citeKey: citationKeyFor(source),
+        title: source.title,
+        authors: source.authors,
+        year: source.year,
+      })),
     [sources],
   );
 
@@ -275,7 +282,7 @@ export default function Notes() {
           <NoteEditor
             key={active.id}
             note={active}
-            citations={citations}
+            sources={citationSources}
             onSaved={handleSaved}
             onDelete={requestDelete}
           />

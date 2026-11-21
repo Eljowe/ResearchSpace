@@ -3,12 +3,8 @@ import { z } from 'zod';
 import { firstHeading, renderMarkdown } from '../../lib/markdown';
 import { IpcError, type NoteRecord } from '../../services/contracts';
 import { updateNote } from '../../services/notes';
-
-/** One citation shortcut offered above the textarea; inserts `[@key]`. */
-export interface CitationChip {
-  key: string;
-  title: string;
-}
+import { CitationPicker } from './CitationPicker';
+import { insertCitation, unknownKeys, type CitationSource } from './citationPickerModel';
 
 /** Debounce before an edit is written; matches the UX autosave timing. */
 const AUTOSAVE_DELAY_MS = 800;
@@ -82,7 +78,7 @@ function statusLabel(status: SaveStatus, savedAt: string | null): string {
 
 interface NoteEditorProps {
   note: NoteRecord;
-  citations: CitationChip[];
+  sources: readonly CitationSource[];
   onSaved: (note: NoteRecord) => void;
   onDelete: (note: NoteRecord) => void;
 }
@@ -95,7 +91,7 @@ interface NoteEditorProps {
  * While the title field is untouched the title follows the first `# Heading`
  * in the body, which is why the note can be written before it is named.
  */
-export function NoteEditor({ note, citations, onSaved, onDelete }: NoteEditorProps) {
+export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps) {
   const storedTitle = note.title ?? '';
 
   const [titleInput, setTitleInput] = useState(storedTitle);
@@ -107,8 +103,10 @@ export function NoteEditor({ note, citations, onSaved, onDelete }: NoteEditorPro
   const [mode, setMode] = useState<'write' | 'preview'>('write');
   const [offeredDraft, setOfferedDraft] = useState<NoteDraft | null>(null);
   const [pendingCaret, setPendingCaret] = useState<number | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const caretRef = useRef(0);
   const savedRef = useRef<{ title: string; body: string }>({ title: storedTitle, body: note.body });
   const sequence = useRef(0);
   const timerRef = useRef<number | null>(null);
@@ -121,6 +119,7 @@ export function NoteEditor({ note, citations, onSaved, onDelete }: NoteEditorPro
       ? derivedTitle
       : storedTitle;
   const effectiveTitle = displayTitle.trim();
+  const missingCitationKeys = useMemo(() => unknownKeys(body, sources), [body, sources]);
 
   const persist = useCallback(
     async (title: string, text: string, seq: number): Promise<void> => {
@@ -200,7 +199,7 @@ export function NoteEditor({ note, citations, onSaved, onDelete }: NoteEditorPro
     setOfferedDraft(stored);
   }, [note.id, note.body, storedTitle]);
 
-  // A citation chip moves focus back to the textarea, caret after the marker.
+  // An inserted citation moves focus back to the textarea, caret after the marker.
   useEffect(() => {
     if (pendingCaret === null) return;
     const textarea = textareaRef.current;
@@ -224,11 +223,28 @@ export function NoteEditor({ note, citations, onSaved, onDelete }: NoteEditorPro
     void persist(effectiveTitle, body, sequence.current);
   }, [body, effectiveTitle, note.id, persist, titleTouched]);
 
-  const insertCitation = (key: string): void => {
-    const spacer = body.length === 0 || /\s$/.test(body) ? '' : ' ';
-    const next = `${body}${spacer}[@${key}]`;
-    setBody(next);
-    setPendingCaret(next.length);
+  const openPicker = (): void => {
+    const textarea = textareaRef.current;
+    if (textarea !== null) caretRef.current = textarea.selectionStart;
+    setPickerOpen(true);
+  };
+
+  const closePicker = (): void => {
+    setPickerOpen(false);
+    const textarea = textareaRef.current;
+    if (textarea !== null) {
+      textarea.focus();
+      textarea.setSelectionRange(caretRef.current, caretRef.current);
+    }
+  };
+
+  const handleCitationInsert = (key: string, locator: string | null): void => {
+    const result = insertCitation(body, caretRef.current, key, locator);
+    setBody(result.body);
+    caretRef.current = result.nextCaret;
+    setPendingCaret(result.nextCaret);
+    setPickerOpen(false);
+    setMode('write');
   };
 
   const restoreDraft = (): void => {
@@ -248,6 +264,11 @@ export function NoteEditor({ note, citations, onSaved, onDelete }: NoteEditorPro
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault();
       saveNow();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'c') {
+      event.preventDefault();
+      openPicker();
     }
   };
 
@@ -318,7 +339,28 @@ export function NoteEditor({ note, citations, onSaved, onDelete }: NoteEditorPro
           </button>
         </div>
         <span className="note-editor__hint">Ctrl+Enter saves now</span>
+        <div className="note-editor__tools">
+          <button
+            type="button"
+            className="btn btn--sm"
+            onClick={openPicker}
+            aria-haspopup="dialog"
+            aria-expanded={pickerOpen}
+            title="Insert a citation (Ctrl+Shift+C)"
+          >
+            Cite
+          </button>
+        </div>
       </div>
+
+      {pickerOpen ? (
+        <CitationPicker
+          sources={sources}
+          body={body}
+          onInsert={handleCitationInsert}
+          onClose={closePicker}
+        />
+      ) : null}
 
       {offeredDraft !== null ? (
         <div className="note-editor__draft" role="status">
@@ -341,21 +383,13 @@ export function NoteEditor({ note, citations, onSaved, onDelete }: NoteEditorPro
         </div>
       ) : null}
 
-      <div className="citation-bar">
-        <span className="eyebrow">Insert citation</span>
-        {citations.map((citation) => (
-          <button
-            key={citation.key}
-            type="button"
-            className="citation-chip"
-            title={`Insert ${citation.key} — ${citation.title}`}
-            aria-label={`Insert citation ${citation.key}`}
-            onClick={() => insertCitation(citation.key)}
-          >
-            {citation.key}
-          </button>
-        ))}
-      </div>
+      {missingCitationKeys.length > 0 ? (
+        <div className="note-editor__warning" role="status">
+          <span>
+            {`Cited keys not in the library: ${missingCitationKeys.join(', ')}. Fix or remove them before export.`}
+          </span>
+        </div>
+      ) : null}
 
       {mode === 'write' ? (
         <>
@@ -367,7 +401,13 @@ export function NoteEditor({ note, citations, onSaved, onDelete }: NoteEditorPro
             ref={textareaRef}
             className="notes__textarea"
             value={body}
-            onChange={(event) => setBody(event.target.value)}
+            onChange={(event) => {
+              setBody(event.target.value);
+              caretRef.current = event.target.selectionStart;
+            }}
+            onSelect={(event) => {
+              caretRef.current = event.currentTarget.selectionStart;
+            }}
             placeholder="Write in Markdown. Start with # Title to name the note."
             spellCheck
           />
@@ -383,7 +423,7 @@ export function NoteEditor({ note, citations, onSaved, onDelete }: NoteEditorPro
       )}
 
       <p className="note-editor__footnote muted">
-        {`Citations are Markdown markers, e.g. [@okafor2024sparse]. Changes save ${AUTOSAVE_DELAY_MS / 1000} s after you stop typing.`}
+        {`Citations are Markdown markers, e.g. [@okafor2024sparse]. Use Cite or Ctrl+Shift+C to insert one at the caret. Changes save ${AUTOSAVE_DELAY_MS / 1000} s after you stop typing.`}
       </p>
     </div>
   );

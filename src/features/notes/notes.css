@@ -250,3 +250,115 @@
   font-size: 12px;
   transform: translateX(-50%);
 }
+
+.note-editor__tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.citation-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+}
+
+.citation-picker__input {
+  width: 100%;
+}
+
+.citation-picker__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.citation-picker__option {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.citation-picker__option:hover,
+.citation-picker__option--active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.citation-picker__title {
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.35;
+}
+
+.citation-picker__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.citation-picker__key {
+  margin-left: auto;
+  color: var(--accent-strong);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.citation-picker__empty,
+.citation-picker__hint {
+  color: var(--muted-2);
+  font-size: 10.5px;
+}
+
+.citation-picker__locator {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.citation-picker__locator input {
+  flex: 1;
+  min-width: 120px;
+}
+
+.citation-picker__duplicate,
+.note-editor__warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  color: var(--fg);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.citation-picker__duplicate code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
