@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { resolveQuote } from '../../../../src/lib/anchor/resolve';
+import { buildDocIndex } from '../../../../src/lib/anchor/docIndex';
+import type { PaperLayout } from '../../../../src/lib/anchor/types';
 import { sampleArticleText } from '../../../../src/db/seed';
 import { briefSchema } from '../../../../src/services/llm/provider';
 import { buildMockBrief, createMockProvider } from '../../../../src/services/llm/mock';
@@ -10,6 +12,26 @@ const request = {
   title: 'Sparse Routing in Transformer Language Models: An Empirical Study',
   text: sampleArticleText,
 };
+
+const layout: PaperLayout = {
+  pageCount: 1,
+  pages: [{ page: 1, width: 595, height: 842 }],
+  items: [
+    {
+      page: 1,
+      x: 72,
+      y: 72,
+      w: 451,
+      h: 12,
+      str: sampleArticleText,
+      charStart: 0,
+      charEnd: sampleArticleText.length,
+      fontSize: 11,
+      bold: false,
+    },
+  ],
+};
+const doc = buildDocIndex({ docText: sampleArticleText, layout });
 
 describe('mock provider', () => {
   it('returns a schema-valid brief grounded in the source text', () => {
@@ -24,7 +46,7 @@ describe('mock provider', () => {
     for (const claim of claims) {
       const quote = claim.quotes[0];
       expect(quote).toBeDefined();
-      const resolved = resolveQuote(request.text, quote?.text ?? '');
+      const resolved = resolveQuote(doc, quote?.text ?? '');
       expect(resolved?.method).toBe('exact');
     }
   });

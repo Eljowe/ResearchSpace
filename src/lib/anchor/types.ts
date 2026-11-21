@@ -1,5 +1,7 @@
 /** Geometry and anchor types, in PDF points (1/72 inch), origin top-left. */
 
+import type { MappingSegment } from '../text/normalize';
+
 export interface Rect {
   x: number;
   y: number;
@@ -7,12 +9,77 @@ export interface Rect {
   h: number;
 }
 
-export type AnchorMethod = 'exact' | 'fuzzy';
+/** A rectangle placed on a page of the source PDF. */
+export interface AnchorRect {
+  page: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type AnchorMethod = 'exact' | 'fuzzy' | 'context' | 'orphan';
+
+/** One text layer item: a run of text, its box and its range in `docText`. */
+export interface LayoutItem {
+  page: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  str: string;
+  charStart: number;
+  charEnd: number;
+  fontSize: number;
+  bold: boolean;
+}
+
+export interface PageLayout {
+  page: number;
+  width: number;
+  height: number;
+}
+
+export interface PaperLayout {
+  pageCount: number;
+  pages: PageLayout[];
+  /** Ordered by `charStart`; the resolver's `pageAt` binary-searches this. */
+  items: LayoutItem[];
+}
 
 /**
- * A quote located inside one page of one source. The quote is stored in raw
- * document text; `charStart`/`charEnd` index the normalized document text.
- * `rects` come from the PDF text layer (empty until a real viewer exists).
+ * A document prepared for resolution: original text, normalised text with its
+ * segment map, the text layer layout, and an offset -> page lookup.
+ */
+export interface DocIndex {
+  docText: string;
+  norm: string;
+  segments: MappingSegment[];
+  layout: PaperLayout;
+  /** 1-based page containing an offset into `docText`. */
+  pageAt(origOffset: number): number;
+}
+
+/**
+ * One resolved quote. `charStart`/`charEnd` index `docText` (original
+ * offsets); `quote` is the verbatim document text covered by that range.
+ */
+export interface AnchorMatch {
+  page: number;
+  rects: AnchorRect[];
+  charStart: number;
+  charEnd: number;
+  quote: string;
+  prefix: string;
+  suffix: string;
+  method: AnchorMethod;
+  /** exact 1.0, fuzzy = similarity (3dp), context 0.75, orphan 0. */
+  confidence: number;
+}
+
+/**
+ * A quote located inside one page of one source. Kept for the annotation
+ * store; `AnchorMatch` is what the resolver returns.
  */
 export interface Anchor {
   sourceId: string;

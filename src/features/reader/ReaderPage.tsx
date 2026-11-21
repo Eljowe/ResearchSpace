@@ -2,18 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeftIcon, CheckIcon, QuoteIcon } from '../../components/Icons';
 import type { Claim } from '../../services/llm/provider';
-import type { ResolvedQuote } from '../../lib/anchor/resolve';
+import type { AnchorMatch } from '../../lib/anchor/types';
 import { resolveQuote } from '../../lib/anchor/resolve';
 import { repository } from '../../db/memory';
 import { sampleArticle, sampleArticleText } from '../../db/seed';
 import { buildMockBrief } from '../../services/llm/mock';
-import { normalize } from '../../lib/text/normalize';
 import { truncateWords } from '../../lib/text/sentences';
+import { buildStubDocument } from './stubDoc';
 
 interface Entry {
   claim: Claim;
   number: number;
-  resolved: ResolvedQuote | null;
+  resolved: AnchorMatch | null;
 }
 
 interface SectionView {
@@ -22,30 +22,10 @@ interface SectionView {
   entries: Entry[];
 }
 
-interface SentenceRange {
-  start: number;
-  end: number;
-}
-
-const SENTENCE_RANGES = buildSentenceRanges();
-
-function buildSentenceRanges(): Map<string, SentenceRange> {
-  const doc = normalize(sampleArticleText).norm;
-  const ranges = new Map<string, SentenceRange>();
-  let cursor = 0;
-
-  for (const paragraph of sampleArticle.paragraphs) {
-    paragraph.sentences.forEach((sentence, index) => {
-      const needle = normalize(sentence).norm;
-      const at = doc.indexOf(needle, cursor);
-      const start = at === -1 ? cursor : at;
-      const end = start + needle.length;
-      cursor = end;
-      ranges.set(`${paragraph.id}:${index}`, { start, end });
-    });
-  }
-  return ranges;
-}
+const STUB = buildStubDocument();
+const SENTENCE_BY_KEY = new Map(
+  STUB.sentences.map((sentence) => [`${sentence.paragraphId}:${sentence.index}`, sentence]),
+);
 
 export default function Reader() {
   const sections = useMemo<SectionView[]>(() => {
@@ -62,10 +42,11 @@ export default function Reader() {
       entries: section.claims.map((claim) => {
         number += 1;
         const quote = claim.quotes[0];
+        const options = quote?.page === undefined ? undefined : { pageHint: quote.page };
         return {
           claim,
           number,
-          resolved: resolveQuote(sampleArticleText, quote?.text ?? claim.text),
+          resolved: resolveQuote(STUB.index, quote?.text ?? claim.text, options),
         };
       }),
     }));
@@ -87,18 +68,9 @@ export default function Reader() {
 
   const activeLocation = useMemo(() => {
     if (activeResolved === null) return null;
-    let paragraphNumber = 0;
-    for (const paragraph of sampleArticle.paragraphs) {
-      paragraphNumber += 1;
-      for (let index = 0; index < paragraph.sentences.length; index += 1) {
-        const range = SENTENCE_RANGES.get(`${paragraph.id}:${index}`);
-        if (
-          range !== undefined &&
-          activeResolved.start < range.end &&
-          activeResolved.end > range.start
-        ) {
-          return { paragraph: paragraphNumber, section: paragraph.id };
-        }
+    for (const sentence of STUB.sentences) {
+      if (activeResolved.charStart < sentence.end && activeResolved.charEnd > sentence.start) {
+        return { paragraph: sentence.paragraphNumber, section: sentence.paragraphId };
       }
     }
     return null;
@@ -204,12 +176,12 @@ export default function Reader() {
             {sampleArticle.paragraphs.map((paragraph) => (
               <p className="doc__p" key={paragraph.id}>
                 {paragraph.sentences.map((sentence, index) => {
-                  const range = SENTENCE_RANGES.get(`${paragraph.id}:${index}`);
+                  const range = SENTENCE_BY_KEY.get(`${paragraph.id}:${index}`);
                   const isActive =
                     activeResolved !== null &&
                     range !== undefined &&
-                    activeResolved.start < range.end &&
-                    activeResolved.end > range.start;
+                    activeResolved.charStart < range.end &&
+                    activeResolved.charEnd > range.start;
                   return (
                     <span
                       key={`${paragraph.id}-${index}`}
@@ -269,14 +241,14 @@ export default function Reader() {
                       <span className="meta-pill">
                         {Math.round(activeResolved.confidence * 100)}% confident
                       </span>
-                      <span className="meta-pill">p. {activeQuote?.page ?? 1}</span>
+                      <span className="meta-pill">p. {activeResolved.page}</span>
                     </div>
                     <p className="grounding__hint" style={{ marginTop: 10 }}>
                       {activeLocation === null
                         ? 'Resolved in normalized text.'
                         : `Highlighted in paragraph ${activeLocation.paragraph} of the stub page.`}{' '}
                       <span className="mono" style={{ fontSize: 10, color: 'var(--muted-2)' }}>
-                        chars {activeResolved.start}–{activeResolved.end}
+                        chars {activeResolved.charStart}–{activeResolved.charEnd}
                       </span>
                     </p>
                     <p className="grounding__hint" style={{ marginTop: 8, fontSize: 11 }}>

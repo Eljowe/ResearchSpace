@@ -1,259 +1,300 @@
-import { normalize } from '../text/normalize';
+/**
+ * Exact-then-fuzzy quote resolution against a `DocIndex`.
+ *
+ * The page hint from the model is a ranking signal only: it can reorder
+ * candidates but never accept or reject one. Everything here is synchronous,
+ * allocation-conscious and free of I/O, so it can run inside the anchor job or
+ * a worker.
+ */
 
-// Exact-then-fuzzy only; M0.5-01/M0.5-02 add DocIndex, range-to-rect, and re-anchoring.
+import { normalize, origRangeFor } from '../text/normalize';
+import { distance } from './levenshtein';
+import { rectsForRange } from './rects';
+import type { AnchorMatch, AnchorMethod, DocIndex } from './types';
 
-export interface ResolveOptions {
-  /** 1-based page the quote is expected on. Ranks candidates; never accepts or rejects. */
-  pageHint?: number;
-  /** Maps a normalized-text offset to its page. Required for `pageHint` to rank. */
-  pageAt?: (offset: number) => number;
-  /** Minimum similarity for a fuzzy match. Defaults to 0.9. */
-  minSimilarity?: number;
-}
-
-export interface ResolvedQuote {
-  /** Offsets into `normalize(doc).norm`. */
-  start: number;
-  end: number;
-  confidence: number;
-  method: 'exact' | 'fuzzy';
-  /** The document slice that was matched (normalized text). */
-  text: string;
-}
-
+/** Longer quotes are rejected upstream by brief validation; this is the backstop. */
+const MAX_QUOTE_CHARS = 300;
+const MAX_QUOTE_WORDS = 25;
+/** Exact occurrences considered before ranking, per ARCHITECTURE 7.1. */
+const MAX_EXACT_OCCURRENCES = 50;
+/** Fuzzy seeds evaluated per resolution, per ARCHITECTURE 7.2. */
+const MAX_FUZZY_SEEDS = 200;
 const DEFAULT_MIN_SIMILARITY = 0.9;
-/** Fuzzy windows are searched at +/-20% of the quote length. */
-const WINDOW_SCALES = [0.8, 0.85, 0.9, 0.95, 1, 1.05, 1.1, 1.15, 1.2];
-/** Edit budget used for the Levenshtein early exit; matches the default threshold with slack. */
-const EDIT_BAND = 0.25;
-/** Cap on exact occurrences considered, so a pathological document cannot stall the pass. */
-const MAX_OCCURRENCES = 50;
+/** Context stored around a match for re-anchoring. */
+const CONTEXT_CHARS = 32;
+/** Candidate window sizes as a multiple of the quote's token count. */
+const WINDOW_FACTORS = [0.8, 0.9, 1.0, 1.1, 1.2] as const;
+const EPSILON = 1e-9;
 
 interface Token {
-  token: string;
+  text: string;
   start: number;
   end: number;
 }
 
-const TOKEN_RE = /[\p{L}\p{N}][\p{L}\p{N}'_-]*/gu;
+export interface Span {
+  start: number;
+  end: number;
+}
 
+interface FuzzyCandidate extends Span {
+  similarity: number;
+  pageDistance: number;
+}
+
+const TOKEN_RE = /\S+/gu;
+
+/** Whitespace tokens with their spans in the source string. */
 function tokenize(text: string): Token[] {
   const tokens: Token[] = [];
-  TOKEN_RE.lastIndex = 0;
-  let match = TOKEN_RE.exec(text);
-  while (match !== null) {
-    tokens.push({ token: match[0], start: match.index, end: match.index + match[0].length });
-    match = TOKEN_RE.exec(text);
+  for (const match of text.matchAll(TOKEN_RE)) {
+    const start = match.index;
+    tokens.push({ text: match[0], start, end: start + match[0].length });
   }
   return tokens;
 }
 
-/**
- * Lowercase for case-insensitive comparison. Returns null when lowercasing
- * would change the string length (e.g. "İ", "ß"), because then offsets no
- * longer line up; callers fall back to a case-sensitive comparison.
- */
-function lowerSameLength(text: string): string | null {
-  const lower = text.toLowerCase();
-  return lower.length === text.length ? lower : null;
+function isOverlong(rawQuote: string, normalizedQuote: string): boolean {
+  if (rawQuote.length > MAX_QUOTE_CHARS) return true;
+  return tokenize(normalizedQuote).length > MAX_QUOTE_WORDS;
+}
+
+function collapseWhitespace(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function pageDistance(doc: DocIndex, origOffset: number, pageHint: number | undefined): number {
+  if (pageHint === undefined) return 0;
+  return Math.abs(doc.pageAt(origOffset) - pageHint);
 }
 
 /**
- * Levenshtein distance with an edit budget. Once a row's minimum cost exceeds
- * `cutoff` the result can no longer be within budget, so we bail out early.
- * Returns `cutoff + 1` in that case.
+ * All exact occurrences of `quote` in the normalised text, as offsets into
+ * `doc.norm`, capped at `cap` (default 50). Exposed so the UI can show other
+ * occurrences of an ambiguous quote; empty or overlong quotes return nothing.
  */
-export function levenshtein(a: string, b: string, cutoff: number = Infinity): number {
-  if (a === b) return 0;
-  if (a.length === 0) return Math.min(b.length, cutoff + 1);
-  if (b.length === 0) return Math.min(a.length, cutoff + 1);
-  if (Math.abs(a.length - b.length) > cutoff) return cutoff + 1;
+export function findAllExact(
+  doc: DocIndex,
+  quote: string,
+  cap: number = MAX_EXACT_OCCURRENCES,
+): Span[] {
+  const needle = normalize(quote).norm;
+  if (needle.length === 0 || isOverlong(quote, needle)) return [];
 
-  // Keep the second string shorter to bound row memory.
-  let left = a;
-  let right = b;
-  if (right.length > left.length) {
-    left = b;
-    right = a;
-  }
+  const limit = Math.max(0, Math.floor(cap));
+  if (limit === 0) return [];
 
-  const width = right.length;
-  let prev = new Int32Array(width + 1);
-  for (let j = 0; j <= width; j += 1) prev[j] = j;
-
-  for (let i = 1; i <= left.length; i += 1) {
-    const cur = new Int32Array(width + 1);
-    cur[0] = i;
-    let rowMin = i;
-    const code = left.charCodeAt(i - 1);
-
-    for (let j = 1; j <= width; j += 1) {
-      const cost = code === right.charCodeAt(j - 1) ? 0 : 1;
-      const value = Math.min((prev[j] ?? 0) + 1, (cur[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + cost);
-      cur[j] = value;
-      if (value < rowMin) rowMin = value;
-    }
-
-    if (rowMin > cutoff) return cutoff + 1;
-    prev = cur;
-  }
-
-  return prev[width] ?? cutoff + 1;
-}
-
-function similarity(a: string, b: string): number {
-  if (a === b) return 1;
-  const maxLen = Math.max(a.length, b.length);
-  if (maxLen === 0) return 1;
-  const cutoff = Math.ceil(maxLen * EDIT_BAND);
-  const distance = levenshtein(a, b, cutoff);
-  return Math.max(0, 1 - distance / maxLen);
-}
-
-/**
- * Distance between a candidate offset's page and the hint. Zero when there is
- * no hint (or no page lookup), so ranking falls back to position.
- */
-function pageDistance(start: number, opts: ResolveOptions | undefined): number {
-  if (opts?.pageHint === undefined || opts.pageAt === undefined) return 0;
-  return Math.abs(opts.pageAt(start) - opts.pageHint);
-}
-
-function occurrences(haystack: string, needle: string): number[] {
-  const positions: number[] = [];
-  if (needle.length === 0) return positions;
+  const spans: Span[] = [];
   let from = 0;
-  for (;;) {
-    const at = haystack.indexOf(needle, from);
-    if (at === -1) return positions;
-    positions.push(at);
-    if (positions.length >= MAX_OCCURRENCES) return positions;
+  while (spans.length < limit) {
+    const at = doc.norm.indexOf(needle, from);
+    if (at === -1) break;
+    spans.push({ start: at, end: at + needle.length });
     from = at + 1;
   }
+  return spans;
 }
 
-function exactMatch(hay: string, needle: string, opts?: ResolveOptions): ResolvedQuote | null {
-  const positions = occurrences(hay, needle);
-  const firstPosition = positions[0];
-  if (firstPosition === undefined) return null;
-
-  let best = firstPosition;
-  let bestDistance = pageDistance(best, opts);
-  for (const position of positions) {
-    const distance = pageDistance(position, opts);
-    if (distance < bestDistance) {
-      best = position;
-      bestDistance = distance;
+/** Map a token index to its position in the `\u0001`-joined token stream. */
+function tokenIndexAt(starts: Int32Array, offset: number): number {
+  let low = 0;
+  let high = starts.length - 1;
+  let best = -1;
+  while (low <= high) {
+    const mid = (low + high) >>> 1;
+    const value = starts[mid];
+    if (value === undefined) break;
+    if (value <= offset) {
+      best = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
     }
   }
-
-  return {
-    start: best,
-    end: best + needle.length,
-    confidence: 1,
-    method: 'exact',
-    text: hay.slice(best, best + needle.length),
-  };
+  return best;
 }
 
-interface Candidate {
-  start: number;
-  end: number;
-  score: number;
-}
+/**
+ * Token indices to try as fuzzy window starts.
+ *
+ * Four or more quote tokens: search the doc token stream for tokens 0-3 joined
+ * with `\u0001` (token-boundary safe) and take the first 200 hits. Fewer than
+ * four tokens: every token is a candidate start, sampled evenly down to the
+ * 200-seed budget so a long document is still covered end to end.
+ */
+function seedIndices(docTokens: Token[], quoteTokens: Token[]): number[] {
+  const seeds: number[] = [];
+  if (docTokens.length === 0) return seeds;
 
-function fuzzyMatch(hay: string, needle: string, opts?: ResolveOptions): ResolvedQuote | null {
-  const docTokens = tokenize(hay);
-  const quoteTokens = tokenize(needle);
-  if (quoteTokens.length === 0 || docTokens.length === 0) return null;
-
-  const threshold = opts?.minSimilarity ?? DEFAULT_MIN_SIMILARITY;
-  const seedStarts = new Set<number>();
-  const first = quoteTokens[0];
-  if (first === undefined) return null;
-
-  for (const size of [4, 3, 2]) {
-    if (quoteTokens.length < 2) break;
-    const last = quoteTokens[Math.min(size, quoteTokens.length) - 1];
-    if (last === undefined || last.end <= first.start) continue;
-
-    const seed = needle.slice(first.start, last.end);
-    for (const at of occurrences(hay, seed)) {
-      const start = at - first.start;
-      if (start >= 0) seedStarts.add(start);
+  if (quoteTokens.length < 4) {
+    const step = Math.max(1, Math.ceil(docTokens.length / MAX_FUZZY_SEEDS));
+    for (let index = 0; index < docTokens.length && seeds.length < MAX_FUZZY_SEEDS; index += step) {
+      seeds.push(index);
     }
-    if (seedStarts.size > 0) break;
+    return seeds;
   }
 
-  if (seedStarts.size === 0) return null;
+  const head = quoteTokens
+    .slice(0, 4)
+    .map((token) => token.text)
+    .join('\u0001');
 
-  const quoteLength = needle.length;
-  const lengths = new Set<number>();
-  for (const scale of WINDOW_SCALES) {
-    lengths.add(Math.max(1, Math.round(quoteLength * scale)));
+  const parts: string[] = [];
+  const starts = new Int32Array(docTokens.length);
+  let offset = 0;
+  for (let index = 0; index < docTokens.length; index += 1) {
+    const token = docTokens[index];
+    if (token === undefined) continue;
+    starts[index] = offset;
+    parts.push(token.text);
+    offset += token.text.length;
+    if (index < docTokens.length - 1) offset += 1;
   }
+  const joined = parts.join('\u0001');
 
-  let best: Candidate | null = null;
+  let from = 0;
+  while (seeds.length < MAX_FUZZY_SEEDS) {
+    const at = joined.indexOf(head, from);
+    if (at === -1) break;
+    const index = tokenIndexAt(starts, at);
+    if (index !== -1 && starts[index] === at) seeds.push(index);
+    from = at + 1;
+  }
+  return seeds;
+}
 
-  for (const start of seedStarts) {
-    for (const length of lengths) {
-      const end = Math.min(hay.length, start + length);
-      const window = hay.slice(start, end);
+/**
+ * Fuzzy pass: seeded token windows of five sizes, each scored with a banded
+ * edit distance. Keeps the best window at or above `minSimilarity`.
+ */
+function fuzzyMatch(
+  doc: DocIndex,
+  quote: string,
+  quoteTokens: Token[],
+  pageHint: number | undefined,
+  minSimilarity: number,
+): FuzzyCandidate | null {
+  const docTokens = tokenize(doc.norm);
+  if (docTokens.length === 0) return null;
+
+  const seeds = seedIndices(docTokens, quoteTokens);
+  let best: FuzzyCandidate | null = null;
+
+  for (const seed of seeds) {
+    for (const factor of WINDOW_FACTORS) {
+      const tokenCount = Math.max(1, Math.round(quoteTokens.length * factor));
+      // The spec leaves `j` past the last token undefined; clamp so a quote at
+      // the end of the document still gets its longest window.
+      const afterLast = Math.min(docTokens.length, seed + tokenCount);
+      if (afterLast <= seed) continue;
+
+      const first = docTokens[seed];
+      const last = docTokens[afterLast - 1];
+      if (first === undefined || last === undefined) continue;
+
+      const start = first.start;
+      const end = last.end;
+      const window = doc.norm.slice(start, end);
       if (window.length === 0) continue;
 
-      const score = similarity(needle, window);
-      if (score < threshold) continue;
+      const maxLen = Math.max(quote.length, window.length);
+      // distance <= (1 - minSimilarity) * maxLen is exactly sim >= minSimilarity.
+      const allowed = Math.floor((1 - minSimilarity) * maxLen + EPSILON);
+      if (allowed < 0) continue;
 
-      if (
-        best === null ||
-        score > best.score + 1e-9 ||
-        (Math.abs(score - best.score) <= 1e-9 &&
-          pageDistance(start, opts) < pageDistance(best.start, opts))
-      ) {
-        best = { start, end, score };
+      const edits = distance(quote, window, allowed);
+      if (edits > allowed) continue;
+
+      const score = 1 - edits / maxLen;
+      if (score < minSimilarity - EPSILON) continue;
+
+      const origStart = origRangeFor({ start, end }, doc.segments).start;
+      const hintDistance = pageDistance(doc, origStart, pageHint);
+
+      if (best !== null) {
+        const delta = score - best.similarity;
+        if (delta < -EPSILON) continue;
+        if (Math.abs(delta) <= EPSILON) {
+          if (hintDistance > best.pageDistance) continue;
+          if (hintDistance === best.pageDistance && start >= best.start) continue;
+        }
       }
+
+      best = { start, end, similarity: score, pageDistance: hintDistance };
     }
   }
 
-  if (best === null) return null;
+  return best;
+}
+
+/** Project a normalised range back onto the original text and build the match. */
+function buildMatch(
+  doc: DocIndex,
+  normRange: Span,
+  method: AnchorMethod,
+  confidence: number,
+): AnchorMatch {
+  const orig = origRangeFor(normRange, doc.segments);
   return {
-    start: best.start,
-    end: best.end,
-    confidence: Math.round(best.score * 1000) / 1000,
-    method: 'fuzzy',
-    text: hay.slice(best.start, best.end),
+    page: doc.pageAt(orig.start),
+    rects: rectsForRange(doc.layout, orig.start, orig.end),
+    charStart: orig.start,
+    charEnd: orig.end,
+    quote: doc.docText.slice(orig.start, orig.end),
+    prefix: collapseWhitespace(
+      doc.docText.slice(Math.max(0, orig.start - CONTEXT_CHARS), orig.start),
+    ),
+    suffix: collapseWhitespace(doc.docText.slice(orig.end, orig.end + CONTEXT_CHARS)),
+    method,
+    confidence,
   };
 }
 
 /**
- * Locate `quote` in `doc`. Exact match on normalized text first (case
- * insensitive), then a fuzzy windowed search seeded by the quote's first four
- * tokens. `pageHint` only re-ranks candidates that already pass the exact or
- * fuzzy test; it can never accept or reject a match.
- *
- * Returned offsets index the normalized document text.
+ * Locate `quote` in `doc`. Exact matches on the normalised text win outright;
+ * only when there are none does the seeded fuzzy pass run.
  */
 export function resolveQuote(
-  doc: string,
+  doc: DocIndex,
   quote: string,
-  opts?: ResolveOptions,
-): ResolvedQuote | null {
-  const docText = normalize(doc).norm;
-  const quoteText = normalize(quote).norm;
-  if (docText.length === 0 || quoteText.length === 0) return null;
+  opts?: { pageHint?: number; minSimilarity?: number },
+): AnchorMatch | null {
+  const needle = normalize(quote).norm;
+  if (needle.length === 0 || isOverlong(quote, needle)) return null;
 
-  const docLower = lowerSameLength(docText);
-  const quoteLower = lowerSameLength(quoteText);
-  const hay = docLower ?? docText;
-  const needle = quoteLower ?? quoteText;
+  const pageHint = opts?.pageHint;
+  const exact = findAllExact(doc, quote);
 
-  const exact = exactMatch(hay, needle, opts);
-  if (exact !== null) {
-    return { ...exact, text: docText.slice(exact.start, exact.end) };
+  if (exact.length > 0) {
+    let best: Span | null = null;
+    let bestDistance = Number.POSITIVE_INFINITY;
+
+    for (const span of exact) {
+      const origStart = origRangeFor(span, doc.segments).start;
+      const hintDistance = pageDistance(doc, origStart, pageHint);
+      if (
+        best === null ||
+        hintDistance < bestDistance ||
+        (hintDistance === bestDistance && span.start < best.start)
+      ) {
+        best = span;
+        bestDistance = hintDistance;
+      }
+    }
+
+    if (best !== null) return buildMatch(doc, best, 'exact', 1);
   }
 
-  const fuzzy = fuzzyMatch(hay, needle, opts);
-  if (fuzzy !== null) return { ...fuzzy, text: docText.slice(fuzzy.start, fuzzy.end) };
+  const minSimilarity = opts?.minSimilarity ?? DEFAULT_MIN_SIMILARITY;
+  if (minSimilarity > 1) return null;
 
-  return null;
+  const fuzzy = fuzzyMatch(doc, needle, tokenize(needle), pageHint, minSimilarity);
+  if (fuzzy === null) return null;
+
+  return buildMatch(
+    doc,
+    { start: fuzzy.start, end: fuzzy.end },
+    'fuzzy',
+    Math.round(fuzzy.similarity * 1000) / 1000,
+  );
 }

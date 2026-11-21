@@ -1,115 +1,260 @@
 import { describe, expect, it } from 'vitest';
-import { normalize } from '../../../src/lib/text/normalize';
-import { levenshtein, resolveQuote } from '../../../src/lib/anchor/resolve';
+import { findAllExact, resolveQuote } from '../../../src/lib/anchor/resolve';
+import { sampleArticle, sampleArticleText } from '../../../src/db/seed';
+import { buildStubDocument } from '../../../src/features/reader/stubDoc';
+import { buildDoc } from './helpers';
 
-const DOC =
-  'Transformers changed natural language processing. Attention is all you need. ' +
-  'The model attends to every token in the sequence.';
+const SENTENCES = [
+  'Transformers changed natural language processing.',
+  'Attention is all you need.',
+  'The model attends to every token in the sequence.',
+] as const;
 
-function docText(): string {
-  return normalize(DOC).norm;
-}
+describe('resolveQuote exact pass', () => {
+  const doc = buildDoc([...SENTENCES]);
 
-describe('resolveQuote exact matching', () => {
-  it('finds a verbatim quote', () => {
-    const resolved = resolveQuote(DOC, 'Attention is all you need.');
+  it.each([
+    {
+      label: 'verbatim sentence',
+      quote: SENTENCES[0],
+      expected: SENTENCES[0],
+    },
+    {
+      label: 'whitespace and line breaks in the quote',
+      quote: '  Attention   is all\nyou need.  ',
+      expected: SENTENCES[1],
+    },
+    {
+      label: 'sub-sentence span',
+      quote: 'every token in the sequence',
+      expected: 'every token in the sequence',
+    },
+  ])('resolves a $label to its original range', ({ quote, expected }) => {
+    const match = resolveQuote(doc, quote);
 
-    expect(resolved).not.toBeNull();
-    expect(resolved?.method).toBe('exact');
-    expect(resolved?.confidence).toBe(1);
-    expect(docText().slice(resolved?.start ?? 0, resolved?.end ?? 0)).toBe(
-      'Attention is all you need.',
+    expect(match).not.toBeNull();
+    expect(match?.method).toBe('exact');
+    expect(match?.confidence).toBe(1);
+    expect(match?.charStart).toBe(doc.docText.indexOf(expected));
+    expect(match?.charEnd).toBe(doc.docText.indexOf(expected) + expected.length);
+    expect(doc.docText.slice(match?.charStart ?? 0, match?.charEnd ?? 0)).toBe(expected);
+    expect(match?.page).toBe(doc.pageAt(doc.docText.indexOf(expected)));
+  });
+
+  it('stores collapsed context around the match', () => {
+    const match = resolveQuote(doc, SENTENCES[1]);
+
+    expect(match?.prefix.endsWith('processing.')).toBe(true);
+    expect(match?.suffix.startsWith('The model attends')).toBe(true);
+    expect(match?.prefix.length).toBeLessThanOrEqual(32);
+    expect(match?.suffix.length).toBeLessThanOrEqual(32);
+    expect(match?.prefix).not.toContain('\n');
+    expect(match?.quote).toBe(SENTENCES[1]);
+  });
+
+  it('resolves a quote hyphenated across a line break', () => {
+    const hyphenated = buildDoc(['We pay atten-\ntion to the details of the model.']);
+    const match = resolveQuote(hyphenated, 'attention to the details');
+
+    expect(match?.method).toBe('exact');
+    expect(hyphenated.docText.slice(match?.charStart ?? 0, match?.charEnd ?? 0)).toBe(
+      'atten-\ntion to the details',
     );
   });
 
-  it('finds a quote whose word is hyphenated across a line break', () => {
-    const doc = 'We pay atten-\ntion to the details of the model.';
-    const resolved = resolveQuote(doc, 'attention to the details');
+  it('resolves a quote written with ligatures in the source', () => {
+    const ligature = 'The \uFB01nal \uFB02ow is stable across seeds.';
+    const ligatureDoc = buildDoc([ligature]);
+    const match = resolveQuote(ligatureDoc, 'The final flow is stable');
 
-    expect(resolved?.method).toBe('exact');
-    expect(resolved?.text).toBe('attention to the details');
+    expect(match?.method).toBe('exact');
+    expect(match?.charStart).toBe(0);
+    // One original ligature character expands to two normalised characters.
+    expect(match?.charEnd).toBe('The \uFB01nal \uFB02ow is stable'.length);
+    expect(match?.quote).toBe('The \uFB01nal \uFB02ow is stable');
   });
 
-  it('finds a quote written with ligatures in the source', () => {
-    const doc = 'The \uFB01nal \uFB02ow is stable across seeds.';
-    const resolved = resolveQuote(doc, 'final flow is stable');
+  it('resolves a quote with curly quotes and dashes', () => {
+    const quoteDoc = buildDoc(['It\u2019s a \u201Cfine\u201D result \u2014 reported.']);
+    const match = resolveQuote(quoteDoc, 'It\'s a "fine" result - reported.');
 
-    expect(resolved?.method).toBe('exact');
-    expect(resolved?.start).toBeGreaterThanOrEqual(0);
+    expect(match?.method).toBe('exact');
+    expect(match?.quote).toBe('It\u2019s a \u201Cfine\u201D result \u2014 reported.');
   });
 
-  it('uses the page hint to choose between repeated exact matches', () => {
-    const doc = 'alpha beta gamma. alpha beta gamma.';
-    const pageAt = (offset: number): number => (offset < 18 ? 1 : 2);
-    const withoutHint = resolveQuote(doc, 'alpha beta gamma.');
-    const withHint = resolveQuote(doc, 'alpha beta gamma.', { pageHint: 2, pageAt });
-
-    expect(withoutHint?.start).toBe(0);
-    expect(withHint?.start).toBe(18);
+  it('returns null for an empty or whitespace-only quote', () => {
+    expect(resolveQuote(doc, '')).toBeNull();
+    expect(resolveQuote(doc, '   \n\t ')).toBeNull();
   });
 
-  it('never lets the page hint reject a real match', () => {
-    const resolved = resolveQuote(DOC, 'Attention is all you need.', {
-      pageHint: 9,
-      pageAt: () => 1,
-    });
+  it('rejects quotes over 300 characters or 25 words', () => {
+    expect(resolveQuote(doc, 'a'.repeat(301))).toBeNull();
+    const twentySixWords = Array.from({ length: 26 }, (_, index) => `w${index}`).join(' ');
+    expect(resolveQuote(doc, twentySixWords)).toBeNull();
+  });
 
-    expect(resolved?.method).toBe('exact');
+  it('still accepts a quote at the 25-word boundary', () => {
+    const twentyFiveWords = Array.from({ length: 25 }, (_, index) => `w${index}`);
+    const boundaryDoc = buildDoc([twentyFiveWords.join(' ')]);
+    const match = resolveQuote(boundaryDoc, twentyFiveWords.join(' '));
+
+    expect(match?.method).toBe('exact');
+    expect(match?.charStart).toBe(0);
   });
 });
 
-describe('resolveQuote fuzzy matching', () => {
+describe('resolveQuote ranking and ambiguity', () => {
+  const repeated = 'A repeated sentence here.';
+  const doc = buildDoc([repeated, repeated, repeated], { perPage: 1 });
+
+  it('returns every exact occurrence in normalized offsets', () => {
+    const spans = findAllExact(doc, repeated);
+
+    expect(spans.map((span) => span.start)).toEqual([0, 26, 52]);
+    expect(spans.map((span) => span.start + repeated.length)).toEqual(
+      spans.map((span) => span.end),
+    );
+    expect(findAllExact(doc, repeated, 2)).toHaveLength(2);
+    expect(findAllExact(doc, 'not present anywhere')).toEqual([]);
+  });
+
+  it('resolves an ambiguous quote to the earliest occurrence', () => {
+    const match = resolveQuote(doc, repeated);
+
+    expect(match?.charStart).toBe(0);
+    expect(match?.page).toBe(1);
+  });
+
+  it('lets the page hint re-rank but never reject', () => {
+    const hinted = resolveQuote(doc, repeated, { pageHint: 2 });
+    const impossibleHint = resolveQuote(doc, repeated, { pageHint: 99 });
+
+    expect(hinted?.charStart).toBe(26);
+    expect(hinted?.method).toBe('exact');
+    expect(impossibleHint?.method).toBe('exact');
+    expect(impossibleHint?.charStart).toBe(52); // page 3 is nearest to 99
+  });
+
+  it('never uses the page hint to create a match', () => {
+    expect(
+      resolveQuote(doc, 'quantum entanglement in biological systems', { pageHint: 2 }),
+    ).toBeNull();
+  });
+
+  it('caps exact occurrences at 50 by default', () => {
+    const many = buildDoc(['x '.repeat(59) + 'x']);
+    const spans = findAllExact(many, 'x');
+
+    expect(spans).toHaveLength(50);
+    expect(spans[49]?.start).toBe(98);
+  });
+});
+
+describe('resolveQuote fuzzy pass', () => {
   it('accepts a quote with one dropped word', () => {
-    const doc =
+    const doc = buildDoc([
       'We propose a new architecture called the sparse mixture transformer which routes each token ' +
-      'to a small number of experts and improves efficiency across benchmarks.';
+        'to a small number of experts and improves efficiency across benchmarks.',
+    ]);
     const quote =
       'We propose a new architecture called the mixture transformer which routes each token to a ' +
       'small number of experts and improves efficiency across benchmarks.';
+    const match = resolveQuote(doc, quote);
 
-    const resolved = resolveQuote(doc, quote);
-
-    expect(resolved).not.toBeNull();
-    expect(resolved?.method).toBe('fuzzy');
-    expect(resolved?.confidence).toBeGreaterThanOrEqual(0.9);
-    expect(resolved?.confidence).toBeLessThan(1);
+    expect(match?.method).toBe('fuzzy');
+    expect(match?.confidence).toBeGreaterThanOrEqual(0.9);
+    expect(match?.confidence).toBeLessThan(1);
+    expect(match?.charStart).toBe(0);
+    expect(match?.quote).toContain('mixture transformer');
   });
 
-  it('uses the page hint as a tiebreak between near-identical paragraphs', () => {
-    const paragraphA =
-      'We use eight attention heads. The encoder stack repeats the same block six times and the ' +
-      'decoder mirrors it.';
-    const paragraphB =
-      'We use sixteen attention heads. The encoder stack repeats the same block six times and the ' +
-      'decoder mirrors it.';
-    const doc = `${paragraphA}\n\n${paragraphB}`;
+  it('accepts a similarity of 0.90 and rejects 0.89', () => {
+    const base = 'x'.repeat(100);
+    const doc = buildDoc([base]);
+
+    const at90 = resolveQuote(doc, 'x'.repeat(90) + 'y'.repeat(10));
+    expect(at90?.method).toBe('fuzzy');
+    expect(at90?.confidence).toBe(0.9);
+    expect(at90?.charStart).toBe(0);
+    expect(at90?.charEnd).toBe(100);
+
+    expect(resolveQuote(doc, 'x'.repeat(89) + 'y'.repeat(11))).toBeNull();
+  });
+
+  it('honours a custom minSimilarity', () => {
+    const doc = buildDoc(['x'.repeat(100)]);
+    const quote = 'x'.repeat(89) + 'y'.repeat(11);
+
+    expect(resolveQuote(doc, quote)).toBeNull();
+    expect(resolveQuote(doc, quote, { minSimilarity: 0.89 })?.confidence).toBe(0.89);
+  });
+
+  it('uses the page hint to break a fuzzy tie, never to accept', () => {
+    const sentence =
+      'The encoder stack repeats the same block six times and the decoder mirrors it.';
+    const doc = buildDoc([sentence, sentence], { perPage: 1 });
+    const secondStart = doc.docText.indexOf(sentence, 1);
     const quote = 'The encoder stack repeats the block six times and the decoder mirrors it.';
-    const secondStart = normalize(doc).norm.indexOf(
-      'The encoder stack',
-      normalize(paragraphA).norm.length,
-    );
-    const pageAt = (offset: number): number => (offset < secondStart ? 1 : 2);
 
-    expect(secondStart).toBeGreaterThan(0);
-    const resolved = resolveQuote(doc, quote, { pageHint: 2, pageAt });
+    const unhinted = resolveQuote(doc, quote);
+    const hinted = resolveQuote(doc, quote, { pageHint: 2 });
+    const impossibleHint = resolveQuote(doc, quote, { pageHint: 99 });
 
-    expect(resolved).not.toBeNull();
-    expect(resolved?.method).toBe('fuzzy');
-    expect(resolved?.start).toBeGreaterThanOrEqual(secondStart);
-    expect(resolved?.text).toContain('same block six times');
+    expect(unhinted?.method).toBe('fuzzy');
+    expect(unhinted?.charStart).toBeLessThan(secondStart);
+    expect(hinted?.method).toBe('fuzzy');
+    expect(hinted?.charStart).toBe(secondStart);
+    expect(impossibleHint?.method).toBe('fuzzy');
   });
 
-  it('returns null for a quote that does not exist', () => {
-    const resolved = resolveQuote(DOC, 'quantum entanglement in biological systems');
+  it('returns null when nothing is close enough', () => {
+    const doc = buildDoc([
+      'Sparse routing keeps expert utilisation stable across three model sizes.',
+    ]);
 
-    expect(resolved).toBeNull();
+    expect(resolveQuote(doc, 'The results contradict the earlier findings entirely.')).toBeNull();
+  });
+
+  it('does not run fuzzy matching when an exact match exists', () => {
+    const doc = buildDoc(['Exact quotes resolve first and fuzzy never runs here.']);
+    const match = resolveQuote(doc, 'Exact quotes resolve first');
+
+    expect(match?.method).toBe('exact');
+    expect(match?.confidence).toBe(1);
   });
 });
 
-describe('levenshtein', () => {
-  it('computes distance and honours the cutoff', () => {
-    expect(levenshtein('kitten', 'sitting')).toBe(3);
-    expect(levenshtein('same', 'same', 0)).toBe(0);
-    expect(levenshtein('a'.repeat(40), 'b'.repeat(40), 5)).toBe(6);
+describe('resolveQuote rect mapping', () => {
+  it('maps the reader stub document to rects and pages', () => {
+    const stub = buildStubDocument();
+    const sentence = sampleArticle.paragraphs[0]?.sentences[0];
+
+    expect(stub.index.docText).toBe(sampleArticleText);
+    expect(stub.sentences.length).toBeGreaterThan(10);
+
+    const match = sentence === undefined ? null : resolveQuote(stub.index, sentence);
+    expect(match?.method).toBe('exact');
+    expect(match?.charStart).toBe(0);
+    expect(match?.page).toBe(1);
+    expect(match?.rects).toHaveLength(1);
+  });
+
+  it('returns one rect per line for a multi-sentence quote', () => {
+    const doc = buildDoc(
+      ['First sentence about the method.', 'Second sentence about the result.'],
+      { perPage: 2 },
+    );
+    const match = resolveQuote(
+      doc,
+      'First sentence about the method. Second sentence about the result.',
+    );
+
+    expect(match?.method).toBe('exact');
+    const rects = match?.rects ?? [];
+    expect(rects).toHaveLength(2);
+    const [first, second] = rects;
+    expect(first?.page).toBe(1);
+    expect(second?.page).toBe(1);
+    expect((first?.y ?? 0) < (second?.y ?? 0)).toBe(true);
   });
 });

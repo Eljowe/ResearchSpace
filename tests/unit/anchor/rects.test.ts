@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest';
+import { rectsForRange } from '../../../src/lib/anchor/rects';
+import type { LayoutItem, PageLayout, PaperLayout } from '../../../src/lib/anchor/types';
+
+function makeItem(
+  overrides: Partial<LayoutItem> & Pick<LayoutItem, 'charStart' | 'charEnd'>,
+): LayoutItem {
+  return {
+    page: 1,
+    x: 72,
+    y: 100,
+    w: 100,
+    h: 10,
+    str: 'text',
+    fontSize: 10,
+    bold: false,
+    ...overrides,
+  };
+}
+
+function makeLayout(items: LayoutItem[], pageCount = 2): PaperLayout {
+  const pages: PageLayout[] = Array.from({ length: pageCount }, (_, index) => ({
+    page: index + 1,
+    width: 595,
+    height: 842,
+  }));
+  return { pageCount, pages, items };
+}
+
+describe('rectsForRange', () => {
+  it('unions items on one line into a single padded rect', () => {
+    const layout = makeLayout([
+      makeItem({ charStart: 0, charEnd: 10, x: 72, w: 40 }),
+      makeItem({ charStart: 10, charEnd: 20, x: 115, w: 60 }),
+    ]);
+
+    expect(rectsForRange(layout, 0, 20)).toEqual([{ page: 1, x: 71, y: 99, w: 105, h: 12 }]);
+  });
+
+  it('applies exactly 1 pt of padding', () => {
+    const layout = makeLayout([
+      makeItem({ charStart: 0, charEnd: 10, x: 100, y: 200, w: 50, h: 12 }),
+    ]);
+
+    expect(rectsForRange(layout, 0, 10)).toEqual([{ page: 1, x: 99, y: 199, w: 52, h: 14 }]);
+  });
+
+  it('returns one rect per line and sorts them by y', () => {
+    const layout = makeLayout([
+      makeItem({ charStart: 20, charEnd: 30, y: 300 }),
+      makeItem({ charStart: 0, charEnd: 10, y: 100 }),
+      makeItem({ charStart: 10, charEnd: 20, y: 140 }),
+    ]);
+
+    const rects = rectsForRange(layout, 0, 30);
+
+    expect(rects).toHaveLength(3);
+    expect(rects.map((rect) => rect.y)).toEqual([99, 139, 299]);
+  });
+
+  it('starts a new line only past half the font size', () => {
+    const sameLine = makeLayout([
+      makeItem({ charStart: 0, charEnd: 10, y: 100 }),
+      makeItem({ charStart: 10, charEnd: 20, y: 104 }),
+    ]);
+    const nextLine = makeLayout([
+      makeItem({ charStart: 0, charEnd: 10, y: 100 }),
+      makeItem({ charStart: 10, charEnd: 20, y: 106 }),
+    ]);
+
+    expect(rectsForRange(sameLine, 0, 20)).toHaveLength(1);
+    expect(rectsForRange(nextLine, 0, 20)).toHaveLength(2);
+  });
+
+  it('keeps pages apart and sorts by page first', () => {
+    const layout = makeLayout([
+      makeItem({ page: 2, charStart: 10, charEnd: 20, y: 100 }),
+      makeItem({ page: 1, charStart: 0, charEnd: 10, y: 400 }),
+    ]);
+
+    const rects = rectsForRange(layout, 0, 20);
+
+    expect(rects.map((rect) => rect.page)).toEqual([1, 2]);
+  });
+
+  it('produces multiple rects for a span over several lines', () => {
+    const layout = makeLayout([
+      makeItem({ charStart: 0, charEnd: 10, y: 100 }),
+      makeItem({ charStart: 10, charEnd: 20, y: 120 }),
+      makeItem({ charStart: 20, charEnd: 30, y: 140 }),
+    ]);
+
+    const rects = rectsForRange(layout, 5, 25);
+
+    expect(rects).toHaveLength(3);
+    expect(rects[0]?.w).toBe(102);
+  });
+
+  it('selects only items that overlap the range', () => {
+    const layout = makeLayout([
+      makeItem({ charStart: 0, charEnd: 10, y: 100 }),
+      makeItem({ charStart: 10, charEnd: 20, y: 120 }),
+      makeItem({ charStart: 20, charEnd: 30, y: 140 }),
+    ]);
+
+    expect(rectsForRange(layout, 5, 15)).toHaveLength(2);
+    // charEnd === start and charStart === end are both excluded.
+    expect(rectsForRange(layout, 10, 20)).toHaveLength(1);
+  });
+
+  it('returns nothing for an empty, reversed or unmatched range', () => {
+    const layout = makeLayout([makeItem({ charStart: 0, charEnd: 10 })]);
+
+    expect(rectsForRange(layout, 5, 5)).toEqual([]);
+    expect(rectsForRange(layout, 8, 2)).toEqual([]);
+    expect(rectsForRange(layout, 40, 60)).toEqual([]);
+    expect(rectsForRange(makeLayout([]), 0, 10)).toEqual([]);
+  });
+});
