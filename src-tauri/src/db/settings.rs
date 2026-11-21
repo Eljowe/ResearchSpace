@@ -3,9 +3,9 @@
 //! keychain (`src/secrets.rs`), never in this table.
 //!
 //! Rows are one JSON value per key, matching the documented schema:
-//! `llm.provider`, `llm.model`, and `llm.monthlyBudgetUsd`. `llm.promptVersion`
-//! is not stored: it is read back from [`PROMPT_VERSION`] so the renderer can
-//! show which prompt generated existing briefs.
+//! `llm.provider`, `llm.model`, `llm.baseUrl`, and `llm.monthlyBudgetUsd`.
+//! `llm.promptVersion` is not stored: it is read back from [`PROMPT_VERSION`]
+//! so the renderer can show which prompt generated existing briefs.
 
 use rusqlite::{named_params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -20,7 +20,14 @@ pub const PROMPT_VERSION: &str = "brief@1";
 
 /// Provider ids accepted in settings, mirroring `LLM_PROVIDER_IDS` in
 /// `src/services/contracts.ts`.
-pub const PROVIDER_IDS: &[&str] = &["mock", "anthropic", "openai", "google", "ollama"];
+pub const PROVIDER_IDS: &[&str] = &[
+    "mock",
+    "opencode",
+    "anthropic",
+    "openai",
+    "google",
+    "ollama",
+];
 
 /// Provider used until the user chooses another one.
 pub const DEFAULT_PROVIDER: &str = "mock";
@@ -28,8 +35,12 @@ pub const DEFAULT_PROVIDER: &str = "mock";
 /// Longest accepted `llm.model` string.
 pub const MAX_MODEL_LENGTH: usize = 200;
 
+/// Longest accepted `llm.baseUrl` string; mirrors `LLM_BASE_URL_MAX_LENGTH`.
+pub const MAX_BASE_URL_LENGTH: usize = 2048;
+
 pub const KEY_PROVIDER: &str = "llm.provider";
 pub const KEY_MODEL: &str = "llm.model";
+pub const KEY_BASE_URL: &str = "llm.baseUrl";
 pub const KEY_MONTHLY_BUDGET: &str = "llm.monthlyBudgetUsd";
 
 /// The settings document exchanged with the renderer; mirrors
@@ -40,6 +51,8 @@ pub struct LlmSettings {
     pub provider: String,
     /// Empty means "use the provider's default model".
     pub model: String,
+    /// OpenAI-compatible chat-completions root; empty means "not configured".
+    pub base_url: String,
     pub monthly_budget_usd: f64,
     /// Informational echo; never read from the table.
     pub prompt_version: String,
@@ -49,6 +62,7 @@ pub struct LlmSettings {
 pub struct LlmSettingsUpdate<'a> {
     pub provider: &'a str,
     pub model: &'a str,
+    pub base_url: &'a str,
     pub monthly_budget_usd: f64,
 }
 
@@ -73,6 +87,7 @@ pub fn get_settings(connection: &Connection) -> Result<LlmSettings, SettingsErro
     let mut settings = LlmSettings {
         provider: DEFAULT_PROVIDER.to_string(),
         model: String::new(),
+        base_url: String::new(),
         monthly_budget_usd: 0.0,
         prompt_version: PROMPT_VERSION.to_string(),
     };
@@ -89,6 +104,12 @@ pub fn get_settings(connection: &Connection) -> Result<LlmSettings, SettingsErro
         }
     }
 
+    if let Some(value) = read_value(connection, KEY_BASE_URL)? {
+        if let Some(base_url) = value.as_str() {
+            settings.base_url = base_url.to_string();
+        }
+    }
+
     if let Some(value) = read_value(connection, KEY_MONTHLY_BUDGET)? {
         if let Some(budget) = value
             .as_f64()
@@ -101,7 +122,7 @@ pub fn get_settings(connection: &Connection) -> Result<LlmSettings, SettingsErro
     Ok(settings)
 }
 
-/// Validates and writes the three stored preferences in one transaction.
+/// Validates and writes the four stored preferences in one transaction.
 pub fn set_settings(
     connection: &Connection,
     update: &LlmSettingsUpdate<'_>,
@@ -117,6 +138,7 @@ pub fn set_settings(
     for (key, value) in [
         (KEY_PROVIDER, json!(update.provider)),
         (KEY_MODEL, json!(update.model)),
+        (KEY_BASE_URL, json!(update.base_url)),
         (KEY_MONTHLY_BUDGET, json!(update.monthly_budget_usd)),
     ] {
         transaction.execute(
@@ -161,7 +183,7 @@ fn validate(update: &LlmSettingsUpdate<'_>) -> Result<(), SettingsError> {
     if !PROVIDER_IDS.contains(&update.provider) {
         return Err(invalid(
             "provider",
-            "Choose one of mock, anthropic, openai, google, or ollama.",
+            "Choose one of mock, opencode, anthropic, openai, google, or ollama.",
         ));
     }
 
@@ -169,6 +191,20 @@ fn validate(update: &LlmSettingsUpdate<'_>) -> Result<(), SettingsError> {
         return Err(invalid(
             "model",
             format!("The model id must be at most {MAX_MODEL_LENGTH} characters."),
+        ));
+    }
+
+    if update.base_url.chars().count() > MAX_BASE_URL_LENGTH {
+        return Err(invalid(
+            "baseUrl",
+            format!("The API base URL must be at most {MAX_BASE_URL_LENGTH} characters."),
+        ));
+    }
+
+    if !update.base_url.trim().is_empty() && !is_https_url(update.base_url) {
+        return Err(invalid(
+            "baseUrl",
+            "The API base URL must be an https:// URL (or empty).",
         ));
     }
 
@@ -180,6 +216,19 @@ fn validate(update: &LlmSettingsUpdate<'_>) -> Result<(), SettingsError> {
     }
 
     Ok(())
+}
+
+/// Mirrors `isHttpsUrl` in `src/services/llm/openai-compatible.ts`: an
+/// `https://` scheme and a non-empty host.
+fn is_https_url(value: &str) -> bool {
+    let Some(rest) = value.trim().strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .filter(|host| !host.is_empty());
+    host.is_some()
 }
 
 fn invalid(field: impl Into<String>, message: impl Into<String>) -> SettingsError {
@@ -226,33 +275,39 @@ mod tests {
         let settings = get(&db);
         assert_eq!(settings.provider, "mock");
         assert_eq!(settings.model, "");
+        assert_eq!(settings.base_url, "");
         assert_eq!(settings.monthly_budget_usd, 0.0);
         assert_eq!(settings.prompt_version, "brief@1");
         assert_eq!(count_rows(&db), 0);
     }
 
     #[test]
-    fn writes_and_reads_all_three_preferences() {
+    fn writes_and_reads_all_four_preferences() {
         let (_temp, db) = open("settings-round-trip");
 
         let written = set(
             &db,
             LlmSettingsUpdate {
-                provider: "anthropic",
-                model: "claude-sonnet-4-5",
+                provider: "opencode",
+                model: "glm-5.3",
+                base_url: "https://gateway.example/v1",
                 monthly_budget_usd: 25.5,
             },
         )
         .expect("the write should succeed");
 
-        assert_eq!(written.provider, "anthropic");
-        assert_eq!(written.model, "claude-sonnet-4-5");
+        assert_eq!(written.provider, "opencode");
+        assert_eq!(written.model, "glm-5.3");
+        assert_eq!(written.base_url, "https://gateway.example/v1");
         assert_eq!(written.monthly_budget_usd, 25.5);
         assert_eq!(written.prompt_version, "brief@1");
-        assert_eq!(count_rows(&db), 3);
+        assert_eq!(count_rows(&db), 4);
 
         let read = get(&db);
         assert_eq!(read, written);
+
+        let json = serde_json::to_value(&read).expect("the settings should serialise");
+        assert_eq!(json["baseUrl"], "https://gateway.example/v1");
     }
 
     #[test]
@@ -264,6 +319,7 @@ mod tests {
             LlmSettingsUpdate {
                 provider: "openai",
                 model: "gpt-5",
+                base_url: "",
                 monthly_budget_usd: 10.0,
             },
         )
@@ -273,12 +329,13 @@ mod tests {
             LlmSettingsUpdate {
                 provider: "google",
                 model: "gemini-2.5-pro",
+                base_url: "",
                 monthly_budget_usd: 0.0,
             },
         )
         .expect("the second write should succeed");
 
-        assert_eq!(count_rows(&db), 3);
+        assert_eq!(count_rows(&db), 4);
         let settings = get(&db);
         assert_eq!(settings.provider, "google");
         assert_eq!(settings.model, "gemini-2.5-pro");
@@ -309,6 +366,7 @@ mod tests {
             LlmSettingsUpdate {
                 provider: "huggingface",
                 model: "",
+                base_url: "",
                 monthly_budget_usd: 0.0,
             },
         )
@@ -330,6 +388,7 @@ mod tests {
             LlmSettingsUpdate {
                 provider: "mock",
                 model: &model,
+                base_url: "",
                 monthly_budget_usd: 0.0,
             },
         )
@@ -343,6 +402,7 @@ mod tests {
             LlmSettingsUpdate {
                 provider: "mock",
                 model: &boundary,
+                base_url: "",
                 monthly_budget_usd: 0.0,
             },
         )
@@ -359,6 +419,7 @@ mod tests {
                 LlmSettingsUpdate {
                     provider: "mock",
                     model: "",
+                    base_url: "",
                     monthly_budget_usd: budget,
                 },
             )
@@ -370,5 +431,74 @@ mod tests {
         }
 
         assert_eq!(count_rows(&db), 0, "nothing may be written");
+    }
+
+    #[test]
+    fn accepts_an_empty_base_url() {
+        let (_temp, db) = open("settings-empty-base-url");
+
+        set(
+            &db,
+            LlmSettingsUpdate {
+                provider: "opencode",
+                model: "",
+                base_url: "",
+                monthly_budget_usd: 0.0,
+            },
+        )
+        .expect("an empty base URL is the unconfigured state");
+
+        assert_eq!(get(&db).base_url, "");
+    }
+
+    #[test]
+    fn rejects_a_base_url_that_is_not_https() {
+        let (_temp, db) = open("settings-bad-base-url");
+
+        for base_url in [
+            "http://gateway.example/v1",
+            "gateway.example/v1",
+            "https://",
+            "ftp://gateway.example",
+        ] {
+            let error = set(
+                &db,
+                LlmSettingsUpdate {
+                    provider: "opencode",
+                    model: "",
+                    base_url,
+                    monthly_budget_usd: 0.0,
+                },
+            )
+            .expect_err("a non-https base URL must be rejected");
+            assert!(
+                matches!(error, SettingsError::Validation { ref field, .. } if field == "baseUrl"),
+                "unexpected error for {base_url}: {error:?}"
+            );
+        }
+
+        assert_eq!(count_rows(&db), 0, "nothing may be written");
+    }
+
+    #[test]
+    fn rejects_an_overlong_base_url() {
+        let (_temp, db) = open("settings-long-base-url");
+        let base_url = format!(
+            "https://gateway.example/{}",
+            "p".repeat(MAX_BASE_URL_LENGTH)
+        );
+
+        let error = set(
+            &db,
+            LlmSettingsUpdate {
+                provider: "opencode",
+                model: "",
+                base_url: &base_url,
+                monthly_budget_usd: 0.0,
+            },
+        )
+        .expect_err("an overlong base URL must be rejected");
+
+        assert!(matches!(error, SettingsError::Validation { ref field, .. } if field == "baseUrl"));
     }
 }

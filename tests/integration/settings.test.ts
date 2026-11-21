@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 
 describe('LLM settings contracts', () => {
-  it('accepts the three editable fields and rejects unknown providers', () => {
+  it('accepts the editable fields and rejects unknown providers', () => {
     expect(
       llmSettingsSetPayloadSchema.parse({
         provider: 'anthropic',
@@ -94,8 +94,62 @@ describe('LLM settings contracts', () => {
     ).toBe(false);
   });
 
-  it('covers all five provider ids', () => {
-    expect([...LLM_PROVIDER_IDS]).toEqual(['mock', 'anthropic', 'openai', 'google', 'ollama']);
+  it('covers all six provider ids', () => {
+    expect([...LLM_PROVIDER_IDS]).toEqual([
+      'mock',
+      'opencode',
+      'anthropic',
+      'openai',
+      'google',
+      'ollama',
+    ]);
+  });
+
+  it('accepts an empty or https base URL and rejects anything else', () => {
+    const base = { provider: 'opencode', model: '', monthlyBudgetUsd: 0 };
+
+    expect(llmSettingsSetPayloadSchema.safeParse({ ...base, baseUrl: '' }).success).toBe(true);
+    expect(
+      llmSettingsSetPayloadSchema.safeParse({
+        ...base,
+        baseUrl: 'https://gateway.example/v1',
+      }).success,
+    ).toBe(true);
+    expect(
+      llmSettingsSetPayloadSchema.safeParse({
+        ...base,
+        baseUrl: 'http://gateway.example/v1',
+      }).success,
+    ).toBe(false);
+    expect(
+      llmSettingsSetPayloadSchema.safeParse({ ...base, baseUrl: 'gateway.example/v1' }).success,
+    ).toBe(false);
+  });
+
+  it('requires the baseUrl field for opencode in stored settings', () => {
+    const stored = {
+      provider: 'opencode',
+      model: '',
+      monthlyBudgetUsd: 0,
+      promptVersion: 'brief@1',
+    };
+
+    expect(llmSettingsSchema.safeParse(stored).success).toBe(false);
+    expect(llmSettingsSchema.safeParse({ ...stored, baseUrl: '' }).success).toBe(true);
+    expect(
+      llmSettingsSchema.safeParse({
+        ...stored,
+        baseUrl: 'https://gateway.example/v1',
+      }).success,
+    ).toBe(true);
+    expect(
+      llmSettingsSchema.safeParse({
+        provider: 'mock',
+        model: '',
+        monthlyBudgetUsd: 0,
+        promptVersion: 'brief@1',
+      }).success,
+    ).toBe(true);
   });
 });
 
@@ -152,7 +206,7 @@ describe('API key contracts', () => {
 });
 
 describe('provider registry resolution', () => {
-  it('lists the five providers in settings order', () => {
+  it('lists the six providers in settings order', () => {
     expect(PROVIDERS.map((provider) => provider.id)).toEqual([...LLM_PROVIDER_IDS]);
     expect(PROVIDERS.find((provider) => provider.id === 'mock')?.needsKey).toBe(false);
     for (const id of KEY_PROVIDER_IDS) {
@@ -168,6 +222,35 @@ describe('provider registry resolution', () => {
 
   it('resolves mock to the existing provider singleton', () => {
     expect(activeProvider({ provider: 'mock' })).toBe(getProvider('mock'));
+  });
+
+  it('resolves opencode through the OpenAI-compatible provider', async () => {
+    const provider = activeProvider({
+      provider: 'opencode',
+      baseUrl: '',
+      model: 'glm-5.3',
+      apiKey: 'sk-test-1234',
+    });
+
+    expect(provider.id).toBe('opencode');
+    expect(provider.label).toContain('OpenCode');
+    await expect(provider.complete(completionRequest)).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+    });
+  });
+
+  it('fails opencode with E_LLM_AUTH when no key is configured', async () => {
+    const provider = activeProvider({
+      provider: 'opencode',
+      baseUrl: 'https://gateway.example/v1',
+      model: '',
+      apiKey: '',
+    });
+
+    expect(provider.id).toBe('opencode');
+    await expect(provider.complete(completionRequest)).rejects.toMatchObject({
+      code: 'E_LLM_AUTH',
+    });
   });
 
   it.each(['anthropic', 'openai', 'google', 'ollama'] as const)(
@@ -219,10 +302,32 @@ describe('browser-mode settings fallback', () => {
     expect(stored).toEqual({
       provider: 'openai',
       model: 'gpt-5',
+      baseUrl: '',
       monthlyBudgetUsd: 15,
       promptVersion: DEFAULT_LLM_SETTINGS.promptVersion,
     });
     await expect(getLlmSettings()).resolves.toEqual(stored);
+  });
+
+  it('persists the base URL with the selected provider', async () => {
+    const stored = await saveLlmSettings({
+      provider: 'opencode',
+      model: 'glm-5.3',
+      baseUrl: 'https://gateway.example/v1',
+      monthlyBudgetUsd: 5,
+    });
+
+    expect(stored.baseUrl).toBe('https://gateway.example/v1');
+    await expect(getLlmSettings()).resolves.toEqual(stored);
+
+    await expect(
+      saveLlmSettings({
+        provider: 'opencode',
+        model: 'glm-5.3',
+        baseUrl: 'http://gateway.example/v1',
+        monthlyBudgetUsd: 5,
+      }),
+    ).rejects.toMatchObject({ code: 'E_VALIDATION' });
   });
 
   it('rejects invalid settings before storing them', async () => {

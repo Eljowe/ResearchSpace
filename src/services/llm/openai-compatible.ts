@@ -221,9 +221,7 @@ export function createOpenAiCompatibleProvider(options: OpenAiCompatibleOptions)
     if (delay > 0) await sleep(delay);
   }
 
-  async function postCompletion(
-    request: CompletionRequest,
-  ): Promise<{
+  async function postCompletion(request: CompletionRequest): Promise<{
     body: unknown;
     responseText: string;
     status: number;

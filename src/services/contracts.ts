@@ -8,6 +8,7 @@
 
 import { z } from 'zod';
 import { cslItemSchema } from '../lib/csl/schema';
+import { isHttpsUrl } from './llm/openai-compatible';
 
 /**
  * Error codes mirror `ErrorCode` in `src-tauri/src/error.rs` and the taxonomy
@@ -282,12 +283,27 @@ export type LlmKeyProviderId = z.infer<typeof llmKeyProviderIdSchema>;
 
 export const LLM_MODEL_MAX_LENGTH = 200;
 export const LLM_KEY_MAX_LENGTH = 4096;
+/** Longest accepted base URL; mirrors `MAX_BASE_URL_LENGTH` in Rust. */
+export const LLM_BASE_URL_MAX_LENGTH = 2048;
 
-/** The three user-editable preferences; mirrors `LlmSettingsUpdate` in Rust. */
+/**
+ * The user-editable LLM preferences; mirrors `LlmSettingsUpdate` in Rust.
+ *
+ * `baseUrl` is the OpenAI-compatible chat-completions root. It is optional so
+ * providers that do not use one stay simple, and empty means "not configured
+ * yet". `llmSettingsSchema` requires the key itself for `opencode`.
+ */
 export const llmSettingsSetPayloadSchema = z.object({
   provider: llmProviderIdSchema,
   /** Empty means "use the provider's default model". */
   model: z.string().max(LLM_MODEL_MAX_LENGTH),
+  baseUrl: z
+    .string()
+    .max(LLM_BASE_URL_MAX_LENGTH)
+    .refine((value) => value.trim() === '' || isHttpsUrl(value), {
+      message: 'The API base URL must be an https:// URL (or empty).',
+    })
+    .optional(),
   monthlyBudgetUsd: z.number().finite().min(0),
 });
 
@@ -295,11 +311,22 @@ export type LlmSettingsSetPayload = z.infer<typeof llmSettingsSetPayloadSchema>;
 
 /**
  * `llm_settings_get` / `llm_settings_set` result. `promptVersion` is a
- * read-only echo of `PROMPT_VERSION`, never a stored preference.
+ * read-only echo of `PROMPT_VERSION`, never a stored preference. The
+ * OpenAI-compatible provider needs its base URL field present, even when empty.
  */
-export const llmSettingsSchema = llmSettingsSetPayloadSchema.extend({
-  promptVersion: z.string().min(1),
-});
+export const llmSettingsSchema = llmSettingsSetPayloadSchema
+  .extend({
+    promptVersion: z.string().min(1),
+  })
+  .superRefine((settings, ctx) => {
+    if (settings.provider === 'opencode' && settings.baseUrl === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['baseUrl'],
+        message: 'The OpenAI-compatible provider needs an API base URL setting.',
+      });
+    }
+  });
 
 export type LlmSettings = z.infer<typeof llmSettingsSchema>;
 

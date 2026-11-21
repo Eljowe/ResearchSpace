@@ -66,6 +66,7 @@ export default function Providers(): JSX.Element {
 
   const [provider, setProvider] = useState<ProviderId>('mock');
   const [model, setModel] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
   const [budget, setBudget] = useState('0');
 
   const [saving, setSaving] = useState(false);
@@ -88,6 +89,7 @@ export default function Providers(): JSX.Element {
       const settings = await getLlmSettings();
       setProvider(settings.provider);
       setModel(settings.model);
+      setBaseUrl(settings.baseUrl ?? '');
       setBudget(String(settings.monthlyBudgetUsd));
       setLoading(false);
     } catch (error) {
@@ -151,10 +153,12 @@ export default function Providers(): JSX.Element {
       const stored = await saveLlmSettings({
         provider,
         model: model.trim(),
+        baseUrl: baseUrl.trim(),
         monthlyBudgetUsd: budgetValue,
       });
       setProvider(stored.provider);
       setModel(stored.model);
+      setBaseUrl(stored.baseUrl ?? '');
       setBudget(String(stored.monthlyBudgetUsd));
       setSaved(true);
     } catch (error) {
@@ -313,6 +317,29 @@ export default function Providers(): JSX.Element {
                 <span className="field__hint">0 means no limit tracked.</span>
               </div>
             </div>
+
+            {selected !== undefined && selected.needsKey ? (
+              <div className="field" style={{ marginTop: 12 }}>
+                <label className="field__label" htmlFor="llm-base-url">
+                  API base URL
+                </label>
+                <input
+                  id="llm-base-url"
+                  className="input"
+                  type="url"
+                  value={baseUrl}
+                  placeholder="https://gateway.example/v1"
+                  spellCheck={false}
+                  onChange={(event) => {
+                    setBaseUrl(event.target.value);
+                    setSaved(false);
+                  }}
+                />
+                <span className="field__hint">
+                  Chat-completions root (https://). Models: {selected.models.join(' / ')}.
+                </span>
+              </div>
+            ) : null}
 
             <div className="form-row" style={{ marginTop: 12 }}>
               <button

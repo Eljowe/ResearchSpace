@@ -1,7 +1,7 @@
 /**
  * LLM settings and provider-key persistence.
  *
- * Desktop: `llm_settings_get`/`llm_settings_set` read and write the three
+ * Desktop: `llm_settings_get`/`llm_settings_set` read and write the four
  * preference rows in SQLite, and the key commands talk to the OS keychain. A
  * plain browser has neither, so the fallbacks keep the screen usable:
  * settings live in memory for the session and keys in a plain in-memory map
@@ -29,6 +29,7 @@ import type { ProviderId } from './llm/provider';
 export const DEFAULT_LLM_SETTINGS: Readonly<LlmSettings> = Object.freeze({
   provider: 'mock',
   model: '',
+  baseUrl: '',
   monthlyBudgetUsd: 0,
   promptVersion: PROMPT_VERSION,
 });
@@ -88,7 +89,7 @@ export async function saveLlmSettings(input: LlmSettingsSetPayload): Promise<Llm
     return invoke<LlmSettings>('llm_settings_set', payload);
   }
 
-  browserSettings = { ...payload, promptVersion: PROMPT_VERSION };
+  browserSettings = { ...DEFAULT_LLM_SETTINGS, ...payload, promptVersion: PROMPT_VERSION };
   return { ...browserSettings };
 }
 

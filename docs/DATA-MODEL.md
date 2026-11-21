@@ -329,6 +329,8 @@ CREATE TABLE settings (
 
 Settings hold preferences, provider selection, model ids, budget caps, and key *references* (`{"provider":"anthropic","account":"researchSpace/anthropic"}`). Secrets are never stored here; they live in the OS keychain.
 
+`llm.baseUrl` holds the OpenAI-compatible chat-completions root (empty or `https://`); the `opencode` provider fails with `E_VALIDATION` until it is set to a non-empty https URL.
+
 ## 3. Full-text search
 ```sql
 CREATE VIRTUAL TABLE source_fts USING fts5(

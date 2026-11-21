@@ -3,7 +3,7 @@
 //! `llm_key_set` / `llm_key_status` / `llm_key_delete` are thin adapters over
 //! `src/secrets.rs`; the key argument is passed straight to the keychain and is
 //! never returned, logged, or attached to an error. `llm_settings_get` and
-//! `llm_settings_set` read and write the three preference rows in `settings`.
+//! `llm_settings_set` read and write the four preference rows in `settings`.
 //!
 //! Payloads and results mirror `src/services/contracts.ts`.
 
@@ -44,11 +44,13 @@ pub fn llm_settings_set(
     db: State<'_, Db>,
     provider: String,
     model: String,
+    base_url: String,
     monthly_budget_usd: f64,
 ) -> Result<LlmSettings, CommandError> {
     let update = LlmSettingsUpdate {
         provider: &provider,
         model: &model,
+        base_url: &base_url,
         monthly_budget_usd,
     };
 

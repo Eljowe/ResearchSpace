@@ -1,8 +1,8 @@
 //! OS keychain access for LLM provider API keys.
 //!
 //! Windows Credential Manager stores one credential per provider: the service
-//! name is `researchSpace` and the account is the provider id (`anthropic`,
-//! `openai`, `google`, `ollama`). Keys never enter SQLite, settings, logs, or
+//! name is `researchSpace` and the account is the provider id (`opencode`,
+//! `anthropic`, `openai`, `google`, `ollama`). Keys never enter SQLite, settings, logs, or
 //! the renderer; `key_status` reports only presence and the last four
 //! characters so the UI can show `saved - ends 1234`.
 //!
@@ -18,12 +18,14 @@ pub const SERVICE_NAME: &str = "researchSpace";
 
 /// Providers that may own a keychain credential, matching
 /// `KEY_PROVIDER_IDS` in `src/services/contracts.ts`.
-pub const PROVIDER_IDS: &[&str] = &["anthropic", "openai", "google", "ollama"];
+pub const PROVIDER_IDS: &[&str] = &["opencode", "anthropic", "openai", "google", "ollama"];
 
 /// Failures below the command layer.
 #[derive(Debug, Error)]
 pub enum SecretsError {
-    #[error("unknown provider \"{0}\"; expected one of anthropic, openai, google, ollama")]
+    #[error(
+        "unknown provider \"{0}\"; expected one of opencode, anthropic, openai, google, ollama"
+    )]
     UnknownProvider(String),
     #[error("the keychain could not be accessed: {0}")]
     Keychain(String),
