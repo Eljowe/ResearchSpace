@@ -20,7 +20,7 @@
 | Board | `/board` | Spatial arrangement of papers and notes |
 | Search | `/search?q=` | Search across papers and notes |
 | Settings | `/settings/:tab?` | Providers, models, storage, privacy, appearance |
-| Import dialog | overlay on Library | Drop zone, DOI/arXiv input, queue |
+| Import dialog | overlay on Library | Drop zone and Browse, PDF paths list, URL tab, queue |
 
 The shell is constant: title bar with app mark, primary nav (Library, Board, Notes), a search field, the project chip, and a settings button. The search field opens the command palette with `Ctrl+K`.
 
@@ -64,7 +64,9 @@ Projects scope the library, notes, board and search without splitting the data; 
 
 ## 4. Import
 
-Dialog has three inputs in one surface: a drop zone, a DOI/arXiv/URL field, and a file picker. Dropping anywhere on Library also opens it.
+Dialog has three inputs in one surface: a drop zone with Browse, a PDF paths list, and a URL field (`https://` only) on its own tab. All three feed one queue, and dropping anything on Library also opens the dialog. The header carries a compact `✕` button labelled "Close import dialog"; that button and `Esc` close the dialog, and the export dialog uses the same convention.
+
+The drop zone reads "Drop PDFs here, or browse". On desktop, Browse opens the native OS file picker (PDF filter, multiple selection) and the chosen absolute paths join the same queue as a drop; browser mode keeps the hidden file input instead. Next to the drop zone, the desktop paths field is a multi-line monospace textarea, one absolute path per line, for files already on disk.
 
 ```
 +--------------------------------------------------------------+
@@ -74,8 +76,11 @@ Dialog has three inputs in one surface: a drop zone, a DOI/arXiv/URL field, and 
 |   |  Drop PDFs here, or browse                           |   |
 |   +------------------------------------------------------+   |
 |                                                              |
-|   DOI, arXiv ID, or PDF URL                                  |
-|   [ 10.1371/journal.pmed.0020124            ]  [ Add ]       |
+|   PDF paths - one absolute path per line                     |
+|   +------------------------------------------------------+   |
+|   | C:\Papers\attention.pdf                              |   |
+|   | C:\Papers\wickström.pdf                              |   |
+|   +------------------------------------------------------+   |
 |                                                              |
 |   Queue                                                      |
 |   attention.pdf        copying...        [cancel]            |
@@ -84,6 +89,8 @@ Dialog has three inputs in one surface: a drop zone, a DOI/arXiv/URL field, and 
 |   scanned.pdf          needs attention: no text layer        |
 +--------------------------------------------------------------+
 ```
+
+Drop feedback is explicit: a drop with no PDFs reports "Only PDF files can be imported; N dropped items were skipped." If drag-and-drop registration fails, the dialog says "Drag and drop could not start on this system — use Browse… instead." Paths are checked for an absolute-path prefix, a `.pdf` extension, and the 200 MB cap only, so a non-ASCII path such as `wickström.pdf` imports normally.
 
 Import states per item: `queued`, `copying`, `hashing`, `metadata`, `extracting` (with page progress), `indexing`, `done`, `duplicate` (with Open existing), `needs_attention` (encrypted/scanned/corrupt), `failed` (retry). Rows never disappear on failure; they stay with an action.
 
@@ -273,11 +280,13 @@ Privacy tab states, in plain text: "Papers stay on this machine. Briefs send the
 
 Startup shows a frameless splash window until the database opens and migrations finish, including the first run, so the first paint is the app's own and startup reads as fast rather than blank.
 
-- Content: wordmark, `researchSpace <version>` from `tauri.conf.json`, and one status line that steps through `Opening database`, `Applying migrations`, `Ready`. No controls while it runs; the only interactive state is failure.
+- Content: the wordmark `researchSpace` with a small `<version>` chip beside it (both kept in step with `tauri.conf.json`), one status line that steps through `Opening database`, `Applying migrations`, `Ready`, and a single progress track that fills as phases pass (15% / 55% / 100%). No controls while it runs; the only interactive state is failure.
+- Visuals: a fanned stack of three paper sheets drawn as inline SVG, the front sheet in the accent colour with faint text lines, over a soft radial accent glow and a vertical gradient that lifts the top of `--bg` toward `--panel-2`. A short muted tagline, "Your local-first research library", closes the composition. The window stays opaque and frameless (`decorations: false`); every colour comes from `src/styles/tokens.css` and nothing is fetched.
+- Motion: the sheets drift slowly and out of step (5.6 s cycle) and the window fades in over ~190 ms. The progress track animates its width over 300 ms.
+- Reduced motion: under `prefers-reduced-motion: reduce` the sheet drift, the fade and the status pulse are disabled; the progress track still advances by phase and the status text still updates.
 - Behaviour: the frontend emits `app:ready` when startup completes and the splash closes; a 10 s hard cap closes it and reveals the main window regardless; a startup failure keeps the splash up with the error code and an Exit button.
-- Reduced motion: the status pulse is disabled; the status text still updates.
 - Handover: the main window stays hidden until it has painted, so the splash closes onto content and never onto a white frame.
-- Status: implemented (M6-10). `SplashPage` renders at `#/splash` in the frameless `splash` window with the wordmark, version and phased status line; the `app:ready` handover and the 10 s cap run in `src-tauri/src/lib.rs`, and reduced motion disables the pulse.
+- Status: implemented (M6-10). `SplashPage` renders at `#/splash` in the frameless `splash` window with the paper-stack mark, wordmark, version chip, progress track and phased status line; the `app:ready` handover and the 10 s cap run in `src-tauri/src/lib.rs`, and reduced motion disables the drift, fade and pulse.
 
 ## 13. Grounding coverage badge
 

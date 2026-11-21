@@ -27,5 +27,8 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
 tauri = { version = "2.12.7", features = [] }
+# Native OS file picker for the import dialog; the renderer calls it through
+# `services/filePicker.ts`, and `capabilities/default.json` grants `dialog:default`.
+tauri-plugin-dialog = "2"
 thiserror = "2"
 uuid = { version = "1", features = ["v7"] }

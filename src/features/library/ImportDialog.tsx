@@ -21,6 +21,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
+import { errorLike } from '../../lib/errors';
 import { LinkIcon, UploadIcon } from '../../components/Icons';
 import type { ImportJob } from './importQueueModel';
 import {
@@ -34,12 +35,15 @@ import {
   statusLabel,
   warningLabel,
 } from './importQueueModel';
+import { pickPdfPaths } from '../../services/filePicker';
 import { isTauriRuntime } from '../../services/ipc';
 import { createImportQueue, type ImportQueue } from '../../services/importQueue';
 import { addProjectSource } from '../../services/projects';
 import type { PickedFile } from '../../services/store';
 import { visibleProjects } from '../projects/ProjectSwitcher';
 import { refreshProjects, useProjects } from '../projects/projectStore';
+import { listenForPdfDrops } from './pdfDrop';
+import './import.css';
 
 export interface ImportDialogProps {
   /** Absolute paths dropped on the Library page before the dialog opened. */
@@ -88,6 +92,13 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** One issue row for a drop that held no PDFs, so it is visible, not silent. */
+function skippedDropText(skipped: number): string {
+  return skipped === 1
+    ? 'Only PDF files can be imported; 1 dropped item was skipped.'
+    : `Only PDF files can be imported; ${skipped} dropped items were skipped.`;
 }
 
 function statusColor(status: ImportJob['status']): string {
@@ -277,6 +288,14 @@ export default function ImportDialog({
     [queue],
   );
 
+  // Desktop Browse: the OS picker returns absolute paths, so the files follow
+  // the same `addPaths` route as a drop or the path field. Browser mode uses its
+  // hidden file input instead, because it needs `File` objects.
+  const browseDesktop = useCallback(async (): Promise<void> => {
+    const paths = await pickPdfPaths();
+    if (paths.length > 0) queue.addPaths(paths);
+  }, [queue]);
+
   useEffect(() => {
     const paths = initialPathsRef.current;
     const files = initialFilesRef.current;
@@ -284,29 +303,44 @@ export default function ImportDialog({
     if (files.length > 0) void addFiles(files);
   }, [queue, addFiles]);
 
-  // In Tauri the OS owns drag and drop; the webview reports real paths.
+  // In Tauri the OS owns drag and drop; the webview reports real paths. A
+  // subscription that cannot register is surfaced in the dialog, because the
+  // silent version looked exactly like "dragging does nothing".
   useEffect(() => {
     if (!isDesktop) return undefined;
 
     let cancelled = false;
     let unlisten: (() => void) | undefined;
 
-    void import('@tauri-apps/api/webview')
-      .then(async ({ getCurrentWebview }) => {
-        const off = await getCurrentWebview().onDragDropEvent((event) => {
-          const payload = event.payload;
-          if (payload.type === 'drop') {
-            setDragging(false);
-            const paths = payload.paths.filter((path) => /\.pdf$/i.test(path));
-            if (paths.length > 0) queue.addPaths(paths);
-          } else {
-            setDragging(payload.type === 'enter' || payload.type === 'over');
+    void listenForPdfDrops((outcome) => {
+      switch (outcome.kind) {
+        case 'drop':
+          setDragging(false);
+          if (outcome.paths.length > 0) {
+            setIssues([]);
+            queue.addPaths(outcome.paths);
+          } else if (outcome.skipped > 0) {
+            setIssues([skippedDropText(outcome.skipped)]);
           }
-        });
+          break;
+        case 'dragging':
+          setDragging(true);
+          break;
+        case 'idle':
+          setDragging(false);
+          break;
+      }
+    })
+      .then((off) => {
         if (cancelled) off();
         else unlisten = off;
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        console.warn('researchSpace: drag and drop subscription failed', errorLike(error).code);
+        if (cancelled) return;
+        setDragging(false);
+        setIssues(['Drag and drop could not start on this system — use Browse… instead.']);
+      });
 
     return () => {
       cancelled = true;
@@ -392,6 +426,7 @@ export default function ImportDialog({
     <div style={backdropStyle}>
       <div
         ref={dialogRef}
+        className="import-dialog"
         style={dialogStyle}
         role="dialog"
         aria-modal="true"
@@ -399,15 +434,21 @@ export default function ImportDialog({
         tabIndex={-1}
         onKeyDown={handleDialogKeyDown}
       >
-        <div className="page__head" style={{ gap: 12, alignItems: 'flex-start' }}>
+        <div className="import-dialog__head">
           <div>
             <p className="eyebrow">Import</p>
-            <h2 style={{ marginTop: 2, fontSize: 16, fontWeight: 640 }} id={titleId}>
+            <h2 className="import-dialog__title" id={titleId}>
               Import papers
             </h2>
           </div>
-          <button type="button" className="btn btn--sm" onClick={close}>
-            Close
+          <button
+            type="button"
+            className="import-dialog__close"
+            onClick={close}
+            aria-label="Close import dialog"
+            title="Close"
+          >
+            <span aria-hidden="true">✕</span>
           </button>
         </div>
 
@@ -480,13 +521,16 @@ export default function ImportDialog({
               }}
             >
               <UploadIcon size={20} />
-              <p style={{ margin: 0, fontWeight: 550 }}>
-                {isDesktop ? 'Drop PDFs here' : 'Drop PDFs here, or browse'}
-              </p>
+              <p style={{ margin: 0, fontWeight: 550 }}>Drop PDFs here, or browse</p>
               {isDesktop ? (
-                <p className="field__hint" style={{ margin: 0 }}>
-                  The dialog accepts several files at once.
-                </p>
+                <>
+                  <p className="field__hint" style={{ margin: 0 }}>
+                    The picker accepts several files at once.
+                  </p>
+                  <button type="button" className="btn" onClick={() => void browseDesktop()}>
+                    Browse…
+                  </button>
+                </>
               ) : (
                 <button type="button" className="btn" onClick={() => fileInputRef.current?.click()}>
                   Browse…
@@ -502,8 +546,8 @@ export default function ImportDialog({
                 <textarea
                   ref={pathInputRef}
                   id={pathId}
-                  className="input"
-                  rows={3}
+                  className="input import-paths"
+                  rows={4}
                   value={pathText}
                   onChange={(event) => setPathText(event.target.value)}
                   placeholder={'C:\\Papers\\attention.pdf\nC:\\Papers\\resnet.pdf'}
@@ -513,8 +557,8 @@ export default function ImportDialog({
                 />
                 <div className="form-row">
                   <p className="field__hint" id={`${pathId}-hint`} style={{ margin: 0 }}>
-                    One absolute path per line. Files are copied into the library; the originals
-                    stay where they are.
+                    Or paste paths — one absolute path per line. Files are copied into the library;
+                    the originals stay where they are.
                   </p>
                   <button type="submit" className="btn" disabled={pathText.trim().length === 0}>
                     <UploadIcon size={14} />
@@ -614,7 +658,7 @@ export default function ImportDialog({
 
           {jobs.length === 0 ? (
             <p className="field__hint" style={{ margin: 0 }}>
-              Drop PDFs, paste paths, or add a URL. Files import one at a time.
+              Browse, drop PDFs, paste paths, or add a URL. Files import one at a time.
             </p>
           ) : (
             <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 6 }}>

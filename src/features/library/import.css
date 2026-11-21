@@ -1,0 +1,62 @@
+/*
+ * Import dialog additions (TASKS M1-08).
+ *
+ * The dialog's own surface only: the header with its compact close button, and
+ * the desktop path field. Everything shared (`.btn`, `.input`, `.eyebrow`,
+ * tokens) comes from `src/styles/`; these rules live here rather than in
+ * `base.css` because they apply to this dialog alone.
+ */
+
+.import-dialog__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.import-dialog__title {
+  margin-top: 2px;
+  font-size: 16px;
+  font-weight: 640;
+  letter-spacing: -0.01em;
+}
+
+.import-dialog__close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  margin-top: 2px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.import-dialog__close:hover {
+  border-color: var(--line);
+  background: var(--panel-2);
+  color: var(--fg);
+}
+
+/*
+ * `.input` fixes a 34px height for single-line fields, which collapses a
+ * textarea to one row. The compound selector wins over `.input` regardless of
+ * stylesheet order, so the path list keeps four visible rows.
+ */
+.import-dialog .import-paths {
+  height: auto;
+  min-height: 96px;
+  padding: 8px 11px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  resize: vertical;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

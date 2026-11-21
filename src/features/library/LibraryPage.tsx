@@ -14,7 +14,7 @@ import { repository } from '../../db/memory';
 import { metadataComplete } from '../../lib/csl/derive';
 import type { CslItem, CslName } from '../../lib/csl/types';
 import type { Source } from '../../lib/db/types';
-import { describeError } from '../../lib/errors';
+import { describeError, errorLike } from '../../lib/errors';
 import type { ReadingStatus } from '../../lib/readingStatus';
 import {
   type ImportResult,
@@ -60,6 +60,7 @@ import {
   type DuplicateScanRow,
 } from './mergeModel';
 import { failureLabel, type ImportJob } from './importQueueModel';
+import { listenForPdfDrops } from './pdfDrop';
 import { distinctTags, normalizeTags } from './tagModel';
 
 type FilterId = 'all' | ReadingStatus;
@@ -340,24 +341,25 @@ export default function Library() {
 
   // Dropping PDFs anywhere on Library opens the dialog with those files. In
   // Tauri the OS owns drag and drop, so the webview reports real paths; the
-  // dialog takes over the subscription while it is open.
+  // dialog takes over the subscription while it is open. A registration failure
+  // is logged, and the import button (and the dialog's Browse…) still work.
   useEffect(() => {
     if (!isDesktop || importOpen) return undefined;
 
     let cancelled = false;
     let unlisten: (() => void) | undefined;
 
-    void import('@tauri-apps/api/webview')
-      .then(async ({ getCurrentWebview }) => {
-        const off = await getCurrentWebview().onDragDropEvent((event) => {
-          if (event.payload.type !== 'drop') return;
-          const paths = event.payload.paths.filter((path) => /\.pdf$/i.test(path));
-          if (paths.length > 0) openImport(paths);
-        });
+    void listenForPdfDrops((outcome) => {
+      if (outcome.kind !== 'drop' || outcome.paths.length === 0) return;
+      openImport(outcome.paths);
+    })
+      .then((off) => {
         if (cancelled) off();
         else unlisten = off;
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        console.warn('researchSpace: drag and drop subscription failed', errorLike(error).code);
+      });
 
     return () => {
       cancelled = true;

@@ -49,6 +49,30 @@
   letter-spacing: -0.01em;
 }
 
+/* Same compact close control as the import dialog: an icon, top-right. */
+.export-dialog__close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  margin-top: 2px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.export-dialog__close:hover {
+  border-color: var(--line);
+  background: var(--panel-2);
+  color: var(--fg);
+}
+
 .export-dialog__group {
   margin: 0;
   padding: 0;

@@ -44,6 +44,8 @@ pub fn run() {
             watch_startup(app.handle().clone());
             Ok(())
         })
+        // Native OS file/folder dialogs, used by the import dialog's Browse button.
+        .plugin(tauri_plugin_dialog::init())
         // Additional plugins (keychain, updater, ...) are registered here.
         .invoke_handler(tauri::generate_handler![
             commands::annotations::annotation_create,

@@ -189,8 +189,14 @@ export function ExportDialog({ sources, notes, selectedIds, onClose }: ExportDia
               Export references
             </h2>
           </div>
-          <button type="button" className="btn btn--sm btn--ghost" onClick={onClose}>
-            Cancel
+          <button
+            type="button"
+            className="export-dialog__close"
+            onClick={onClose}
+            aria-label="Close export dialog"
+            title="Close"
+          >
+            <span aria-hidden="true">✕</span>
           </button>
         </div>
 
