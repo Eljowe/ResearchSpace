@@ -17,7 +17,9 @@
 //! Magic bytes decide what a response is. A response declared
 //! `application/pdf` whose body does not start with `%PDF-` is reported as
 //! corrupt rather than parsed, and a body that starts with `%PDF-` is accepted
-//! whatever the server called it.
+//! whatever the server called it. Content types are compared on their media
+//! type alone, so a parameterised value such as
+//! `application/pdf;charset=UTF-8` is still recognised as a PDF.
 
 use std::io::Read;
 use std::time::Duration;
@@ -477,14 +479,22 @@ fn is_success(status: u16) -> bool {
     (200..300).contains(&status)
 }
 
+/// The media type of a `Content-Type` value, without its parameters
+/// (`application/pdf;charset=UTF-8` becomes `application/pdf`).
+fn media_type(content_type: &str) -> &str {
+    content_type.split(';').next().unwrap_or("").trim()
+}
+
 fn is_pdf_type(content_type: &str) -> bool {
-    content_type.eq_ignore_ascii_case("application/pdf")
-        || content_type.eq_ignore_ascii_case("application/x-pdf")
+    let media_type = media_type(content_type);
+    media_type.eq_ignore_ascii_case("application/pdf")
+        || media_type.eq_ignore_ascii_case("application/x-pdf")
 }
 
 fn is_html_type(content_type: &str) -> bool {
-    content_type.eq_ignore_ascii_case("text/html")
-        || content_type.eq_ignore_ascii_case("application/xhtml+xml")
+    let media_type = media_type(content_type);
+    media_type.eq_ignore_ascii_case("text/html")
+        || media_type.eq_ignore_ascii_case("application/xhtml+xml")
 }
 
 fn has_pdf_magic(body: &[u8]) -> bool {
@@ -695,6 +705,9 @@ mod tests {
 
     const PDF_BYTES: &[u8] = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
 
+    /// The body Aalto's bitstream endpoint serves behind a `charset` parameter.
+    const PDF_14_BYTES: &[u8] = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
+
     fn response(status: u16, content_type: Option<&str>, body: &[u8]) -> FetchedResponse {
         FetchedResponse {
             status,
@@ -880,6 +893,127 @@ mod tests {
             .expect_err("a declared PDF must have magic bytes");
 
         assert!(matches!(error, UrlError::NotPdf(message) if message.contains("not readable")));
+    }
+
+    #[test]
+    fn accepts_media_types_with_parameters() {
+        let pdf_types = [
+            "application/pdf",
+            "Application/PDF",
+            "application/pdf;charset=UTF-8",
+            "application/pdf ; charset=UTF-8",
+            "  application/x-pdf; charset=binary  ",
+        ];
+        for content_type in pdf_types {
+            assert!(
+                is_pdf_type(content_type),
+                "expected a PDF type: {content_type:?}"
+            );
+        }
+
+        let html_types = [
+            "text/html",
+            "TEXT/HTML",
+            "text/html; charset=utf-8",
+            "application/xhtml+xml;charset=UTF-8",
+        ];
+        for content_type in html_types {
+            assert!(
+                is_html_type(content_type),
+                "expected an HTML type: {content_type:?}"
+            );
+        }
+
+        let neither = ["application/octet-stream", "", "text/plain; charset=utf-8"];
+        for content_type in neither {
+            assert!(
+                !is_pdf_type(content_type) && !is_html_type(content_type),
+                "unexpected type: {content_type:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pdf_type_with_a_charset_parameter_takes_the_direct_pdf_path() {
+        let url = "https://aaltodoc.aalto.fi/server/api/core/bitstreams/d2aaa0f5-4d76-4342-8472-2694f68faabe/content";
+        let fetcher = ScriptedFetcher::new(
+            vec![Ok(response(
+                200,
+                Some("application/pdf;charset=UTF-8"),
+                b"",
+            ))],
+            vec![Ok(response(
+                200,
+                Some("application/pdf;charset=UTF-8"),
+                PDF_14_BYTES,
+            ))],
+        );
+
+        let resolved = resolve_url(url, &fetcher).expect("the PDF hint should be enough");
+
+        assert_eq!(resolved.pdf.as_deref(), Some(PDF_14_BYTES));
+        assert!(resolved.metadata.is_none());
+        assert_eq!(resolved.resolved_url, url);
+        assert_eq!(
+            fetcher.requested(),
+            vec![(url.to_string(), 0), (url.to_string(), MAX_PDF_BYTES)],
+            "a PDF hint costs one HEAD and one capped GET"
+        );
+    }
+
+    #[test]
+    fn an_html_type_with_a_charset_parameter_takes_the_landing_page_path() {
+        let fetcher = ScriptedFetcher::new(
+            vec![Ok(response(200, Some("text/html; charset=utf-8"), b""))],
+            vec![Ok(response(
+                200,
+                Some("text/html; charset=utf-8"),
+                LANDING_HTML.as_bytes(),
+            ))],
+        );
+
+        let resolved = resolve_url("https://example.test/article", &fetcher)
+            .expect("the HTML hint should reach the landing page");
+
+        assert!(resolved.pdf.is_none());
+        let metadata = resolved.metadata.expect("citation metadata");
+        assert_eq!(metadata.doi.as_deref(), Some("10.5555/abc123"));
+        assert_eq!(
+            fetcher.requested(),
+            vec![
+                ("https://example.test/article".to_string(), 0),
+                ("https://example.test/article".to_string(), MAX_HTML_BYTES),
+            ],
+            "an HTML hint costs one HEAD and one capped GET"
+        );
+    }
+
+    #[test]
+    fn a_declared_pdf_with_parameters_and_no_magic_bytes_is_reported_as_unreadable() {
+        let fetcher = ScriptedFetcher::new(
+            vec![Ok(response(
+                200,
+                Some("application/pdf;charset=UTF-8"),
+                b"",
+            ))],
+            vec![Ok(response(
+                200,
+                Some("application/pdf;charset=UTF-8"),
+                b"<html><head><title>Not a PDF</title></head></html>",
+            ))],
+        );
+
+        let error = resolve_url("https://example.test/paper.pdf", &fetcher)
+            .expect_err("a declared PDF without magic bytes must not become a page");
+
+        assert!(
+            matches!(
+                error,
+                UrlError::NotPdf(ref message)
+                    if message.contains("declared a PDF") && message.contains("not readable")
+            ),
+            "unexpected error: {error:?}"
+        );
     }
 
     #[test]
