@@ -26,7 +26,7 @@ export const providerOptions: readonly ProviderOption[] = [
     id: 'opencode',
     label: 'OpenCode Go (OpenAI-compatible)',
     available: true,
-    note: 'Chat-completions endpoint from Settings; cheap models glm-5.3 / deepseek-4.1-flash.',
+    note: 'Chat-completions endpoint from Settings; default model gpt-6-luna, cheap fallback gpt-5.4-nano.',
   },
   {
     id: 'anthropic',
@@ -99,8 +99,9 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
     id: 'opencode',
     label: 'OpenCode Go (OpenAI-compatible)',
     needsKey: true,
-    defaultModel: 'glm-5.3',
-    models: ['glm-5.3', 'deepseek-4.1-flash'],
+    // Verified served by https://api.openai.com/v1 on 2026-11-21.
+    defaultModel: 'gpt-6-luna',
+    models: ['gpt-6-luna', 'gpt-5.6-luna', 'gpt-5.4-nano'],
     docsUrl: '',
   },
   {

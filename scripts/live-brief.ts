@@ -1,7 +1,7 @@
 /**
  * live-brief.ts — run one fixture paper through the real OpenCode Go endpoint.
  *
- *   node scripts/live-brief.ts E01 --model glm-5.3 [--sections 3]
+ *   node scripts/live-brief.ts E01 --model gpt-6-luna [--sections 3]
  *
  * Reads `tests/fixtures/pdfs/<PAPER>.pdf` (run `npm run fixtures:fetch` first),
  * extracts it, detects sections, takes the first N top-level sections, and
@@ -74,7 +74,7 @@ class UsageError extends Error {
 }
 
 const USAGE =
-  'usage: node scripts/live-brief.ts <PAPER> --model <id> [--sections N]   e.g. E01 --model glm-5.3';
+  'usage: node scripts/live-brief.ts <PAPER> --model <id> [--sections N]   e.g. E01 --model gpt-6-luna';
 
 function parseArgs(argv: readonly string[]): CliOptions {
   const positional: string[] = [];

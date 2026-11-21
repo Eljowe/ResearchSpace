@@ -221,7 +221,7 @@ describe('provider labels', () => {
 
   const modelCases: { model: string; expected: string }[] = [
     { model: 'mock', expected: 'Mock (offline fixtures)' },
-    { model: 'glm-5.3', expected: 'OpenCode Go (OpenAI-compatible)' },
+    { model: 'gpt-6-luna', expected: 'OpenCode Go (OpenAI-compatible)' },
     { model: 'claude-sonnet-4-6', expected: 'Anthropic' },
     { model: 'gpt-5', expected: 'OpenAI' },
     { model: 'acme-private-model', expected: 'acme-private-model' },
@@ -234,7 +234,7 @@ describe('provider labels', () => {
 
   it('uses the configured model, else the provider default', () => {
     expect(effectiveModelLabel('opencode', ' deepseek-4.1-flash ')).toBe('deepseek-4.1-flash');
-    expect(effectiveModelLabel('opencode', '')).toBe('glm-5.3');
+    expect(effectiveModelLabel('opencode', '')).toBe('gpt-6-luna');
     expect(effectiveModelLabel('mock', '')).toBe('mock');
   });
 });

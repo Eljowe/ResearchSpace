@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import recorded from '../../../fixtures/llm/opencode/gpt-5.6-luna-E01.json';
+import recorded from '../../../fixtures/llm/opencode/gpt-6-luna-E01.json';
 import {
   OPENAI_COMPATIBLE_MAX_TOKENS,
   createOpenAiCompatibleProvider,
@@ -259,7 +259,7 @@ describe('createOpenAiCompatibleProvider.complete', () => {
   });
 });
 
-describe('recorded OpenCode Go exchange (gpt-5.6-luna)', () => {
+describe('recorded OpenCode Go exchange (gpt-6-luna)', () => {
   const [exchange] = recorded.exchanges;
   if (exchange === undefined) throw new Error('the recorded fixture has no exchange');
 
@@ -278,11 +278,11 @@ describe('recorded OpenCode Go exchange (gpt-5.6-luna)', () => {
     });
 
     expect(result.text).toBe(exchange.text);
-    expect(result.usage).toEqual({ inputTokens: 2126, outputTokens: 2462 });
+    expect(result.usage).toEqual({ inputTokens: 2126, outputTokens: 2303 });
     expect(result.finishReason).toBe('stop');
 
     const body = bodyOf(firstCall(script));
-    expect(body.model).toBe('gpt-5.6-luna');
+    expect(body.model).toBe('gpt-6-luna');
     expect('temperature' in body).toBe(false);
     expect(JSON.stringify(body)).not.toContain(API_KEY);
   });
