@@ -19,6 +19,12 @@ pub fn write(target: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     write_with(target, |temp| write_temp(temp, bytes))
 }
 
+/// Copies `source` to `target` atomically, streaming through a fixed buffer so
+/// the file never sits in memory as a whole.
+pub fn copy_from(source: &Path, target: &Path) -> Result<(), StoreError> {
+    write_with(target, |temp| copy_temp(source, temp))
+}
+
 /// The write half of [`write`], split out so a test can inject a failure in the
 /// middle of the temp write. The closure receives the temp path.
 pub(crate) fn write_with<F>(target: &Path, write_temp: F) -> Result<(), StoreError>
@@ -43,6 +49,14 @@ fn write_temp(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.flush()?;
     file.sync_all()
+}
+
+fn copy_temp(source: &Path, path: &Path) -> io::Result<()> {
+    let mut input = File::open(source)?;
+    let mut output = File::create(path)?;
+    io::copy(&mut input, &mut output)?;
+    output.flush()?;
+    output.sync_all()
 }
 
 /// `<target>.tmp-<pid>-<counter>`; the counter keeps concurrent writers apart.
@@ -82,7 +96,10 @@ mod tests {
         write(&target, b"first").expect("the first write should succeed");
         write(&target, b"second").expect("the second write should succeed");
 
-        assert_eq!(std::fs::read(&target).expect("the target should exist"), b"second");
+        assert_eq!(
+            std::fs::read(&target).expect("the target should exist"),
+            b"second"
+        );
         assert!(temp_files(temp.path()).is_empty());
     }
 
@@ -98,7 +115,10 @@ mod tests {
         })
         .expect_err("the injected failure should surface");
 
-        assert!(matches!(error, StoreError::Io(_)), "unexpected error: {error}");
+        assert!(
+            matches!(error, StoreError::Io(_)),
+            "unexpected error: {error}"
+        );
         assert!(!target.exists(), "no partial target file may remain");
         assert!(
             temp_files(temp.path()).is_empty(),

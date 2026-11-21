@@ -9,13 +9,7 @@ use serde::Serialize;
 use tauri::Manager;
 
 use crate::error::CommandError;
-use crate::store::{Store, StoreError};
-
-/// Canonical file name for the bytes a store command carries.
-///
-/// M0-03 has no file-name argument: one blob per source at
-/// `sources/<id>/original.pdf`, the path `source_files.rel_path` records.
-const ORIGINAL_FILE: &str = "original.pdf";
+use crate::store::{Store, StoreError, ORIGINAL_FILE};
 
 /// Where the bytes were written, relative to the app data directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

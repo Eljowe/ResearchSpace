@@ -7,6 +7,7 @@
 pub mod commands;
 pub mod db;
 pub mod error;
+pub mod ingest;
 pub mod store;
 
 #[cfg(test)]
@@ -28,6 +29,7 @@ pub fn run() {
         // Additional plugins (keychain, updater, ...) are registered here.
         .invoke_handler(tauri::generate_handler![
             commands::app::app_info,
+            commands::import::import_pdf,
             commands::store::store_write,
             commands::store::store_read,
             commands::store::store_delete,

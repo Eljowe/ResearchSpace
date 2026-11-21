@@ -55,7 +55,10 @@ pub fn apply(
     let applied = applied_versions(connection)?;
     let from_version = applied.last().copied().unwrap_or(0);
 
-    let known: Vec<i64> = migrations.iter().map(|migration| migration.version).collect();
+    let known: Vec<i64> = migrations
+        .iter()
+        .map(|migration| migration.version)
+        .collect();
     let newest_known = known.last().copied().unwrap_or(0);
     if let Some(unknown) = applied.iter().find(|version| !known.contains(version)) {
         return Err(DbError::FutureSchema(format!(
@@ -212,7 +215,10 @@ mod tests {
 
         let error = apply(&mut connection, &path, BROKEN_MIGRATIONS)
             .expect_err("the broken migration should fail");
-        assert!(matches!(error, DbError::Sqlite(_)), "unexpected error: {error}");
+        assert!(
+            matches!(error, DbError::Sqlite(_)),
+            "unexpected error: {error}"
+        );
 
         assert_eq!(manual_versions(&connection), vec![1]);
 

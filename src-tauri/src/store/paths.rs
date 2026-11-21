@@ -21,7 +21,9 @@ pub const MAX_SEGMENT_LEN: usize = 128;
 /// UUIDv7 ids satisfy this; separators, dots, drive prefixes and `..` do not.
 pub fn validate_segment(value: &str, field: &str) -> Result<(), StoreError> {
     if value.is_empty() {
-        return Err(StoreError::Invalid(format!("the {field} must not be empty")));
+        return Err(StoreError::Invalid(format!(
+            "the {field} must not be empty"
+        )));
     }
     if value.len() > 64 {
         return Err(StoreError::Invalid(format!(
@@ -53,7 +55,9 @@ pub fn validate_segment(value: &str, field: &str) -> Result<(), StoreError> {
 /// for extensions such as `original.pdf`.
 pub fn validate_file_name(value: &str, field: &str) -> Result<(), StoreError> {
     if value.is_empty() {
-        return Err(StoreError::Invalid(format!("the {field} must not be empty")));
+        return Err(StoreError::Invalid(format!(
+            "the {field} must not be empty"
+        )));
     }
     if value.len() > MAX_SEGMENT_LEN {
         return Err(StoreError::Invalid(format!(
@@ -66,7 +70,10 @@ pub fn validate_file_name(value: &str, field: &str) -> Result<(), StoreError> {
         )));
     }
     let allowed = value.chars().all(|character| {
-        character.is_ascii_alphanumeric() || character == '-' || character == '_' || character == '.'
+        character.is_ascii_alphanumeric()
+            || character == '-'
+            || character == '_'
+            || character == '.'
     });
     if !allowed {
         return Err(StoreError::Invalid(format!(
@@ -159,30 +166,26 @@ mod tests {
             "a/b",
             "a\\b",
         ] {
-            assert!(
-                validate_segment(id, "source id").is_err(),
-                "accepted {id}"
-            );
+            assert!(validate_segment(id, "source id").is_err(), "accepted {id}");
         }
     }
 
     #[test]
     fn rejects_absolute_ids() {
-        for id in ["/etc/passwd", "C:\\Windows\\System32", "\\\\server\\share", "c:temp"] {
-            assert!(
-                validate_segment(id, "source id").is_err(),
-                "accepted {id}"
-            );
+        for id in [
+            "/etc/passwd",
+            "C:\\Windows\\System32",
+            "\\\\server\\share",
+            "c:temp",
+        ] {
+            assert!(validate_segment(id, "source id").is_err(), "accepted {id}");
         }
     }
 
     #[test]
     fn rejects_ids_with_other_characters_or_an_empty_value() {
         for id in ["", "has space", "dot.dot", "naïve", "a".repeat(65).as_str()] {
-            assert!(
-                validate_segment(id, "source id").is_err(),
-                "accepted {id}"
-            );
+            assert!(validate_segment(id, "source id").is_err(), "accepted {id}");
         }
     }
 
@@ -192,7 +195,10 @@ mod tests {
         let root = temp.path();
 
         let file = source_file(root, "src-1", "original.pdf").expect("a safe path should resolve");
-        assert_eq!(file, root.join("sources").join("src-1").join("original.pdf"));
+        assert_eq!(
+            file,
+            root.join("sources").join("src-1").join("original.pdf")
+        );
 
         let nested = source_file(root, "src-1", "text/pages.json").expect("a nested path is safe");
         assert!(nested.starts_with(root.join("sources").join("src-1")));
@@ -203,7 +209,14 @@ mod tests {
         let temp = TempDir::new("paths-relative");
         let root = temp.path();
 
-        for relative in ["../escape.pdf", "nested/../../escape.pdf", "", ".", "..", "/abs.pdf"] {
+        for relative in [
+            "../escape.pdf",
+            "nested/../../escape.pdf",
+            "",
+            ".",
+            "..",
+            "/abs.pdf",
+        ] {
             assert!(
                 source_file(root, "src-1", relative).is_err(),
                 "accepted {relative}"

@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+/// Canonical name of a source's original PDF under `sources/<id>/`.
+pub const ORIGINAL_FILE: &str = "original.pdf";
+
 /// Failures below the command layer. Commands map these to `CommandError`.
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -55,6 +58,18 @@ impl Store {
             std::fs::create_dir_all(parent)?;
         }
         atomic::write(&target, bytes)?;
+        Ok(format!("{}/{}/{}", paths::SOURCES_DIR, id, relative))
+    }
+
+    /// Copies `source` to `sources/<id>/<relative>` atomically and streams it.
+    ///
+    /// Returns the path relative to the app data dir, like [`Store::write`].
+    pub fn copy_from(&self, id: &str, relative: &str, source: &Path) -> Result<String, StoreError> {
+        let target = paths::source_file(&self.root, id, relative)?;
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        atomic::copy_from(source, &target)?;
         Ok(format!("{}/{}/{}", paths::SOURCES_DIR, id, relative))
     }
 
@@ -103,7 +118,9 @@ mod tests {
             .expect("the write should succeed");
         assert_eq!(path, format!("sources/{id}/original.pdf"));
 
-        let read = store.read(id, "original.pdf").expect("the read should succeed");
+        let read = store
+            .read(id, "original.pdf")
+            .expect("the read should succeed");
         assert_eq!(read, b"%PDF-1.7 bytes");
 
         store.delete_source(id).expect("the delete should succeed");
@@ -112,14 +129,20 @@ mod tests {
             Err(StoreError::NotFound(_))
         ));
         // Purging twice is harmless.
-        store.delete_source(id).expect("a second delete should succeed");
+        store
+            .delete_source(id)
+            .expect("a second delete should succeed");
     }
 
     #[test]
     fn writes_replace_existing_content_atomically() {
         let (_temp, store) = store("store-replace");
-        store.write("src-1", "text.json", b"{\"v\":1}").expect("first write");
-        store.write("src-1", "text.json", b"{\"v\":2}").expect("second write");
+        store
+            .write("src-1", "text.json", b"{\"v\":1}")
+            .expect("first write");
+        store
+            .write("src-1", "text.json", b"{\"v\":2}")
+            .expect("second write");
 
         let read = store.read("src-1", "text.json").expect("read");
         assert_eq!(read, b"{\"v\":2}");
@@ -131,7 +154,10 @@ mod tests {
 
         for id in ["..", "../escape", "..\\escape", "a/b", "sources/../../etc"] {
             assert!(
-                matches!(store.write(id, "original.pdf", b"x"), Err(StoreError::Invalid(_))),
+                matches!(
+                    store.write(id, "original.pdf", b"x"),
+                    Err(StoreError::Invalid(_))
+                ),
                 "accepted id {id}"
             );
         }
@@ -147,7 +173,10 @@ mod tests {
 
         for id in ["/etc/passwd", "C:\\Windows\\System32", "\\\\server\\share"] {
             assert!(
-                matches!(store.write(id, "original.pdf", b"x"), Err(StoreError::Invalid(_))),
+                matches!(
+                    store.write(id, "original.pdf", b"x"),
+                    Err(StoreError::Invalid(_))
+                ),
                 "accepted id {id}"
             );
         }
@@ -159,7 +188,10 @@ mod tests {
 
         for relative in ["../escape.pdf", "nested/../../escape.pdf", ".."] {
             assert!(
-                matches!(store.write("src-1", relative, b"x"), Err(StoreError::Invalid(_))),
+                matches!(
+                    store.write("src-1", relative, b"x"),
+                    Err(StoreError::Invalid(_))
+                ),
                 "accepted relative path {relative}"
             );
         }

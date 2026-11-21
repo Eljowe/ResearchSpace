@@ -6,6 +6,7 @@
 
 pub mod connection;
 pub mod migrate;
+pub mod sources;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -88,8 +89,7 @@ impl Db {
     /// Highest applied migration, read from `PRAGMA user_version`.
     pub fn schema_version(&self) -> Result<i64, DbError> {
         self.with_connection(|connection| {
-            let version: i64 =
-                connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
             Ok(version)
         })
     }
@@ -133,8 +133,8 @@ mod tests {
 
     fn names_of(db: &Db, kind: &str) -> Vec<String> {
         db.with_connection(|connection| {
-            let mut statement =
-                connection.prepare("SELECT name FROM sqlite_master WHERE type = ?1 ORDER BY name")?;
+            let mut statement = connection
+                .prepare("SELECT name FROM sqlite_master WHERE type = ?1 ORDER BY name")?;
             let names = statement
                 .query_map([kind], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -172,17 +172,23 @@ mod tests {
 
         let rows = db
             .with_connection(|connection| {
-                let mut statement =
-                    connection.prepare("SELECT version, name FROM schema_migrations ORDER BY version")?;
+                let mut statement = connection
+                    .prepare("SELECT version, name FROM schema_migrations ORDER BY version")?;
                 let rows = statement
-                    .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
+                    .query_map([], |row| {
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                    })?
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(rows)
             })
             .expect("schema_migrations should be readable");
 
         assert_eq!(rows, vec![(1, "init".to_string())]);
-        assert_eq!(db.schema_version().expect("user_version should be readable"), 1);
+        assert_eq!(
+            db.schema_version()
+                .expect("user_version should be readable"),
+            1
+        );
     }
 
     #[test]
@@ -243,7 +249,13 @@ mod tests {
                 .execute(
                     "INSERT INTO source_files (id, source_id, rel_path, sha256, bytes)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params!["file-1", "missing-source", "sources/x/original.pdf", "abc", 10],
+                    params![
+                        "file-1",
+                        "missing-source",
+                        "sources/x/original.pdf",
+                        "abc",
+                        10
+                    ],
                 )
                 .map(|_| ())
                 .map_err(DbError::from)

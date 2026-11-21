@@ -67,9 +67,34 @@ export const storeReadResultSchema = z
 /** `store_delete` response: the Rust command returns `()`, which arrives as `null`. */
 export const storeDeleteResultSchema = z.null();
 
+/**
+ * Absolute paths accepted by `import_pdf`: a Windows drive or UNC path, or a
+ * POSIX path. The Rust command repeats this check before touching disk.
+ */
+export const ABSOLUTE_PATH_PATTERN = /^(?:[A-Za-z]:[\\/]|\\\\|\/)/;
+
+/** `import_pdf` payload; mirrors the `path` argument in `src-tauri/src/commands/import.rs`. */
+export const importPdfPayloadSchema = z.object({
+  path: z.string().min(1).regex(ABSOLUTE_PATH_PATTERN),
+});
+
+export type ImportPdfPayload = z.infer<typeof importPdfPayloadSchema>;
+
+/**
+ * `import_pdf` response. `duplicate` means the SHA-256 matched an existing
+ * source, so nothing was copied or inserted.
+ */
+export const importResultSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('imported'), sourceId: z.string().min(1) }),
+  z.object({ status: z.literal('duplicate'), sourceId: z.string().min(1) }),
+]);
+
+export type ImportResult = z.infer<typeof importResultSchema>;
+
 /** Result schemas keyed by command name. Every registered command needs one. */
 export const commandResultSchemas = {
   app_info: appInfoSchema,
+  import_pdf: importResultSchema,
   store_write: storeWriteResultSchema,
   store_read: storeReadResultSchema,
   store_delete: storeDeleteResultSchema,
