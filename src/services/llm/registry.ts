@@ -1,4 +1,5 @@
 import { createMockProvider } from './mock';
+import { createOpenAiCompatibleProvider } from './openai-compatible';
 import type { LlmProvider, ProviderId } from './provider';
 
 export interface ProviderOption {
@@ -14,6 +15,12 @@ export const providerOptions: readonly ProviderOption[] = [
     label: 'Mock',
     available: true,
     note: 'Deterministic offline fixtures. No network, no key.',
+  },
+  {
+    id: 'opencode',
+    label: 'OpenCode Go (OpenAI-compatible)',
+    available: true,
+    note: 'Chat-completions endpoint from Settings; cheap models glm-5.3 / deepseek-4.1-flash.',
   },
   {
     id: 'anthropic',
@@ -67,6 +74,8 @@ export interface ProviderMetadata {
   needsKey: boolean;
   /** Prefilled into an empty model field when the provider is chosen. */
   defaultModel: string;
+  /** Model ids worth offering as hints; `defaultModel` is the first entry. */
+  models: readonly string[];
   /** Empty when the provider has no external docs page. */
   docsUrl: string;
 }
@@ -77,6 +86,15 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
     label: 'Mock (offline fixtures)',
     needsKey: false,
     defaultModel: 'mock',
+    models: ['mock'],
+    docsUrl: '',
+  },
+  {
+    id: 'opencode',
+    label: 'OpenCode Go (OpenAI-compatible)',
+    needsKey: true,
+    defaultModel: 'glm-5.3',
+    models: ['glm-5.3', 'deepseek-4.1-flash'],
     docsUrl: '',
   },
   {
@@ -84,6 +102,7 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
     label: 'Anthropic',
     needsKey: true,
     defaultModel: 'claude-sonnet-4-5',
+    models: ['claude-sonnet-4-5'],
     docsUrl: 'https://docs.anthropic.com/en/api',
   },
   {
@@ -91,6 +110,7 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
     label: 'OpenAI',
     needsKey: true,
     defaultModel: 'gpt-5',
+    models: ['gpt-5'],
     docsUrl: 'https://platform.openai.com/docs',
   },
   {
@@ -98,6 +118,7 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
     label: 'Google',
     needsKey: true,
     defaultModel: 'gemini-2.5-pro',
+    models: ['gemini-2.5-pro'],
     docsUrl: 'https://ai.google.dev/gemini-api/docs',
   },
   {
@@ -105,6 +126,7 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
     label: 'Ollama',
     needsKey: false,
     defaultModel: 'llama3.1:8b',
+    models: ['llama3.1:8b'],
     docsUrl: 'https://ollama.com',
   },
 ];
@@ -116,6 +138,8 @@ export type LlmErrorCode =
   | 'E_LLM_TIMEOUT'
   | 'E_LLM_SCHEMA'
   | 'E_LLM_CONTEXT'
+  /** A reachable endpoint answered with something unusable (shape, status, network). */
+  | 'E_LLM_UPSTREAM'
   /** Not a provider failure: an inconsistent settings value. */
   | 'E_VALIDATION';
 
@@ -129,9 +153,15 @@ export class LlmProviderError extends Error {
   }
 }
 
-/** The only settings field `activeProvider` needs. */
+/** The settings fields `activeProvider` needs. */
 export interface ProviderSelection {
   provider: ProviderId;
+  /** `opencode`: chat-completions root from settings; empty fails with E_VALIDATION on first call. */
+  baseUrl?: string;
+  /** `opencode`: model id; empty uses `defaultModel`. */
+  model?: string;
+  /** `opencode`: caller-supplied key. Never stored in settings or raised back up. */
+  apiKey?: string;
 }
 
 const unavailable: Partial<Record<ProviderId, LlmProvider>> = {};
@@ -161,9 +191,10 @@ function createUnimplementedProvider(metadata: ProviderMetadata): LlmProvider {
 
 /**
  * Resolves the configured provider id to a provider instance. Mock always
- * resolves; the four network providers resolve to their placeholder until
- * M2-05/M2-06 install the real implementation, so the registry shape does not
- * change when that lands.
+ * resolves; `opencode` builds an OpenAI-compatible provider from the settings'
+ * base URL and model plus the caller-supplied key. The remaining network
+ * providers resolve to their placeholder until M2-05/M2-06 install the real
+ * implementation, so the registry shape does not change when that lands.
  *
  * @throws {LlmProviderError} `E_VALIDATION` for an id outside `PROVIDERS`.
  */
@@ -174,6 +205,17 @@ export function activeProvider(settings: ProviderSelection): LlmProvider {
   }
 
   if (metadata.id === 'mock') return mock;
+
+  if (metadata.id === 'opencode') {
+    const model = (settings.model ?? '').trim();
+    return createOpenAiCompatibleProvider({
+      id: metadata.id,
+      label: metadata.label,
+      baseUrl: settings.baseUrl ?? '',
+      model: model.length > 0 ? model : metadata.defaultModel,
+      apiKey: settings.apiKey ?? '',
+    });
+  }
 
   const existing = unavailable[metadata.id];
   if (existing !== undefined) return existing;

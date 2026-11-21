@@ -23,7 +23,7 @@ export type {
   ClaimQuote,
 } from '../../lib/brief/schema';
 
-export type ProviderId = 'mock' | 'anthropic' | 'openai' | 'google' | 'ollama';
+export type ProviderId = 'mock' | 'anthropic' | 'openai' | 'google' | 'ollama' | 'opencode';
 
 export interface SummariseRequest {
   sourceId: string;

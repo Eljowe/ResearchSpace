@@ -257,7 +257,14 @@ export type NotesDeleteResult = z.infer<typeof notesDeleteResultSchema>;
  * LLM provider ids accepted in settings; mirrors `PROVIDER_IDS` in
  * `src-tauri/src/db/settings.rs`.
  */
-export const LLM_PROVIDER_IDS = ['mock', 'anthropic', 'openai', 'google', 'ollama'] as const;
+export const LLM_PROVIDER_IDS = [
+  'mock',
+  'opencode',
+  'anthropic',
+  'openai',
+  'google',
+  'ollama',
+] as const;
 
 export const llmProviderIdSchema = z.enum(LLM_PROVIDER_IDS);
 
@@ -267,7 +274,7 @@ export type LlmProviderId = z.infer<typeof llmProviderIdSchema>;
  * Providers that may own a keychain credential; mirrors `PROVIDER_IDS` in
  * `src-tauri/src/secrets.rs`. The mock provider has no key.
  */
-export const KEY_PROVIDER_IDS = ['anthropic', 'openai', 'google', 'ollama'] as const;
+export const KEY_PROVIDER_IDS = ['opencode', 'anthropic', 'openai', 'google', 'ollama'] as const;
 
 export const llmKeyProviderIdSchema = z.enum(KEY_PROVIDER_IDS);
 
