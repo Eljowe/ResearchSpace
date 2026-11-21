@@ -1,0 +1,146 @@
+{
+  "meta": {
+    "docTextLength": 706,
+    "expected": {
+      "count": 3,
+      "kinds": ["heading", "heading", "heading"],
+      "titles": ["Page 1", "Page 2", "Page 3"],
+      "levels": [1, 1, 1],
+      "parents": [null, null, null]
+    }
+  },
+  "items": [
+    {
+      "page": 1,
+      "x": 50,
+      "y": 72,
+      "w": 295,
+      "h": 12,
+      "str": "Long documents accumulate detail that short summaries lose.",
+      "charStart": 0,
+      "charEnd": 59,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 1,
+      "x": 50,
+      "y": 89,
+      "w": 325,
+      "h": 12,
+      "str": "Retrieval over the full text keeps every claim close to a source.",
+      "charStart": 60,
+      "charEnd": 125,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 1,
+      "x": 50,
+      "y": 106,
+      "w": 335,
+      "h": 12,
+      "str": "We read each page in order and keep the original character offsets.",
+      "charStart": 126,
+      "charEnd": 193,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 1,
+      "x": 50,
+      "y": 123,
+      "w": 270,
+      "h": 12,
+      "str": "Nothing on this page looks like a heading at any size.",
+      "charStart": 194,
+      "charEnd": 248,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 2,
+      "x": 50,
+      "y": 72,
+      "w": 340,
+      "h": 12,
+      "str": "Anchors map a quote back to the page and the rectangle it came from.",
+      "charStart": 249,
+      "charEnd": 317,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 2,
+      "x": 50,
+      "y": 89,
+      "w": 300,
+      "h": 12,
+      "str": "Fuzzy matching tolerates a dropped word or a changed hyphen.",
+      "charStart": 318,
+      "charEnd": 378,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 2,
+      "x": 50,
+      "y": 106,
+      "w": 315,
+      "h": 12,
+      "str": "The page hint reorders candidates but never decides acceptance.",
+      "charStart": 379,
+      "charEnd": 442,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 2,
+      "x": 50,
+      "y": 123,
+      "w": 345,
+      "h": 12,
+      "str": "Every stored anchor keeps a short prefix and suffix for re-anchoring.",
+      "charStart": 443,
+      "charEnd": 512,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 3,
+      "x": 50,
+      "y": 72,
+      "w": 320,
+      "h": 12,
+      "str": "Re-anchoring runs after a new extraction and keeps claims alive.",
+      "charStart": 513,
+      "charEnd": 577,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 3,
+      "x": 50,
+      "y": 89,
+      "w": 315,
+      "h": 12,
+      "str": "Orphans are visible in review instead of disappearing silently.",
+      "charStart": 578,
+      "charEnd": 641,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 3,
+      "x": 50,
+      "y": 106,
+      "w": 320,
+      "h": 12,
+      "str": "This layout has no headings, so the outline falls back to pages.",
+      "charStart": 642,
+      "charEnd": 706,
+      "fontSize": 10,
+      "bold": false
+    }
+  ]
+}

@@ -1,0 +1,272 @@
+{
+  "meta": {
+    "docTextLength": 842,
+    "expected": {
+      "count": 8,
+      "kinds": [
+        "heading",
+        "abstract",
+        "heading",
+        "heading",
+        "heading",
+        "heading",
+        "heading",
+        "references"
+      ],
+      "titles": [
+        "Front matter",
+        "Abstract",
+        "1 Introduction",
+        "2 Method",
+        "2.1 Encoder",
+        "3 Results",
+        "4 Conclusion",
+        "References"
+      ],
+      "levels": [1, 1, 1, 1, 2, 1, 1, 1],
+      "parents": [null, null, null, null, 3, null, null, null]
+    }
+  },
+  "items": [
+    {
+      "page": 1,
+      "x": 50,
+      "y": 72,
+      "w": 360,
+      "h": 19.2,
+      "str": "Sparse Retrieval for Grounded Research Briefs",
+      "charStart": 0,
+      "charEnd": 45,
+      "fontSize": 16,
+      "bold": true
+    },
+    {
+      "page": 1,
+      "x": 50,
+      "y": 99.2,
+      "w": 159.5,
+      "h": 13.2,
+      "str": "Ada Lovelace and Grace Hopper",
+      "charStart": 46,
+      "charEnd": 75,
+      "fontSize": 11,
+      "bold": false
+    },
+    {
+      "page": 1,
+      "x": 50,
+      "y": 117.9,
+      "w": 48,
+      "h": 14.399999999999999,
+      "str": "Abstract",
+      "charStart": 76,
+      "charEnd": 84,
+      "fontSize": 12,
+      "bold": true
+    },
+    {
+      "page": 1,
+      "x": 50,
+      "y": 138.3,
+      "w": 410,
+      "h": 12,
+      "str": "We study how sparse retrieval supports grounded summaries of long research papers.",
+      "charStart": 85,
+      "charEnd": 167,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 1,
+      "x": 50,
+      "y": 155.3,
+      "w": 320,
+      "h": 12,
+      "str": "Our method recovers verbatim evidence across sections and pages.",
+      "charStart": 168,
+      "charEnd": 232,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 1,
+      "x": 50,
+      "y": 172.3,
+      "w": 84,
+      "h": 14.399999999999999,
+      "str": "1 Introduction",
+      "charStart": 233,
+      "charEnd": 247,
+      "fontSize": 12,
+      "bold": true
+    },
+    {
+      "page": 1,
+      "x": 50,
+      "y": 192.70000000000002,
+      "w": 355,
+      "h": 12,
+      "str": "Reading a long paper is slow, and summaries drift away from the source.",
+      "charStart": 248,
+      "charEnd": 319,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 1,
+      "x": 50,
+      "y": 209.70000000000002,
+      "w": 350,
+      "h": 12,
+      "str": "We ask whether section structure helps anchors land on the right page.",
+      "charStart": 320,
+      "charEnd": 390,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 2,
+      "x": 50,
+      "y": 72,
+      "w": 48,
+      "h": 14.399999999999999,
+      "str": "2 Method",
+      "charStart": 391,
+      "charEnd": 399,
+      "fontSize": 12,
+      "bold": true
+    },
+    {
+      "page": 2,
+      "x": 50,
+      "y": 92.4,
+      "w": 350,
+      "h": 12,
+      "str": "We detect headings from font size, font weight and numbering patterns.",
+      "charStart": 400,
+      "charEnd": 470,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 2,
+      "x": 50,
+      "y": 109.4,
+      "w": 250,
+      "h": 12,
+      "str": "Sections then constrain where a quote may resolve.",
+      "charStart": 471,
+      "charEnd": 521,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 2,
+      "x": 50,
+      "y": 126.4,
+      "w": 63.25,
+      "h": 13.799999999999999,
+      "str": "2.1 Encoder",
+      "charStart": 522,
+      "charEnd": 533,
+      "fontSize": 11.5,
+      "bold": true
+    },
+    {
+      "page": 2,
+      "x": 50,
+      "y": 145.95000000000002,
+      "w": 300,
+      "h": 12,
+      "str": "The encoder maps each item to a normalised range and a page.",
+      "charStart": 534,
+      "charEnd": 594,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 2,
+      "x": 50,
+      "y": 162.95000000000002,
+      "w": 54,
+      "h": 14.399999999999999,
+      "str": "3 Results",
+      "charStart": 595,
+      "charEnd": 604,
+      "fontSize": 12,
+      "bold": true
+    },
+    {
+      "page": 2,
+      "x": 50,
+      "y": 183.35000000000002,
+      "w": 305,
+      "h": 12,
+      "str": "Detection agrees with the gold outline on nine of ten papers.",
+      "charStart": 605,
+      "charEnd": 666,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 3,
+      "x": 50,
+      "y": 72,
+      "w": 72,
+      "h": 14.399999999999999,
+      "str": "4 Conclusion",
+      "charStart": 667,
+      "charEnd": 679,
+      "fontSize": 12,
+      "bold": true
+    },
+    {
+      "page": 3,
+      "x": 50,
+      "y": 92.4,
+      "w": 280,
+      "h": 12,
+      "str": "Section ranges are cheap to compute and easy to persist.",
+      "charStart": 680,
+      "charEnd": 736,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 3,
+      "x": 50,
+      "y": 109.4,
+      "w": 60,
+      "h": 14.399999999999999,
+      "str": "References",
+      "charStart": 737,
+      "charEnd": 747,
+      "fontSize": 12,
+      "bold": true
+    },
+    {
+      "page": 3,
+      "x": 50,
+      "y": 129.8,
+      "w": 245,
+      "h": 12,
+      "str": "Lovelace A. Notes on the analytical engine. 1843.",
+      "charStart": 748,
+      "charEnd": 797,
+      "fontSize": 10,
+      "bold": false
+    },
+    {
+      "page": 3,
+      "x": 50,
+      "y": 146.8,
+      "w": 220,
+      "h": 12,
+      "str": "Hopper G. The education of a computer. 1952.",
+      "charStart": 798,
+      "charEnd": 842,
+      "fontSize": 10,
+      "bold": false
+    }
+  ]
+}
