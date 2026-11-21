@@ -1,0 +1,335 @@
+//! Row access for `anchors` (TASKS M3-01, shared with M2-09/M3-05).
+//!
+//! An anchor stores the quote, the verbatim context around it, the resolved
+//! offsets and the rendered rectangles. Its polymorphic owner keeps brief
+//! claims, note references and annotations in one table; `owner_id` is not a
+//! foreign key, so every writer sets it explicitly.
+//!
+//! `rects_json` is `[{page,x,y,w,h}]` in PDF points, top-left origin
+//! (`docs/DATA-MODEL.md` section 2). Rects are parsed on read so the renderer
+//! never has to parse JSON itself.
+
+use rusqlite::{named_params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use super::DbError;
+
+/// One rectangle in PDF points. Mirrors `anchorRectSchema` in
+/// `src/services/contracts.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnchorRect {
+    pub page: i64,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// One `anchors` row with its rectangles parsed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnchorRow {
+    pub id: String,
+    pub source_id: String,
+    pub section_id: Option<String>,
+    pub owner_kind: String,
+    pub owner_id: String,
+    pub quote_index: i64,
+    pub quote: String,
+    pub page: Option<i64>,
+    pub rects: Vec<AnchorRect>,
+    pub prefix: String,
+    pub suffix: String,
+    pub char_start: Option<i64>,
+    pub char_end: Option<i64>,
+    pub method: String,
+    pub confidence: f64,
+    pub created_at: String,
+    pub updated_at: String,
+    pub orphaned_at: Option<String>,
+}
+
+/// The fields a new anchor needs; the id and timestamps are generated here.
+#[derive(Debug, Clone)]
+pub struct NewAnchor<'a> {
+    pub source_id: &'a str,
+    pub section_id: Option<&'a str>,
+    pub owner_kind: &'a str,
+    pub owner_id: &'a str,
+    pub quote: &'a str,
+    pub prefix: &'a str,
+    pub suffix: &'a str,
+    pub page: Option<i64>,
+    pub rects: &'a [AnchorRect],
+    pub method: &'a str,
+    pub confidence: f64,
+    pub char_start: Option<i64>,
+    pub char_end: Option<i64>,
+}
+
+const ANCHOR_COLUMNS: &str =
+    "id, source_id, section_id, owner_kind, owner_id, quote_index, quote, \
+     page, rects_json, prefix, suffix, char_start, char_end, method, confidence, created_at, \
+     updated_at, orphaned_at";
+
+fn parse_rects(json: &str) -> Result<Vec<AnchorRect>, DbError> {
+    serde_json::from_str(json)
+        .map_err(|error| DbError::Config(format!("an anchor has invalid rects_json: {error}")))
+}
+
+fn row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AnchorRow> {
+    let rects_json: String = row.get(8)?;
+    // JSON parsing is validated by the DDL CHECK; a corrupt value is a database
+    // bug, so surface it as a SQLite error the command maps to E_INTERNAL.
+    let rects = parse_rects(&rects_json).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            8,
+            rusqlite::types::Type::Text,
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                error.to_string(),
+            )),
+        )
+    })?;
+
+    Ok(AnchorRow {
+        id: row.get(0)?,
+        source_id: row.get(1)?,
+        section_id: row.get(2)?,
+        owner_kind: row.get(3)?,
+        owner_id: row.get(4)?,
+        quote_index: row.get(5)?,
+        quote: row.get(6)?,
+        page: row.get(7)?,
+        rects,
+        prefix: row.get(9)?,
+        suffix: row.get(10)?,
+        char_start: row.get(11)?,
+        char_end: row.get(12)?,
+        method: row.get(13)?,
+        confidence: row.get(14)?,
+        created_at: row.get(15)?,
+        updated_at: row.get(16)?,
+        orphaned_at: row.get(17)?,
+    })
+}
+
+/// Serialises rectangles for a write; shared with the annotations table.
+pub fn rects_json(rects: &[AnchorRect]) -> Result<String, DbError> {
+    serde_json::to_string(rects)
+        .map_err(|error| DbError::Config(format!("the anchor rects could not be encoded: {error}")))
+}
+
+/// Inserts one anchor and returns the stored row.
+pub fn insert_anchor(
+    connection: &Connection,
+    anchor: &NewAnchor<'_>,
+) -> Result<AnchorRow, DbError> {
+    let id = Uuid::now_v7().to_string();
+    let timestamp: String =
+        connection.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |row| {
+            row.get(0)
+        })?;
+    let rects = rects_json(anchor.rects)?;
+
+    connection.execute(
+        "INSERT INTO anchors
+             (id, source_id, section_id, owner_kind, owner_id, quote_index, quote, page,
+              rects_json, prefix, suffix, char_start, char_end, method, confidence,
+              created_at, updated_at)
+         VALUES
+             (:id, :source_id, :section_id, :owner_kind, :owner_id, 0, :quote, :page,
+              :rects_json, :prefix, :suffix, :char_start, :char_end, :method, :confidence,
+              :created_at, :updated_at)",
+        named_params! {
+            ":id": id,
+            ":source_id": anchor.source_id,
+            ":section_id": anchor.section_id,
+            ":owner_kind": anchor.owner_kind,
+            ":owner_id": anchor.owner_id,
+            ":quote": anchor.quote,
+            ":page": anchor.page,
+            ":rects_json": rects,
+            ":prefix": anchor.prefix,
+            ":suffix": anchor.suffix,
+            ":char_start": anchor.char_start,
+            ":char_end": anchor.char_end,
+            ":method": anchor.method,
+            ":confidence": anchor.confidence,
+            ":created_at": timestamp,
+            ":updated_at": timestamp,
+        },
+    )?;
+
+    get_anchor(connection, &id)?
+        .ok_or_else(|| DbError::Config("the inserted anchor disappeared".to_string()))
+}
+
+/// One anchor by id, or `None` when it no longer exists.
+pub fn get_anchor(connection: &Connection, id: &str) -> Result<Option<AnchorRow>, DbError> {
+    let row = connection
+        .query_row(
+            &format!("SELECT {ANCHOR_COLUMNS} FROM anchors WHERE id = :id"),
+            named_params! { ":id": id },
+            row_from_row,
+        )
+        .optional()?;
+    Ok(row)
+}
+
+/// Deletes one anchor and reports whether a row was removed.
+pub fn delete_anchor(connection: &Connection, id: &str) -> Result<bool, DbError> {
+    let removed = connection.execute(
+        "DELETE FROM anchors WHERE id = :id",
+        named_params! { ":id": id },
+    )?;
+    Ok(removed > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{Db, DB_FILE_NAME};
+    use crate::testing::TempDir;
+    use rusqlite::params;
+
+    fn open(prefix: &str) -> (TempDir, Db) {
+        let temp = TempDir::new(prefix);
+        let db = Db::open(temp.join(DB_FILE_NAME)).expect("the database should open");
+        (temp, db)
+    }
+
+    fn insert_source(db: &Db, id: &str) {
+        db.with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO sources (id, csl_json, cite_key, title)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![id, r#"{"id":"x"}"#, "doe2024", "A paper"],
+            )?;
+            Ok(())
+        })
+        .expect("the source row should insert");
+    }
+
+    fn rects() -> Vec<AnchorRect> {
+        vec![
+            AnchorRect {
+                page: 2,
+                x: 72.0,
+                y: 100.0,
+                w: 220.0,
+                h: 12.0,
+            },
+            AnchorRect {
+                page: 2,
+                x: 72.0,
+                y: 116.0,
+                w: 180.0,
+                h: 12.0,
+            },
+        ]
+    }
+
+    fn anchor_for<'a>(page: Option<i64>, rects: &'a [AnchorRect]) -> NewAnchor<'a> {
+        NewAnchor {
+            source_id: "src-1",
+            section_id: None,
+            owner_kind: "annotation",
+            owner_id: "ann-1",
+            quote: "Routing is stable.",
+            prefix: "we show that ",
+            suffix: " across seeds",
+            page,
+            rects,
+            method: "exact",
+            confidence: 1.0,
+            char_start: Some(10),
+            char_end: Some(28),
+        }
+    }
+
+    #[test]
+    fn inserts_an_anchor_and_round_trips_its_rects() {
+        let (_temp, db) = open("anchors-insert");
+        insert_source(&db, "src-1");
+        let rects = rects();
+
+        let inserted = db
+            .with_connection(|connection| insert_anchor(connection, &anchor_for(Some(2), &rects)))
+            .expect("the anchor should insert");
+
+        assert_eq!(inserted.source_id, "src-1");
+        assert_eq!(inserted.owner_kind, "annotation");
+        assert_eq!(inserted.owner_id, "ann-1");
+        assert_eq!(inserted.page, Some(2));
+        assert_eq!(inserted.rects, rects);
+        assert_eq!(inserted.method, "exact");
+        assert_eq!(inserted.confidence, 1.0);
+        assert_eq!(inserted.char_start, Some(10));
+        assert_eq!(inserted.char_end, Some(28));
+        assert_eq!(inserted.quote_index, 0);
+
+        let fetched = db
+            .with_connection(|connection| get_anchor(connection, &inserted.id))
+            .expect("the anchor should be readable")
+            .expect("the anchor should exist");
+        assert_eq!(fetched, inserted);
+    }
+
+    #[test]
+    fn stores_an_orphan_without_a_page() {
+        let (_temp, db) = open("anchors-orphan");
+        insert_source(&db, "src-1");
+        let empty: Vec<AnchorRect> = Vec::new();
+        let mut orphan = anchor_for(None, &empty);
+        orphan.method = "orphan";
+        orphan.confidence = 0.0;
+        orphan.char_start = None;
+        orphan.char_end = None;
+
+        let inserted = db
+            .with_connection(|connection| insert_anchor(connection, &orphan))
+            .expect("an orphan should insert");
+        assert_eq!(inserted.page, None);
+        assert!(inserted.rects.is_empty());
+    }
+
+    #[test]
+    fn rejects_an_orphan_that_keeps_a_page() {
+        let (_temp, db) = open("anchors-orphan-page");
+        insert_source(&db, "src-1");
+        let empty: Vec<AnchorRect> = Vec::new();
+        let mut orphan = anchor_for(Some(3), &empty);
+        orphan.method = "orphan";
+
+        let outcome = db.with_connection(|connection| insert_anchor(connection, &orphan));
+        assert!(
+            matches!(outcome, Err(DbError::Sqlite(_))),
+            "the CHECK forbids a page on an orphan anchor"
+        );
+    }
+
+    #[test]
+    fn deletes_an_anchor_and_reports_a_missing_id() {
+        let (_temp, db) = open("anchors-delete");
+        insert_source(&db, "src-1");
+        let empty: Vec<AnchorRect> = Vec::new();
+        let inserted = db
+            .with_connection(|connection| insert_anchor(connection, &anchor_for(Some(1), &empty)))
+            .expect("the anchor should insert");
+
+        let removed = db
+            .with_connection(|connection| delete_anchor(connection, &inserted.id))
+            .expect("the delete should run");
+        assert!(removed);
+        assert_eq!(
+            db.with_connection(|connection| get_anchor(connection, &inserted.id))
+                .expect("the read should run"),
+            None
+        );
+        assert!(!db
+            .with_connection(|connection| delete_anchor(connection, &inserted.id))
+            .expect("the second delete should run"));
+    }
+}

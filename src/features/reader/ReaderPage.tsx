@@ -10,9 +10,9 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { ArrowLeftIcon, CheckIcon, QuoteIcon } from '../../components/Icons';
-import { repository } from '../../db/memory';
 import { sampleArticle, sampleArticleText } from '../../db/seed';
 import { buildDocIndex } from '../../lib/anchor/docIndex';
+import { anchorFromSelection } from '../../lib/anchor/fromSelection';
 import { resolveQuote } from '../../lib/anchor/resolve';
 import type { AnchorMatch, DocIndex } from '../../lib/anchor/types';
 import { anchorsForClaim } from '../../lib/brief/coverage';
@@ -32,7 +32,18 @@ import type { BriefPromptSection } from '../../services/llm/prompts';
 import { activeProvider } from '../../services/llm/registry';
 import type { BriefUsage } from '../../services/llm/brief';
 import { backlinksForSource, getNoteRef } from '../../services/noteRefs';
-import type { BacklinkRowRecord, NoteRefRecord } from '../../services/contracts';
+import {
+  createAnnotation,
+  deleteAnnotation,
+  listAnnotations,
+  updateAnnotation,
+} from '../../services/annotations';
+import type {
+  AnnotationColor,
+  AnnotationRecord,
+  BacklinkRowRecord,
+  NoteRefRecord,
+} from '../../services/contracts';
 import { extractPaper } from '../../services/pdf/extract';
 import { densityFromCounts, isLikelyScanned } from '../../services/pdf/diagnostics';
 import { isTauriRuntime } from '../../services/ipc';
@@ -46,7 +57,16 @@ import {
 import type { ExtractionResult } from '../../services/pdf/schema';
 import { PdfToolbar } from './PdfToolbar';
 import { PdfViewer, type PdfViewerHandle } from './PdfViewer';
+import type { TextSelectionSnapshot } from './PageCanvas';
 import { BriefPane, type BriefPaneState, type BriefProviderInfo } from './BriefPane';
+import { AnnotationInspector } from './AnnotationInspector';
+import {
+  annotationCountsBySection,
+  compareAnnotations,
+  isOrphanedAnnotation,
+  undoWindow,
+} from './annotationModel';
+import { SelectionToolbar } from './SelectionToolbar';
 import { effectiveModelLabel } from './briefAckModel';
 import { generateDisabledReason } from './briefPaneModel';
 import { announcementFor, jumpScrollTarget } from './jumpTarget';
@@ -253,6 +273,234 @@ export default function ReaderPage() {
     };
   }, [focusRefId]);
 
+  /* -------------------------------------------------------- annotations */
+
+  const effectiveSourceId = sourceId ?? sampleArticle.sourceId;
+  const [annotations, setAnnotations] = useState<AnnotationRecord[]>([]);
+  const [annotationsLoading, setAnnotationsLoading] = useState(false);
+  const [annotationError, setAnnotationError] = useState<string | null>(null);
+  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
+  const [annotationFilter, setAnnotationFilter] = useState<AnnotationColor | 'all'>('all');
+  const [selection, setSelection] = useState<TextSelectionSnapshot | null>(null);
+  const [selectionBusy, setSelectionBusy] = useState(false);
+  const [selectionError, setSelectionError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{
+    annotation: AnnotationRecord;
+    deletedAt: number;
+  } | null>(null);
+  const [undoRemaining, setUndoRemaining] = useState(0);
+  const pendingDeleteRef = useRef(pendingDelete);
+
+  useEffect(() => {
+    pendingDeleteRef.current = pendingDelete;
+  }, [pendingDelete]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setAnnotationsLoading(true);
+    setAnnotationError(null);
+
+    listAnnotations(effectiveSourceId)
+      .then((rows) => {
+        if (cancelled) return;
+        setAnnotations(rows);
+        setSelectedAnnotationId(null);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setAnnotations([]);
+        setAnnotationError(messageOf(error));
+      })
+      .finally(() => {
+        if (!cancelled) setAnnotationsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveSourceId]);
+
+  const handleTextSelected = useCallback((snapshot: TextSelectionSnapshot) => {
+    setSelection(snapshot);
+    setSelectionError(null);
+  }, []);
+
+  const handleCreateAnnotation = useCallback(
+    async (color: AnnotationColor, kind: 'highlight' | 'note', body?: string) => {
+      if (selection === null) return;
+      const docIndex = pdfState.status === 'ready' ? pdfState.docIndex : null;
+      if (docIndex === null) {
+        setSelectionError('Anchoring a selection needs the extracted text layer for this PDF.');
+        return;
+      }
+
+      const resolved = anchorFromSelection(docIndex, selection.text, {
+        pageHint: selection.page,
+      });
+      if (!resolved.ok) {
+        setSelectionError(resolved.message);
+        return;
+      }
+
+      const anchor = resolved.anchor;
+      setSelectionBusy(true);
+      setSelectionError(null);
+      try {
+        const record = await createAnnotation({
+          sourceId: effectiveSourceId,
+          anchor: {
+            quote: anchor.quote,
+            prefix: anchor.prefix,
+            suffix: anchor.suffix,
+            page: anchor.page,
+            rects: anchor.rects,
+            method: anchor.method === 'orphan' ? 'context' : anchor.method,
+            confidence: anchor.confidence,
+            charStart: anchor.charStart,
+            charEnd: anchor.charEnd,
+          },
+          kind,
+          color,
+          ...(body === undefined ? {} : { body }),
+        });
+        setAnnotations((previous) => [...previous, record].sort(compareAnnotations));
+        setSelectedAnnotationId(record.id);
+        setSelection(null);
+        setSelectionError(null);
+        window.getSelection()?.removeAllRanges();
+        setAnnouncement(`Added a ${color} ${kind} on page ${record.page}.`);
+      } catch (error: unknown) {
+        setSelectionError(messageOf(error));
+      } finally {
+        setSelectionBusy(false);
+      }
+    },
+    [effectiveSourceId, pdfState, selection],
+  );
+
+  const flushPendingDelete = useCallback(
+    async (pending: { annotation: AnnotationRecord; deletedAt: number }) => {
+      try {
+        await deleteAnnotation(pending.annotation.id);
+      } catch (error: unknown) {
+        setAnnotationError(messageOf(error));
+        setAnnotations((previous) =>
+          previous.some((annotation) => annotation.id === pending.annotation.id)
+            ? previous
+            : [...previous, pending.annotation].sort(compareAnnotations),
+        );
+      }
+    },
+    [],
+  );
+
+  const handleDeleteAnnotation = useCallback(
+    (annotation: AnnotationRecord) => {
+      setAnnotations((previous) => previous.filter((row) => row.id !== annotation.id));
+      setSelectedAnnotationId((previous) => (previous === annotation.id ? null : previous));
+      setPendingDelete((previous) => {
+        if (previous !== null) void flushPendingDelete(previous);
+        return { annotation, deletedAt: Date.now() };
+      });
+    },
+    [flushPendingDelete],
+  );
+
+  const handleUndoDelete = useCallback(() => {
+    if (pendingDelete === null) return;
+    const restored = pendingDelete.annotation;
+    setPendingDelete(null);
+    setAnnotations((previous) =>
+      previous.some((annotation) => annotation.id === restored.id)
+        ? previous
+        : [...previous, restored].sort(compareAnnotations),
+    );
+    setAnnouncement('Annotation delete undone.');
+  }, [pendingDelete]);
+
+  useEffect(() => {
+    if (pendingDelete === null) return undefined;
+
+    const tick = (): void => {
+      const windowState = undoWindow(Date.now(), pendingDelete.deletedAt);
+      setUndoRemaining(windowState.remainingMs);
+      if (!windowState.expired) return;
+      setPendingDelete(null);
+      void flushPendingDelete(pendingDelete);
+    };
+    tick();
+    const timer = window.setInterval(tick, 200);
+    return () => window.clearInterval(timer);
+  }, [flushPendingDelete, pendingDelete]);
+
+  // Leaving the reader commits a delete the user had not undone.
+  useEffect(
+    () => () => {
+      const pending = pendingDeleteRef.current;
+      if (pending !== null) {
+        void deleteAnnotation(pending.annotation.id).catch(() => {
+          // Best effort: the row stays for the next list, and purge can retry.
+        });
+      }
+    },
+    [],
+  );
+
+  const handleUpdateAnnotation = useCallback(
+    (id: string, patch: { color?: AnnotationColor; body?: string }) => {
+      void updateAnnotation({ id, ...patch })
+        .then((updated) =>
+          setAnnotations((previous) =>
+            previous.map((annotation) => (annotation.id === updated.id ? updated : annotation)),
+          ),
+        )
+        .catch((error: unknown) => setAnnotationError(messageOf(error)));
+    },
+    [],
+  );
+
+  const handleAnnotationSelect = useCallback(
+    (annotation: AnnotationRecord) => {
+      setSelectedAnnotationId(annotation.id);
+      const rects = annotation.anchor?.rects ?? annotation.rects;
+      const rect = rects[0];
+      const page = annotation.anchor?.page ?? annotation.page;
+      if (rect === undefined) {
+        setAnnouncement(`Annotation on page ${page} has no rectangles to jump to.`);
+        return;
+      }
+
+      const pageHeight =
+        pdfState.status === 'ready'
+          ? (pdfState.extraction?.layout.pages[page - 1]?.height ?? 0)
+          : 0;
+      const yFraction = pageHeight > 0 ? Math.min(1, Math.max(0, rect.y / pageHeight)) : 0;
+      viewerRef.current?.scrollToLocation({ page, yFraction });
+      setPulseKey((key) => key + 1);
+      setAnnouncement(`Jumped to page ${page}.`);
+    },
+    [pdfState],
+  );
+
+  const handleLocateManually = useCallback((annotation: AnnotationRecord) => {
+    setSelectedAnnotationId(annotation.id);
+    setAnnouncement(
+      `Annotation on page ${annotation.page} could not be located; find it on that page.`,
+    );
+  }, []);
+
+  const annotationPaints = useMemo(
+    () =>
+      annotations
+        .filter((annotation) => !isOrphanedAnnotation(annotation))
+        .map((annotation) => ({
+          id: annotation.id,
+          color: annotation.color,
+          rects: annotation.anchor?.rects ?? annotation.rects,
+        })),
+    [annotations],
+  );
+
   /* ------------------------------------------------------------ brief state */
 
   const [briefState, setBriefState] = useState<BriefState>({ status: 'empty' });
@@ -370,7 +618,6 @@ export default function ReaderPage() {
   );
   const [activeId, setActiveId] = useState<string | null>(() => entries[0]?.claim.id ?? null);
   const activeEntry = entries.find((entry) => entry.claim.id === activeId) ?? null;
-  const annotations = useMemo(() => repository.listAnnotations(sampleArticle.sourceId), []);
   const grounded = entries.filter((entry) => entry.resolved !== null).length;
 
   useEffect(() => {
@@ -747,6 +994,11 @@ export default function ReaderPage() {
     [pdfState],
   );
 
+  const annotationCounts = useMemo(
+    () => annotationCountsBySection(railSections, annotations),
+    [annotations, railSections],
+  );
+
   const [stubSectionId, setStubSectionId] = useState<string | null>(STUB_RAIL[0]?.id ?? null);
 
   const stubSectionStarts = useMemo(() => {
@@ -861,6 +1113,13 @@ export default function ReaderPage() {
         return;
       }
 
+      if (event.key === 'Escape' && selection !== null) {
+        event.preventDefault();
+        setSelection(null);
+        setSelectionError(null);
+        return;
+      }
+
       if (event.key === 'Escape') {
         if (restoreJump()) {
           event.preventDefault();
@@ -908,7 +1167,7 @@ export default function ReaderPage() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeId, briefOpen, entries, pdfState.status, restoreJump]);
+  }, [activeId, briefOpen, entries, pdfState.status, restoreJump, selection]);
 
   const handleDocumentKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -971,6 +1230,21 @@ export default function ReaderPage() {
               : STUB.index.layout.pageCount
           }
           annotationCount={annotations.length}
+          annotationCounts={annotationCounts}
+          annotationPanel={
+            <AnnotationInspector
+              annotations={annotations}
+              selectedId={selectedAnnotationId}
+              filterColor={annotationFilter}
+              loading={annotationsLoading}
+              error={annotationError}
+              onFilterColor={setAnnotationFilter}
+              onSelect={handleAnnotationSelect}
+              onUpdate={handleUpdateAnnotation}
+              onDelete={handleDeleteAnnotation}
+              onLocateManually={handleLocateManually}
+            />
+          }
           readingStatus={readingStatus}
           backlinkCount={backlinkRows.length}
           onSelect={handleSectionSelect}
@@ -1111,12 +1385,12 @@ export default function ReaderPage() {
                     {annotations.map((annotation) => (
                       <div className="annotation" key={annotation.id}>
                         <p className="annotation__quote">
-                          “{truncateWords(annotation.anchor.quote, 18)}”
+                          “{truncateWords(annotation.anchor?.quote ?? '', 18)}”
                         </p>
-                        <p className="annotation__comment">{annotation.comment}</p>
+                        <p className="annotation__comment">{annotation.bodyMd ?? ''}</p>
                         <p className="annotation__meta">
-                          p. {annotation.anchor.page} · {annotation.anchor.method} ·{' '}
-                          {Math.round(annotation.anchor.confidence * 100)}%
+                          p. {annotation.page} · {annotation.anchor?.method ?? 'orphan'} ·{' '}
+                          {Math.round((annotation.anchor?.confidence ?? 0) * 100)}%
                         </p>
                       </div>
                     ))}
@@ -1226,6 +1500,19 @@ export default function ReaderPage() {
         />
 
         <section className="reader-doc" aria-label="Document">
+          {selection === null ? null : (
+            <SelectionToolbar
+              rect={selection.rect}
+              busy={selectionBusy}
+              error={selectionError}
+              onHighlight={(color) => void handleCreateAnnotation(color, 'highlight')}
+              onNote={(body) => void handleCreateAnnotation('yellow', 'note', body)}
+              onDismiss={() => {
+                setSelection(null);
+                setSelectionError(null);
+              }}
+            />
+          )}
           {focusRefId !== null ? (
             <div className="library-notice" role="status" style={{ margin: '8px 12px 0' }}>
               <strong>Passage pending resolution.</strong>{' '}
@@ -1248,6 +1535,8 @@ export default function ReaderPage() {
               doc={pdfState.doc}
               pageSizes={pageSizes}
               anchor={highlightAnchor}
+              annotations={annotationPaints}
+              onTextSelected={handleTextSelected}
               pulseKey={pulseKey > 0 ? pulseKey : undefined}
               initialPage={initialPage}
               memoryKey={`researchSpace.reader.scroll.${sourceId ?? pdfState.fileName}`}
@@ -1316,6 +1605,34 @@ export default function ReaderPage() {
           )}
         </section>
       </div>
+
+      {pendingDelete === null ? null : (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            left: '50%',
+            bottom: 18,
+            zIndex: 50,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: '8px 12px',
+            border: '1px solid var(--line-strong)',
+            borderRadius: 'var(--radius-md)',
+            background: 'var(--panel)',
+            boxShadow: 'var(--shadow-card)',
+            transform: 'translateX(-50%)',
+            fontSize: 12,
+          }}
+        >
+          <span>Annotation deleted · {Math.max(1, Math.ceil(undoRemaining / 1000))}s to undo</span>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={handleUndoDelete}>
+            Undo
+          </button>
+        </div>
+      )}
     </div>
   );
 }

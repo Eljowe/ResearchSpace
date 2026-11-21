@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { ReadingStatus } from './readingStatus';
 import { sectionGlyph, sectionIndent, type RailSection } from './sectionRailModel';
 
@@ -6,6 +7,10 @@ export interface SectionRailProps {
   currentId: string | null;
   pageCount: number;
   annotationCount: number;
+  /** Annotation count per section id, from `annotationCountsBySection`. */
+  annotationCounts?: Readonly<Record<string, number>> | undefined;
+  /** The annotation inspector, mounted below the section list. */
+  annotationPanel?: ReactNode | undefined;
   readingStatus: ReadingStatus;
   backlinkCount: number;
   onSelect: (section: RailSection) => void;
@@ -22,6 +27,8 @@ export function SectionRail({
   currentId,
   pageCount,
   annotationCount,
+  annotationCounts,
+  annotationPanel,
   readingStatus,
   backlinkCount,
   onSelect,
@@ -43,6 +50,7 @@ export function SectionRail({
           <nav aria-label="Document sections">
             {sections.map((section) => {
               const active = section.id === currentId;
+              const count = annotationCounts?.[section.id] ?? 0;
               return (
                 <button
                   key={section.id}
@@ -50,7 +58,9 @@ export function SectionRail({
                   className={active ? 'section-item section-item--active' : 'section-item'}
                   style={{ paddingLeft: 10 + sectionIndent(section.level) }}
                   aria-current={active ? 'location' : undefined}
-                  aria-label={`${section.title}, page ${section.page}`}
+                  aria-label={`${section.title}, page ${section.page}${
+                    count > 0 ? `, ${count} ${count === 1 ? 'annotation' : 'annotations'}` : ''
+                  }`}
                   title={`${section.title} — page ${section.page}`}
                   onClick={() => onSelect(section)}
                 >
@@ -58,6 +68,25 @@ export function SectionRail({
                     {sectionGlyph(section.kind)}
                   </span>
                   <span className="section-item__label">{section.title}</span>
+                  {count > 0 ? (
+                    <span
+                      className="section-item__badge mono"
+                      aria-hidden="true"
+                      style={{
+                        flex: '0 0 auto',
+                        minWidth: 14,
+                        padding: '0 4px',
+                        borderRadius: 7,
+                        background: 'var(--accent-soft)',
+                        color: 'var(--accent-strong)',
+                        fontSize: 9,
+                        lineHeight: '14px',
+                        textAlign: 'center',
+                      }}
+                    >
+                      {count}
+                    </span>
+                  ) : null}
                   <span className="section-item__page mono">{section.page}</span>
                 </button>
               );
@@ -65,6 +94,8 @@ export function SectionRail({
           </nav>
         )}
       </div>
+
+      {annotationPanel ?? null}
 
       <div className="reader-rail__footer">
         <span>{pageCount} pages</span>

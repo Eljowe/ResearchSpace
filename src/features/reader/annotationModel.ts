@@ -1,0 +1,195 @@
+/**
+ * Pure model behind the reader's annotation layer, rail inspector and undo
+ * toast (TASKS M3-01, M3-02).
+ *
+ * Nothing here touches React, the DOM or a service: colours, sort order,
+ * filtering, the 5 s undo rule and section counts stay unit-testable.
+ */
+
+import type { AnnotationColor } from '../../services/contracts';
+
+export interface AnnotationColorSpec {
+  id: AnnotationColor;
+  label: string;
+  /** Translucent fill for the page overlay. */
+  fill: string;
+  /** Outline and swatch border. */
+  outline: string;
+  /** Solid dot used by the rail and the toolbar swatches. */
+  dot: string;
+}
+
+const FALLBACK_COLOR: AnnotationColorSpec = {
+  id: 'yellow',
+  label: 'Yellow',
+  fill: 'rgba(255, 229, 138, 0.3)',
+  outline: 'rgba(255, 229, 138, 0.78)',
+  dot: '#ffe58a',
+};
+
+/** The four highlight colours from UX section 8; purple stays accepted for old rows. */
+export const ANNOTATION_COLORS: readonly AnnotationColorSpec[] = [
+  FALLBACK_COLOR,
+  {
+    id: 'green',
+    label: 'Green',
+    fill: 'rgba(122, 214, 160, 0.3)',
+    outline: 'rgba(122, 214, 160, 0.78)',
+    dot: '#7ad6a0',
+  },
+  {
+    id: 'blue',
+    label: 'Blue',
+    fill: 'rgba(122, 162, 247, 0.3)',
+    outline: 'rgba(122, 162, 247, 0.78)',
+    dot: '#7aa2f7',
+  },
+  {
+    id: 'pink',
+    label: 'Pink',
+    fill: 'rgba(244, 154, 190, 0.3)',
+    outline: 'rgba(244, 154, 190, 0.78)',
+    dot: '#f49abe',
+  },
+  {
+    id: 'purple',
+    label: 'Purple',
+    fill: 'rgba(190, 157, 255, 0.3)',
+    outline: 'rgba(190, 157, 255, 0.78)',
+    dot: '#be9dff',
+  },
+];
+
+export function annotationColorSpec(color: AnnotationColor): AnnotationColorSpec {
+  return ANNOTATION_COLORS.find((spec) => spec.id === color) ?? FALLBACK_COLOR;
+}
+
+/** The 5 s undo window that follows a deferred annotation delete. */
+export const UNDO_WINDOW_MS = 5000;
+
+export interface AnnotationRectSummary {
+  page: number;
+  y: number;
+}
+
+/**
+ * The fields the model needs from an `AnnotationRecord`; the service record is
+ * structurally assignable, and tests can build the minimum.
+ */
+export interface AnnotationSummary {
+  id: string;
+  page: number;
+  color: AnnotationColor;
+  createdAt: string;
+  rects: readonly AnnotationRectSummary[];
+  anchor: { method: string; rects: readonly AnnotationRectSummary[] } | null;
+}
+
+function rectsFor(annotation: AnnotationSummary): readonly AnnotationRectSummary[] {
+  if (annotation.anchor !== null && annotation.anchor.rects.length > 0) {
+    return annotation.anchor.rects;
+  }
+  return annotation.rects;
+}
+
+/**
+ * Sort key: page, then the top of the first rectangle (so a rail reads down the
+ * page), then creation time as a stable tie-break. An anchor without rects sorts
+ * to the end of its page instead of vanishing.
+ */
+export function annotationSortKey(
+  annotation: AnnotationSummary,
+): readonly [page: number, y: number, createdAt: string] {
+  const rects = rectsFor(annotation);
+  let y = Number.POSITIVE_INFINITY;
+  for (const rect of rects) {
+    if (rect.y < y) y = rect.y;
+  }
+  return [annotation.page, y, annotation.createdAt];
+}
+
+function compareTuple(
+  a: readonly [number, number, string],
+  b: readonly [number, number, string],
+): number {
+  if (a[0] !== b[0]) return a[0] - b[0];
+  if (a[1] !== b[1]) return a[1] - b[1];
+  return a[2].localeCompare(b[2]);
+}
+
+/** Page-then-position order shared by the rail, the inspector and the service. */
+export function compareAnnotations(a: AnnotationSummary, b: AnnotationSummary): number {
+  return compareTuple(annotationSortKey(a), annotationSortKey(b));
+}
+
+/** `all` keeps every annotation; otherwise only the chosen colour. */
+export function filterByColor<T extends { color: AnnotationColor }>(
+  annotations: readonly T[],
+  color: AnnotationColor | 'all',
+): T[] {
+  if (color === 'all') return [...annotations];
+  return annotations.filter((annotation) => annotation.color === color);
+}
+
+export interface UndoWindow {
+  remainingMs: number;
+  expired: boolean;
+  /** 0 at the delete, 1 when the window closes. */
+  progress: number;
+}
+
+/** The 5 s undo rule as pure arithmetic so the toast can tick without timers. */
+export function undoWindow(now: number, deletedAt: number): UndoWindow {
+  const elapsed = Math.max(0, now - deletedAt);
+  const remainingMs = Math.max(0, UNDO_WINDOW_MS - elapsed);
+  return {
+    remainingMs,
+    expired: remainingMs === 0,
+    progress: Math.min(1, elapsed / UNDO_WINDOW_MS),
+  };
+}
+
+/**
+ * An annotation the reader cannot jump to: its anchor was removed, the resolver
+ * stored it as `orphan`, or the resolver produced no rectangles.
+ */
+export function isOrphanedAnnotation(annotation: Pick<AnnotationSummary, 'anchor'>): boolean {
+  if (annotation.anchor === null) return true;
+  return annotation.anchor.method === 'orphan' || annotation.anchor.rects.length === 0;
+}
+
+/** First words of a quote or note body, for the inspector row. */
+export function excerpt(text: string | null | undefined, maxWords = 9): string {
+  const words = (text ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 0);
+  if (words.length === 0) return '';
+  const head = words.slice(0, Math.max(1, maxWords)).join(' ');
+  return words.length > maxWords ? `${head}…` : head;
+}
+
+/**
+ * How many annotations fall under each section, attributing a page to the last
+ * section that starts at or before it. Annotations before the first section
+ * count toward the first section so the footer total still adds up.
+ */
+export function annotationCountsBySection(
+  sections: readonly { id: string; page: number }[],
+  annotations: readonly { page: number }[],
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  const first = sections[0];
+  if (first === undefined) return counts;
+
+  for (const annotation of annotations) {
+    let owner = first.id;
+    for (const section of sections) {
+      if (section.page > annotation.page) break;
+      owner = section.id;
+    }
+    counts[owner] = (counts[owner] ?? 0) + 1;
+  }
+
+  return counts;
+}

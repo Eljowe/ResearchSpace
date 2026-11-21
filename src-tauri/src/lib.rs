@@ -46,6 +46,10 @@ pub fn run() {
         })
         // Additional plugins (keychain, updater, ...) are registered here.
         .invoke_handler(tauri::generate_handler![
+            commands::annotations::annotation_create,
+            commands::annotations::annotation_delete,
+            commands::annotations::annotation_update,
+            commands::annotations::annotations_list,
             commands::app::app_info,
             commands::backup::backup_create,
             commands::backup::backup_list,

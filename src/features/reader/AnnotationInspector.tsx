@@ -1,0 +1,295 @@
+import { useEffect, useState } from 'react';
+import type { AnnotationColor, AnnotationRecord } from '../../services/contracts';
+import {
+  ANNOTATION_COLORS,
+  annotationColorSpec,
+  compareAnnotations,
+  excerpt,
+  filterByColor,
+  isOrphanedAnnotation,
+} from './annotationModel';
+
+export interface AnnotationInspectorProps {
+  annotations: readonly AnnotationRecord[];
+  selectedId: string | null;
+  filterColor: AnnotationColor | 'all';
+  loading?: boolean;
+  error?: string | null;
+  onFilterColor: (color: AnnotationColor | 'all') => void;
+  onSelect: (annotation: AnnotationRecord) => void;
+  onUpdate: (id: string, patch: { color?: AnnotationColor; body?: string }) => void;
+  onDelete: (annotation: AnnotationRecord) => void;
+  onLocateManually: (annotation: AnnotationRecord) => void;
+}
+
+const FILTERS: readonly (AnnotationColor | 'all')[] = ['all', 'yellow', 'green', 'blue', 'pink'];
+
+/**
+ * Annotation list mounted under the section rail (UX section 5.1, TASKS M3-02).
+ *
+ * Rows are buttons labelled with page and quote so the keyboard reaches every
+ * annotation. Clicking a row jumps to its rectangles; an orphan (anchor missing,
+ * method `orphan`, or no rects) instead offers the honest "Locate manually" hint.
+ * The selected row opens an inline editor for colour and Markdown body, plus the
+ * Delete action that the reader turns into its 5 s undo toast.
+ */
+export function AnnotationInspector({
+  annotations,
+  selectedId,
+  filterColor,
+  loading = false,
+  error = null,
+  onFilterColor,
+  onSelect,
+  onUpdate,
+  onDelete,
+  onLocateManually,
+}: AnnotationInspectorProps) {
+  const selected = annotations.find((annotation) => annotation.id === selectedId) ?? null;
+  const [draft, setDraft] = useState('');
+
+  useEffect(() => {
+    setDraft(selected?.bodyMd ?? '');
+  }, [selected?.id, selected?.bodyMd]);
+
+  const visible = filterByColor(annotations, filterColor).sort(compareAnnotations);
+
+  return (
+    <section
+      aria-label="Annotations"
+      style={{
+        borderTop: '1px solid var(--line)',
+        display: 'grid',
+        gap: 8,
+        padding: '8px 10px 10px',
+        maxHeight: 340,
+        overflowY: 'auto',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+        <span className="eyebrow">Annotations</span>
+        <span className="reader-rail__mark mono" style={{ display: 'inline', fontSize: 10 }}>
+          {annotations.length}
+        </span>
+      </div>
+
+      <div
+        role="group"
+        aria-label="Filter annotations by colour"
+        style={{ display: 'flex', gap: 4 }}
+      >
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          aria-pressed={filterColor === 'all'}
+          onClick={() => onFilterColor('all')}
+          style={{ padding: '2px 8px', fontSize: 10.5 }}
+        >
+          All
+        </button>
+        {FILTERS.filter((color): color is AnnotationColor => color !== 'all').map((color) => {
+          const spec = annotationColorSpec(color);
+          return (
+            <button
+              key={color}
+              type="button"
+              className="btn btn--ghost btn--sm"
+              aria-label={`Filter ${spec.label.toLowerCase()} annotations`}
+              aria-pressed={filterColor === color}
+              title={`${spec.label} annotations`}
+              onClick={() => onFilterColor(color)}
+              style={{
+                width: 20,
+                height: 20,
+                padding: 0,
+                borderRadius: '50%',
+                border: `1px solid ${spec.outline}`,
+                background: spec.dot,
+                opacity: filterColor === 'all' || filterColor === color ? 1 : 0.5,
+              }}
+            />
+          );
+        })}
+      </div>
+
+      {error !== null ? (
+        <p className="field__hint" role="alert" style={{ color: 'var(--danger)', margin: 0 }}>
+          {error}
+        </p>
+      ) : null}
+
+      {loading ? (
+        <p className="field__hint" role="status" style={{ margin: 0 }}>
+          Loading annotations…
+        </p>
+      ) : visible.length === 0 ? (
+        <p className="reader-rail__empty">
+          {annotations.length === 0
+            ? 'No annotations yet. Select text in the document to highlight it.'
+            : 'No annotations in this colour.'}
+        </p>
+      ) : (
+        <div role="list" style={{ display: 'grid', gap: 4 }}>
+          {visible.map((annotation) => {
+            const spec = annotationColorSpec(annotation.color);
+            const orphaned = isOrphanedAnnotation(annotation);
+            const quote = annotation.anchor?.quote ?? '';
+            const label = `Highlight, page ${annotation.page}: "${excerpt(quote, 12)}"`;
+            const active = annotation.id === selectedId;
+
+            return (
+              <button
+                key={annotation.id}
+                type="button"
+                role="listitem"
+                className={active ? 'section-item section-item--active' : 'section-item'}
+                aria-label={orphaned ? `${label}. Locate manually.` : label}
+                aria-current={active ? 'true' : undefined}
+                onClick={() => (orphaned ? onLocateManually(annotation) : onSelect(annotation))}
+                style={{
+                  alignItems: 'flex-start',
+                  flexDirection: 'column',
+                  gap: 2,
+                  padding: '5px 7px',
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 5, width: '100%' }}>
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      flex: '0 0 auto',
+                      width: 8,
+                      height: 8,
+                      borderRadius: '50%',
+                      background: spec.dot,
+                    }}
+                  />
+                  <span className="mono" style={{ color: 'var(--muted-2)', fontSize: 9.5 }}>
+                    p. {annotation.page}
+                  </span>
+                  <span
+                    style={{
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      flex: 1,
+                      minWidth: 0,
+                    }}
+                  >
+                    {excerpt(quote, 8) || excerpt(annotation.bodyMd, 8) || 'Annotation'}
+                  </span>
+                </span>
+                {excerpt(annotation.bodyMd, 12) === '' ? null : (
+                  <span className="field__hint" style={{ margin: 0, textAlign: 'left' }}>
+                    {excerpt(annotation.bodyMd, 12)}
+                  </span>
+                )}
+                {orphaned ? (
+                  <span style={{ color: 'var(--warning)', fontSize: 10 }}>Locate manually</span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {selected === null ? null : (
+        <div
+          role="region"
+          aria-label={`Annotation on page ${selected.page}`}
+          style={{
+            display: 'grid',
+            gap: 6,
+            paddingTop: 8,
+            borderTop: '1px solid var(--line)',
+          }}
+        >
+          <blockquote
+            style={{
+              margin: 0,
+              color: 'var(--muted)',
+              fontStyle: 'italic',
+              fontSize: 10.5,
+              lineHeight: 1.45,
+            }}
+          >
+            “{excerpt(selected.anchor?.quote, 24)}”
+          </blockquote>
+
+          <div role="group" aria-label="Annotation colour" style={{ display: 'flex', gap: 4 }}>
+            {ANNOTATION_COLORS.map((spec) => (
+              <button
+                key={spec.id}
+                type="button"
+                className="btn btn--ghost btn--sm"
+                aria-label={`Set ${spec.label.toLowerCase()}`}
+                aria-pressed={selected.color === spec.id}
+                title={spec.label}
+                onClick={() => onUpdate(selected.id, { color: spec.id })}
+                style={{
+                  width: 20,
+                  height: 20,
+                  padding: 0,
+                  borderRadius: '50%',
+                  border:
+                    selected.color === spec.id
+                      ? '2px solid var(--fg)'
+                      : `1px solid ${spec.outline}`,
+                  background: spec.dot,
+                }}
+              />
+            ))}
+          </div>
+
+          <label htmlFor="annotation-body" className="field__hint">
+            Note body (Markdown)
+          </label>
+          <textarea
+            id="annotation-body"
+            className="field__input"
+            rows={3}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            style={{ resize: 'vertical', minHeight: 56 }}
+          />
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => onDelete(selected)}
+              style={{ color: 'var(--danger)' }}
+            >
+              Delete
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary btn--sm"
+              disabled={draft === (selected.bodyMd ?? '')}
+              onClick={() => onUpdate(selected.id, { body: draft })}
+            >
+              Save
+            </button>
+          </div>
+
+          {isOrphanedAnnotation(selected) ? (
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => onLocateManually(selected)}
+            >
+              Locate manually
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => onSelect(selected)}
+            >
+              Jump to passage
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

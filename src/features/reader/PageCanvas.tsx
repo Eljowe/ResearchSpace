@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AnchorRect, LayoutItem } from '../../lib/anchor/types';
 import {
   buildTextLayerItems,
@@ -6,10 +6,18 @@ import {
   type PdfDocument,
 } from '../../services/pdf/render';
 import { AnchorOverlay } from './AnchorOverlay';
+import { AnnotationLayer, type AnnotationPaint } from './AnnotationLayer';
 
 export interface PageSize {
   width: number;
   height: number;
+}
+
+/** A non-empty text selection inside one page, in viewport coordinates. */
+export interface TextSelectionSnapshot {
+  text: string;
+  page: number;
+  rect: { left: number; top: number; width: number; height: number };
 }
 
 export interface PageCanvasProps {
@@ -23,6 +31,10 @@ export interface PageCanvasProps {
   rects: readonly AnchorRect[];
   /** Increments to replay the highlight pulse on the anchor rects. */
   pulseKey?: number | undefined;
+  /** Persisted annotation highlights belonging to this page. */
+  annotations?: readonly AnnotationPaint[] | undefined;
+  /** Reports a text selection ending inside this page. */
+  onTextSelected?: ((selection: TextSelectionSnapshot) => void) | undefined;
   onMeasured?: (pageNumber: number, dims: PageSize) => void;
 }
 
@@ -47,8 +59,11 @@ export function PageCanvas({
   height,
   rects,
   pulseKey,
+  annotations,
+  onTextSelected,
   onMeasured,
 }: PageCanvasProps) {
+  const pageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [textItems, setTextItems] = useState<LayoutItem[]>([]);
   const [renderError, setRenderError] = useState<string | null>(null);
@@ -101,13 +116,42 @@ export function PageCanvas({
     };
   }, [doc, pageNumber]);
 
+  /**
+   * Report a finished selection only when it ends inside this page. A selection
+   * spanning two pages still reports its full text; the page number is the
+   * resolver's ranking hint, never an acceptance rule.
+   */
+  const handleSelectionEnd = useCallback(() => {
+    if (onTextSelected === undefined) return;
+    const element = pageRef.current;
+    const selection = window.getSelection();
+    if (element === null || selection === null || selection.isCollapsed) return;
+    if (selection.rangeCount === 0) return;
+
+    const text = selection.toString().trim();
+    if (text.length === 0) return;
+
+    const range = selection.getRangeAt(0);
+    if (!element.contains(range.commonAncestorContainer)) return;
+
+    const box = range.getBoundingClientRect();
+    onTextSelected({
+      text,
+      page: pageNumber,
+      rect: { left: box.left, top: box.top, width: box.width, height: box.height },
+    });
+  }, [onTextSelected, pageNumber]);
+
   return (
     <div
+      ref={pageRef}
       className="pdf-page"
       data-page={pageNumber}
       role="region"
       aria-label={`Page ${pageNumber}`}
       style={{ width, height }}
+      onMouseUp={handleSelectionEnd}
+      onKeyUp={handleSelectionEnd}
     >
       <canvas ref={canvasRef} className="pdf-page__canvas" />
 
@@ -132,6 +176,7 @@ export function PageCanvas({
         </div>
       ) : null}
 
+      <AnnotationLayer annotations={annotations ?? []} scale={scale} />
       <AnchorOverlay rects={rects} scale={scale} pulseKey={pulseKey} />
 
       {renderError !== null ? (

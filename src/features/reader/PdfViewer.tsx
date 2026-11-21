@@ -24,7 +24,8 @@ import {
   type ReaderScrollMemory,
 } from '../../lib/readerViewport';
 import type { PdfDocument } from '../../services/pdf/render';
-import { PageCanvas, type PageSize } from './PageCanvas';
+import type { AnnotationPaint } from './AnnotationLayer';
+import { PageCanvas, type PageSize, type TextSelectionSnapshot } from './PageCanvas';
 import { PdfToolbar } from './PdfToolbar';
 
 const PAGE_GAP = 12;
@@ -39,6 +40,10 @@ export interface PdfViewerProps {
   pageSizes?: readonly PageSize[];
   /** Rects to highlight; a claim anchor only needs its rectangles here. */
   anchor?: Pick<AnchorMatch, 'rects'> | null;
+  /** Persisted annotations, grouped per page by this viewer. */
+  annotations?: readonly AnnotationPaint[] | undefined;
+  /** Reports a finished text selection inside a page. */
+  onTextSelected?: ((selection: TextSelectionSnapshot) => void) | undefined;
   /** Increments to replay the highlight pulse on the target rects. */
   pulseKey?: number | undefined;
   /** Deep-link page (`?page=4`); wins over scroll memory. */
@@ -120,7 +125,19 @@ function writeMemory(key: string, memory: ReaderScrollMemory): void {
  * recalculated from the same pure viewport functions used by the unit tests.
  */
 export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer(
-  { doc, pageSizes, anchor, pulseKey, initialPage, memoryKey, status, onOpenFile, onPageChange },
+  {
+    doc,
+    pageSizes,
+    anchor,
+    annotations,
+    onTextSelected,
+    pulseKey,
+    initialPage,
+    memoryKey,
+    status,
+    onOpenFile,
+    onPageChange,
+  },
   ref,
 ) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -446,6 +463,30 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     return map;
   }, [anchor, doc.numPages]);
 
+  /**
+   * Split each annotation's rects onto their pages so a page only receives its
+   * own highlights. Multi-line and multi-page annotations stay one record; only
+   * the painted slices are per page.
+   */
+  const annotationPaintsByPage = useMemo(() => {
+    const map = new Map<number, AnnotationPaint[]>();
+    for (const annotation of annotations ?? []) {
+      const byPage = new Map<number, AnchorRect[]>();
+      for (const rect of annotation.rects) {
+        if (rect.page < 1 || rect.page > doc.numPages) continue;
+        const list = byPage.get(rect.page) ?? [];
+        list.push(rect);
+        byPage.set(rect.page, list);
+      }
+      for (const [page, rects] of byPage) {
+        const list = map.get(page) ?? [];
+        list.push({ id: annotation.id, color: annotation.color, rects });
+        map.set(page, list);
+      }
+    }
+    return map;
+  }, [annotations, doc.numPages]);
+
   return (
     <div className="pdf-viewer">
       <PdfToolbar
@@ -492,7 +533,9 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
                     width={width}
                     height={height}
                     rects={rectsByPage.get(pageNumber) ?? []}
+                    annotations={annotationPaintsByPage.get(pageNumber) ?? []}
                     pulseKey={pulseKey}
+                    onTextSelected={onTextSelected}
                     onMeasured={handleMeasured}
                   />
                 ) : (

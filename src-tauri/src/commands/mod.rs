@@ -3,6 +3,7 @@
 //! A handler validates its arguments, calls a module below the command layer,
 //! and maps failures to `CommandError`. Long work is enqueued as a job instead.
 
+pub mod annotations;
 pub mod app;
 pub mod backup;
 pub mod collections;
@@ -19,6 +20,10 @@ pub mod sources;
 pub mod store;
 pub mod tags;
 
+pub use annotations::{
+    annotation_create, annotation_delete, annotation_update, annotations_list, AnnotationResult,
+    AnnotationsListResult,
+};
 pub use app::{app_info, AppInfo};
 pub use backup::{backup_create, backup_list, backup_restore};
 pub use collections::{

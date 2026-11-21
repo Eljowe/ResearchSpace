@@ -565,6 +565,174 @@ export const notesDeleteResultSchema = z.object({ id: z.string().min(1) });
 export type NotesDeleteResult = z.infer<typeof notesDeleteResultSchema>;
 
 /**
+ * Annotation contracts (TASKS M3-01, M3-02); mirror `AnnotationRow` and
+ * `AnchorRow` in `src-tauri/src/db/{annotations,anchors}.rs` and the argument
+ * checks in `src-tauri/src/commands/annotations.rs`.
+ *
+ * The annotation owns its rendered rectangles (the user-selected truth) and the
+ * anchor owns the quote, page and method. `anchor` is null only for a row whose
+ * anchor was removed; `isOrphanedAnnotation` in
+ * `src/features/reader/annotationModel.ts` also flags an `orphan` method or an
+ * anchor with no rects.
+ */
+
+export const ANNOTATION_COLORS = ['yellow', 'green', 'blue', 'pink', 'purple'] as const;
+
+export const annotationColorSchema = z.enum(ANNOTATION_COLORS);
+
+export type AnnotationColor = z.infer<typeof annotationColorSchema>;
+
+export const ANNOTATION_KINDS = ['highlight', 'underline', 'strike', 'note'] as const;
+
+export const annotationKindSchema = z.enum(ANNOTATION_KINDS);
+
+export type AnnotationKind = z.infer<typeof annotationKindSchema>;
+
+export const ANCHOR_METHODS = ['exact', 'fuzzy', 'context', 'orphan'] as const;
+
+export const anchorMethodSchema = z.enum(ANCHOR_METHODS);
+
+export type AnchorMethodRecord = z.infer<typeof anchorMethodSchema>;
+
+export const ANCHOR_OWNER_KINDS = ['brief_claim', 'note_ref', 'annotation'] as const;
+
+export const anchorOwnerKindSchema = z.enum(ANCHOR_OWNER_KINDS);
+
+export type AnchorOwnerKind = z.infer<typeof anchorOwnerKindSchema>;
+
+/** Longest accepted annotation quote; mirrors the DDL CHECK on `anchors.quote`. */
+export const ANNOTATION_QUOTE_MAX_LENGTH = 400;
+
+/** Longest accepted annotation body; mirrors `ANNOTATION_BODY_MAX_LENGTH` in Rust. */
+export const ANNOTATION_BODY_MAX_LENGTH = 10_000;
+
+/** Hard cap on rectangles per anchor; mirrors `ANCHOR_RECTS_MAX` in Rust. */
+export const ANCHOR_RECTS_MAX = 2_000;
+
+export const anchorRectSchema = z.object({
+  page: z.number().int().min(1),
+  x: z.number().finite(),
+  y: z.number().finite(),
+  w: z.number().finite().nonnegative(),
+  h: z.number().finite().nonnegative(),
+});
+
+export type AnchorRectRecord = z.infer<typeof anchorRectSchema>;
+
+/** One stored anchor, parsed from `rects_json` by Rust. */
+export const anchorRecordSchema = z.object({
+  id: z.string().min(1),
+  sourceId: z.string().min(1),
+  sectionId: z.string().min(1).nullable(),
+  ownerKind: anchorOwnerKindSchema,
+  ownerId: z.string().min(1),
+  quoteIndex: z.number().int().min(0),
+  quote: z.string().max(ANNOTATION_QUOTE_MAX_LENGTH),
+  page: z.number().int().min(1).nullable(),
+  rects: z.array(anchorRectSchema),
+  prefix: z.string(),
+  suffix: z.string(),
+  charStart: z.number().int().min(0).nullable(),
+  charEnd: z.number().int().min(0).nullable(),
+  method: anchorMethodSchema,
+  confidence: z.number().finite().min(0).max(1),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+  orphanedAt: z.string().min(1).nullable(),
+});
+
+export type AnchorRecord = z.infer<typeof anchorRecordSchema>;
+
+/**
+ * Anchor payload for `annotation_create`: the resolved quote plus its rects.
+ * An orphan has no page and no rects, so it can never be created from a
+ * selection; only the resolver's three locating methods are accepted here.
+ */
+export const anchorSelectionSchema = z
+  .object({
+    quote: z.string().trim().min(1).max(ANNOTATION_QUOTE_MAX_LENGTH),
+    prefix: z.string().max(400),
+    suffix: z.string().max(400),
+    page: z.number().int().min(1),
+    rects: z.array(anchorRectSchema).max(ANCHOR_RECTS_MAX),
+    method: z.enum(['exact', 'fuzzy', 'context']),
+    confidence: z.number().finite().min(0).max(1),
+    charStart: z.number().int().min(0),
+    charEnd: z.number().int().min(0),
+  })
+  .refine((anchor) => anchor.charEnd > anchor.charStart, {
+    message: 'The anchor range must be non-empty.',
+    path: ['charEnd'],
+  });
+
+export type AnchorSelection = z.infer<typeof anchorSelectionSchema>;
+
+export const annotationRecordSchema = z.object({
+  id: z.string().min(1),
+  sourceId: z.string().min(1),
+  anchorId: z.string().min(1).nullable(),
+  kind: annotationKindSchema,
+  color: annotationColorSchema,
+  page: z.number().int().min(1),
+  rects: z.array(anchorRectSchema),
+  bodyMd: z.string().max(ANNOTATION_BODY_MAX_LENGTH).nullable(),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+  anchor: anchorRecordSchema.nullable(),
+});
+
+export type AnnotationRecord = z.infer<typeof annotationRecordSchema>;
+
+/** `annotations_list` payload. */
+export const annotationsListPayloadSchema = z.object({
+  sourceId: z.string().trim().min(1),
+});
+
+export type AnnotationsListPayload = z.infer<typeof annotationsListPayloadSchema>;
+
+/** `annotations_list` response, ordered by page then position. */
+export const annotationsListResultSchema = z.object({
+  annotations: z.array(annotationRecordSchema),
+});
+
+export type AnnotationsListResult = z.infer<typeof annotationsListResultSchema>;
+
+/** `annotation_create` payload: one resolved anchor plus the highlight style. */
+export const annotationCreatePayloadSchema = z.object({
+  sourceId: z.string().trim().min(1),
+  anchor: anchorSelectionSchema,
+  kind: annotationKindSchema,
+  color: annotationColorSchema,
+  body: z.string().max(ANNOTATION_BODY_MAX_LENGTH).optional(),
+});
+
+export type AnnotationCreatePayload = z.infer<typeof annotationCreatePayloadSchema>;
+
+/** `annotation_create` / `annotation_update` response. */
+export const annotationResultSchema = z.object({ annotation: annotationRecordSchema });
+
+export type AnnotationResult = z.infer<typeof annotationResultSchema>;
+
+/** `annotation_update` payload: omitted fields keep their stored value. */
+export const annotationUpdatePayloadSchema = z.object({
+  id: z.string().trim().min(1),
+  color: annotationColorSchema.optional(),
+  body: z.string().max(ANNOTATION_BODY_MAX_LENGTH).optional(),
+});
+
+export type AnnotationUpdatePayload = z.infer<typeof annotationUpdatePayloadSchema>;
+
+/** `annotation_delete` payload; the delete is hard, the UI defers it for undo. */
+export const annotationDeletePayloadSchema = z.object({ id: z.string().trim().min(1) });
+
+export type AnnotationDeletePayload = z.infer<typeof annotationDeletePayloadSchema>;
+
+/** `annotation_delete` response: the id that was removed. */
+export const annotationDeleteResultSchema = z.object({ id: z.string().min(1) });
+
+export type AnnotationDeleteResult = z.infer<typeof annotationDeleteResultSchema>;
+
+/**
  * Note reference and backlink contracts (TASKS M3-05, M3-06, M3-08); mirror
  * `NoteRefRow` in `src-tauri/src/db/note_refs.rs`, `BacklinkRow` in
  * `src-tauri/src/db/backlinks.rs`, and the argument checks in
@@ -933,6 +1101,10 @@ export const commandResultSchemas = {
   notes_create: notesCreateResultSchema,
   notes_update: notesUpdateResultSchema,
   notes_delete: notesDeleteResultSchema,
+  annotations_list: annotationsListResultSchema,
+  annotation_create: annotationResultSchema,
+  annotation_update: annotationResultSchema,
+  annotation_delete: annotationDeleteResultSchema,
   note_refs_sync: noteRefsListResultSchema,
   note_refs_list: noteRefsListResultSchema,
   note_refs_get: noteRefResultSchema,
