@@ -101,6 +101,8 @@ Three panes, resizable, widths persisted per window size. Minimum window 1100 px
 +------------+---------------------------------+---------------------------+
 ```
 
+Status: the in-repo Reader page is a stub document that demonstrates the claim-to-highlight interaction over `sampleArticle` (`src/db/seed.ts`); the real PDF viewer arrives with M2-01. The interaction spec below is unaffected by this.
+
 ### 5.1 Rail
 
 - Sections tree from detection, indented by level; current section highlighted from scroll position.

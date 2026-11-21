@@ -303,8 +303,10 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_VALIDATION` | Bad IPC payload | No | Bug; logged |
 | `E_DB` | SQLite failure | Sometimes | Restart, backup |
 | `E_EXPORT` | Renderer/exporter failure | No | Copy metadata manually |
+| `E_NOT_FOUND` | Command or target does not exist; includes an unknown IPC command in browser mode | No | Check the target; a bug if the command should exist |
+| `E_INTERNAL` | Unparseable payload or invariant break; never exposes content | No | Bug; logged locally |
 
-Each error has `{ code, message, details?, retryable }`. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
+Each error has `{ code, message, details?, retryable }`. The command layer implemented today emits only `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, and `E_INTERNAL` (`src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
 
 ## 12. Disk layout
 

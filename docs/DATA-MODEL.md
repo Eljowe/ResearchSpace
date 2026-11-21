@@ -12,6 +12,8 @@ source_fts 1--1 sources; note_fts 1--1 notes
 Anchors use a polymorphic owner (`owner_kind`, `owner_id`) because the same resolved quote can belong to a brief claim, a note reference, or an annotation. `owner_id` is deliberately not a foreign key; referential cleanup happens in the same transaction that deletes the owner, and a weekly `maintenance.purge` job removes strays.
 
 ## 2. DDL
+Schema as implemented in `src-tauri/migrations/0001_init.sql`. This document remains the source of truth; `0001_init.sql` must be regenerated from it, not the reverse.
+
 ```sql
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;

@@ -4,7 +4,7 @@ The anchor layer is the product's load-bearing assumption, so it gets a fixture 
 
 ## 1. Fixture set
 
-Ten open-access papers, chosen for layout variety, not topic. PDFs are downloaded by `npm run fixtures:fetch` into `tests/fixtures/pdfs/` (gitignored); the manifest with URLs and SHA-256 is committed.
+Thirteen open-access papers across five producers (arXiv, PLOS, Frontiers, MDPI, eLife), chosen for layout variety and producer diversity, not topic. E01-E10 are the gate set; E11-E13 (`tier: extra`) extend producer coverage beyond the original ten. PDFs are downloaded by `npm run fixtures:fetch` into `tests/fixtures/pdfs/` (gitignored); the manifest with URLs and SHA-256 is committed.
 
 | ID | Paper | Identifier | Layout / stress |
 |---|---|---|---|
@@ -18,8 +18,13 @@ Ten open-access papers, chosen for layout variety, not topic. PDFs are downloade
 | E08 | Brown et al., Language Models are Few-Shot Learners (2020) | arXiv:2005.14165 | 75 pages, long report, slow tier |
 | E09 | Kingma and Welling, Auto-Encoding Variational Bayes (2014) | arXiv:1312.6114 | Single column, math-heavy |
 | E10 | Mikolov et al., word2vec (2013) | arXiv:1301.3781 | Single column, older Type 1 fonts |
+| E11 | Shipp, Neural Elements for Predictive Coding (2016) | doi:10.3389/fpsyg.2016.01792 | Frontiers template, inline citations; `tier: extra` |
+| E12 | Yeong et al., Sensor and Sensor Fusion Technology in Autonomous Vehicles (2021) | doi:10.3390/s21062140 | MDPI template, long review; `tier: extra` |
+| E13 | Tye et al., Proteotoxicity from aberrant ribosome biogenesis compromises cell fitness (2019) | doi:10.7554/eLife.43002 | eLife template, figure-heavy article; `tier: extra` |
 
-Slow tier: E08 is excluded from the default run (`EVAL_INCLUDE_SLOW=0`) and included before releases. All ten are used for the M0.5 gate; nine for routine runs.
+Producer labels for the extra tier: E11 Frontiers, E12 MDPI, E13 eLife (E05 PLOS is the fourth non-arXiv paper; E01-E04 and E06-E10 are arXiv). The corpus requirement is met: five producers in total and four non-arXiv papers.
+
+Slow tier: E08 is excluded from the default run (`EVAL_INCLUDE_SLOW=0`) and included before releases. All ten gate papers are used for the M0.5 gate; nine for routine runs. The three `tier: extra` papers run through the same harness and are reported on a secondary line; the gate metrics in section 3 stay primary over E01-E10.
 
 Manifest entry:
 
