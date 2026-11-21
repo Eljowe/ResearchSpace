@@ -110,6 +110,9 @@ Runs on the fixture set in `tests/fixtures/manifest.json` (13 papers; see M0.5-0
 | M6-07 | Diagnostics bundle | `src-tauri/src/diagnostics.rs` | Bundle contains versions, schema version, log tail, job errors; automated scan finds no paper text, quotes, notes, or keys | M6-05 |
 | M6-08 | Accessibility audit | `src/features/*`, `tests/e2e/a11y.spec.ts` | axe zero serious on Library, Reader, Notes, Settings; keyboard-only flow import -> brief -> jump -> note; screen-reader pass recorded | M6-05 |
 | M6-09 | Beta checklist and regression run | `docs/BETA.md`, `tests/evals/runs/` | Tier 1 + 2 evals meet thresholds; clean-VM install, restore, and 10-paper scripted run pass; known issues listed with owners | M6-04, M6-08 |
+| M6-10 | Splash window and startup readiness | `src-tauri/tauri.conf.json`, `src-tauri/src/lib.rs`, `src/features/splash/SplashPage.tsx`, `src/services/appReady.ts`, `docs/UX.md` | Splash visible within 500 ms of process start (release build), shows app name, version and a status line (opening database -> migrations -> ready); closes on the frontend `app:ready` event with the main window visible without a white flash; startup failure shows the error code on the splash and exits cleanly; focus lands on the main window after handover; hard 10 s cap falls back to the main window; works under `npm run tauri dev` | M0-01 |
+
+Note: Tauri 2 two-window pattern - a frameless always-on-top splash window shown at setup, the main window hidden until the frontend emits `app:ready` after the DB check.
 
 ## Status
 
