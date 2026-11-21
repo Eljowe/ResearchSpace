@@ -1,0 +1,456 @@
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import type { AnchorMatch, AnchorRect } from '../../lib/anchor/types';
+import {
+  clampScale,
+  decodeScrollMemory,
+  encodeScrollMemory,
+  fitPageScale,
+  fitWidthScale,
+  pageAtScrollTop,
+  pageTopOffsets,
+  topForPage,
+  visiblePageRange,
+  type ReaderScrollMemory,
+} from '../../lib/readerViewport';
+import type { PdfDocument } from '../../services/pdf/render';
+import { PageCanvas, type PageSize } from './PageCanvas';
+import { PdfToolbar } from './PdfToolbar';
+
+const PAGE_GAP = 12;
+const PAGE_MARGIN_Y = 16;
+/** Total horizontal chrome subtracted from the scroll viewport for fit width. */
+const PAGE_H_PADDING = 48;
+const ZOOM_STEP = 0.1;
+
+export interface PdfViewerProps {
+  doc: PdfDocument;
+  /** Page sizes in PDF points, indexed from page 1. Extraction supplies these. */
+  pageSizes?: readonly PageSize[];
+  anchor?: AnchorMatch | null;
+  /** Deep-link page (`?page=4`); wins over scroll memory. */
+  initialPage?: number;
+  /** localStorage key for scroll memory, e.g. `reader.scroll.<sourceId>`. */
+  memoryKey?: string;
+  status?: ReactNode;
+  onOpenFile?: (file: File) => void;
+  onPageChange?: (page: number) => void;
+}
+
+export interface PdfViewerHandle {
+  scrollToLocation(target: { page: number; yFraction?: number }): void;
+  fitWidth(): void;
+  fitPage(): void;
+}
+
+interface PendingInitial {
+  page: number;
+  scrollTop: number;
+  scale: number;
+}
+
+function median(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = sorted.length >> 1;
+  if (sorted.length % 2 === 1) return sorted[middle] ?? 0;
+  return ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+function readMemory(key: string): ReaderScrollMemory | null {
+  try {
+    return decodeScrollMemory(window.localStorage.getItem(key));
+  } catch {
+    return null;
+  }
+}
+
+function writeMemory(key: string, memory: ReaderScrollMemory): void {
+  try {
+    window.localStorage.setItem(key, encodeScrollMemory(memory));
+  } catch {
+    // Persistence is optional; scrolling still works.
+  }
+}
+
+/**
+ * Windowed continuous PDF view.
+ *
+ * Every page keeps a stable slot in the scroll content, but only the visible
+ * window plus one page on each side mounts a `PageCanvas`. Heights come from
+ * the extraction layout; pages rendered before their size is known report it
+ * back into a cache. Scroll offsets, page indicator and zoom memory are
+ * recalculated from the same pure viewport functions used by the unit tests.
+ */
+export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer(
+  { doc, pageSizes, anchor, initialPage, memoryKey, status, onOpenFile, onPageChange },
+  ref,
+) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  const scaleRef = useRef(1);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [measuredSizes, setMeasuredSizes] = useState<Record<number, PageSize>>({});
+
+  const pointSizes = useMemo(() => {
+    return Array.from({ length: doc.numPages }, (_, index) => {
+      return pageSizes?.[index] ?? measuredSizes[index + 1] ?? null;
+    });
+  }, [doc.numPages, pageSizes, measuredSizes]);
+
+  const fallbackSize = useMemo<PageSize>(() => {
+    const known = pointSizes.filter((size): size is PageSize => size !== null);
+    if (known.length === 0) return { width: 612, height: 792 };
+    return {
+      width: median(known.map((size) => size.width)),
+      height: median(known.map((size) => size.height)),
+    };
+  }, [pointSizes]);
+
+  const maxPageWidthPt = useMemo(() => {
+    let widest = fallbackSize.width;
+    for (const size of pointSizes) {
+      if (size !== null && size.width > widest) widest = size.width;
+    }
+    return widest;
+  }, [fallbackSize.width, pointSizes]);
+
+  const maxPageHeightPt = useMemo(() => {
+    let tallest = fallbackSize.height;
+    for (const size of pointSizes) {
+      if (size !== null && size.height > tallest) tallest = size.height;
+    }
+    return tallest;
+  }, [fallbackSize.height, pointSizes]);
+
+  const widths = useMemo(
+    () => pointSizes.map((size) => (size === null ? fallbackSize.width : size.width) * scale),
+    [fallbackSize.width, pointSizes, scale],
+  );
+
+  const heights = useMemo(
+    () => pointSizes.map((size) => (size === null ? fallbackSize.height : size.height) * scale),
+    [fallbackSize.height, pointSizes, scale],
+  );
+
+  const pageTops = useMemo(
+    () => pageTopOffsets(heights, PAGE_GAP).map((top) => top + PAGE_MARGIN_Y),
+    [heights],
+  );
+
+  const contentHeight = useMemo(() => {
+    if (heights.length === 0) return 2 * PAGE_MARGIN_Y;
+    const lastHeight = heights[heights.length - 1] ?? 0;
+    const lastTop = pageTops[pageTops.length - 1] ?? 0;
+    return lastTop + lastHeight + PAGE_MARGIN_Y;
+  }, [heights, pageTops]);
+
+  const pageWindow = useMemo(
+    () =>
+      visiblePageRange({
+        scrollTop,
+        viewportHeight,
+        pageTops,
+        pageHeights: heights,
+        overscan: 1,
+      }),
+    [heights, pageTops, scrollTop, viewportHeight],
+  );
+
+  const currentPage = useMemo(
+    () => Math.min(doc.numPages, Math.max(1, pageAtScrollTop(scrollTop, pageTops))),
+    [doc.numPages, pageTops, scrollTop],
+  );
+
+  const pageTopsRef = useRef(pageTops);
+  const heightsRef = useRef(heights);
+  useEffect(() => {
+    pageTopsRef.current = pageTops;
+    heightsRef.current = heights;
+  }, [heights, pageTops]);
+
+  const initialised = useRef(false);
+  const pendingInitial = useRef<PendingInitial | null>(null);
+  const memoryTimer = useRef<number | undefined>(undefined);
+
+  const setScaleSafe = useCallback((next: number) => {
+    const clamped = clampScale(next);
+    scaleRef.current = clamped;
+    setScale(clamped);
+  }, []);
+
+  const saveMemory = useCallback(() => {
+    if (memoryKey === undefined) return;
+    const element = scrollRef.current;
+    if (element === null) return;
+    writeMemory(memoryKey, {
+      page: pageAtScrollTop(element.scrollTop, pageTopsRef.current),
+      scale: scaleRef.current,
+      scrollTop: element.scrollTop,
+    });
+  }, [memoryKey]);
+
+  const scheduleMemorySave = useCallback(() => {
+    if (memoryKey === undefined) return;
+    if (memoryTimer.current !== undefined) window.clearTimeout(memoryTimer.current);
+    memoryTimer.current = window.setTimeout(() => {
+      memoryTimer.current = undefined;
+      saveMemory();
+    }, 250);
+  }, [memoryKey, saveMemory]);
+
+  const fitWidth = useCallback(() => {
+    const element = scrollRef.current;
+    if (element === null) return;
+    setScaleSafe(fitWidthScale(maxPageWidthPt, element.clientWidth, PAGE_H_PADDING));
+    scheduleMemorySave();
+  }, [maxPageWidthPt, scheduleMemorySave, setScaleSafe]);
+
+  const fitPage = useCallback(() => {
+    const element = scrollRef.current;
+    if (element === null) return;
+    setScaleSafe(
+      fitPageScale(
+        maxPageWidthPt,
+        maxPageHeightPt,
+        element.clientWidth,
+        element.clientHeight,
+        PAGE_H_PADDING,
+      ),
+    );
+    scheduleMemorySave();
+  }, [maxPageHeightPt, maxPageWidthPt, scheduleMemorySave, setScaleSafe]);
+
+  const changeScale = useCallback(
+    (next: number) => {
+      setScaleSafe(next);
+      scheduleMemorySave();
+    },
+    [scheduleMemorySave, setScaleSafe],
+  );
+
+  const scrollToLocation = useCallback(
+    (target: { page: number; yFraction?: number }) => {
+      const element = scrollRef.current;
+      if (element === null) return;
+
+      const page = Math.min(doc.numPages, Math.max(1, Math.floor(target.page)));
+      const pageTop = topForPage(page, pageTopsRef.current);
+      const pageHeight = heightsRef.current[page - 1] ?? 0;
+      const fraction =
+        target.yFraction === undefined ? 0 : Math.min(1, Math.max(0, target.yFraction));
+      const top = Math.max(0, pageTop + fraction * pageHeight - 8);
+
+      element.scrollTo({ top, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    },
+    [doc.numPages],
+  );
+
+  useImperativeHandle(ref, () => ({ scrollToLocation, fitWidth, fitPage }), [
+    fitPage,
+    fitWidth,
+    scrollToLocation,
+  ]);
+
+  const handleMeasured = useCallback((pageNumber: number, dims: PageSize) => {
+    const activeScale = scaleRef.current > 0 ? scaleRef.current : 1;
+    setMeasuredSizes((current) => {
+      if (current[pageNumber] !== undefined) return current;
+      return {
+        ...current,
+        [pageNumber]: { width: dims.width / activeScale, height: dims.height / activeScale },
+      };
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (element === null) return undefined;
+
+    const measure = (): void => {
+      setViewportHeight(element.clientHeight);
+    };
+    measure();
+
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (initialised.current) return;
+    const element = scrollRef.current;
+    if (element === null || element.clientWidth === 0) return;
+
+    initialised.current = true;
+    const memory = memoryKey === undefined ? null : readMemory(memoryKey);
+    const fitted = fitWidthScale(maxPageWidthPt, element.clientWidth, PAGE_H_PADDING);
+
+    if (initialPage !== undefined) {
+      const targetScale = clampScale(memory?.scale ?? fitted);
+      setScaleSafe(targetScale);
+      pendingInitial.current = { page: initialPage, scrollTop: 0, scale: targetScale };
+    } else if (memory !== null) {
+      setScaleSafe(memory.scale);
+      pendingInitial.current = {
+        page: memory.page,
+        scrollTop: memory.scrollTop,
+        scale: memory.scale,
+      };
+    } else {
+      setScaleSafe(fitted);
+    }
+  }, [doc, initialPage, maxPageWidthPt, memoryKey, setScaleSafe]);
+
+  useEffect(() => {
+    const pending = pendingInitial.current;
+    if (pending === null) return;
+    if (Math.abs(scale - pending.scale) > 0.001) return;
+
+    const element = scrollRef.current;
+    if (element === null) return;
+
+    pendingInitial.current = null;
+    element.scrollTop = Math.max(pending.scrollTop, topForPage(pending.page, pageTops));
+    setScrollTop(element.scrollTop);
+  }, [pageTops, scale]);
+
+  useEffect(() => {
+    onPageChange?.(currentPage);
+  }, [currentPage, onPageChange]);
+
+  useEffect(() => {
+    return () => {
+      if (memoryTimer.current !== undefined) {
+        window.clearTimeout(memoryTimer.current);
+        memoryTimer.current = undefined;
+      }
+      saveMemory();
+    };
+  }, [saveMemory]);
+
+  const handleScroll = (): void => {
+    const element = scrollRef.current;
+    if (element === null) return;
+    setScrollTop(element.scrollTop);
+    scheduleMemorySave();
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+    const element = scrollRef.current;
+    if (element === null) return;
+
+    const step = 80;
+    let dx = 0;
+    let dy = 0;
+
+    if (event.key === 'ArrowDown') dy = step;
+    else if (event.key === 'ArrowUp') dy = -step;
+    else if (event.key === 'ArrowLeft') dx = -step;
+    else if (event.key === 'ArrowRight') dx = step;
+    else if (event.key === '0') {
+      event.preventDefault();
+      fitPage();
+      return;
+    } else {
+      return;
+    }
+
+    event.preventDefault();
+    element.scrollBy({ top: dy, left: dx, behavior: 'auto' });
+  };
+
+  const rectsByPage = useMemo(() => {
+    const map = new Map<number, AnchorRect[]>();
+    for (const rect of anchor?.rects ?? []) {
+      if (rect.page < 1 || rect.page > doc.numPages) continue;
+      const list = map.get(rect.page) ?? [];
+      list.push(rect);
+      map.set(rect.page, list);
+    }
+    return map;
+  }, [anchor, doc.numPages]);
+
+  return (
+    <div className="pdf-viewer">
+      <PdfToolbar
+        page={currentPage}
+        pageCount={doc.numPages}
+        scale={scale}
+        status={status}
+        onOpenFile={onOpenFile}
+        onFitWidth={fitWidth}
+        onFitPage={fitPage}
+        onZoomIn={() => changeScale(scale + ZOOM_STEP)}
+        onZoomOut={() => changeScale(scale - ZOOM_STEP)}
+      />
+
+      <div
+        ref={scrollRef}
+        className="pdf-scroll"
+        tabIndex={0}
+        role="document"
+        aria-label="PDF document"
+        onScroll={handleScroll}
+        onKeyDown={handleKeyDown}
+      >
+        <div className="pdf-pages" style={{ height: contentHeight }}>
+          {Array.from({ length: doc.numPages }, (_, index) => {
+            const pageNumber = index + 1;
+            const top = pageTops[index] ?? 0;
+            const width = widths[index] ?? 0;
+            const height = heights[index] ?? 0;
+            const mounted = pageNumber >= pageWindow.first && pageNumber <= pageWindow.last;
+
+            return (
+              <div
+                key={pageNumber}
+                className="pdf-page-slot"
+                data-page-slot={pageNumber}
+                style={{ top, width, height }}
+              >
+                {mounted ? (
+                  <PageCanvas
+                    doc={doc}
+                    pageNumber={pageNumber}
+                    scale={scale}
+                    width={width}
+                    height={height}
+                    rects={rectsByPage.get(pageNumber) ?? []}
+                    onMeasured={handleMeasured}
+                  />
+                ) : (
+                  <span className="pdf-page-slot__placeholder" aria-hidden="true">
+                    {pageNumber}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+});

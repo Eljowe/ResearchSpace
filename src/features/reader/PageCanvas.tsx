@@ -1,0 +1,154 @@
+import { useEffect, useRef, useState } from 'react';
+import type { AnchorRect, LayoutItem } from '../../lib/anchor/types';
+import {
+  buildTextLayerItems,
+  renderPageToCanvas,
+  type PdfDocument,
+} from '../../services/pdf/render';
+import { AnchorOverlay } from './AnchorOverlay';
+
+export interface PageSize {
+  width: number;
+  height: number;
+}
+
+export interface PageCanvasProps {
+  doc: PdfDocument;
+  pageNumber: number;
+  scale: number;
+  /** CSS size of the page box; measured from the extracted page layout. */
+  width: number;
+  height: number;
+  /** Anchor rects belonging to this page. */
+  rects: readonly AnchorRect[];
+  onMeasured?: (pageNumber: number, dims: PageSize) => void;
+}
+
+function pixelRatio(): number {
+  if (typeof window === 'undefined') return 1;
+  return window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+}
+
+/**
+ * One mounted PDF page: canvas, selectable text layer and anchor overlay.
+ *
+ * The parent mounts this only for pages inside the window, so scrolling far
+ * from a page releases its canvas. Render and text extraction are cancelled on
+ * unmount; a failed page keeps its box and offers a retry instead of collapsing
+ * the scroll geometry.
+ */
+export function PageCanvas({
+  doc,
+  pageNumber,
+  scale,
+  width,
+  height,
+  rects,
+  onMeasured,
+}: PageCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [textItems, setTextItems] = useState<LayoutItem[]>([]);
+  const [renderError, setRenderError] = useState<string | null>(null);
+  const [textError, setTextError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    const canvas = canvasRef.current;
+
+    if (canvas === null) return undefined;
+
+    setRenderError(null);
+    renderPageToCanvas(doc, pageNumber, canvas, scale, {
+      signal: controller.signal,
+      pixelRatio: pixelRatio(),
+    })
+      .then((result) => {
+        if (!active) return;
+        onMeasured?.(pageNumber, { width: result.width, height: result.height });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setRenderError(error instanceof Error ? error.message : String(error));
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [doc, pageNumber, scale, retry, onMeasured]);
+
+  useEffect(() => {
+    let active = true;
+    setTextError(null);
+
+    buildTextLayerItems(doc, pageNumber)
+      .then((items) => {
+        if (active) setTextItems(items);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setTextItems([]);
+        setTextError(error instanceof Error ? error.message : String(error));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [doc, pageNumber]);
+
+  return (
+    <div
+      className="pdf-page"
+      data-page={pageNumber}
+      role="region"
+      aria-label={`Page ${pageNumber}`}
+      style={{ width, height }}
+    >
+      <canvas ref={canvasRef} className="pdf-page__canvas" />
+
+      {textItems.length > 0 ? (
+        <div className="pdf-text-layer" data-text-layer="true">
+          {textItems.map((item, index) => (
+            <span
+              // Items are stable per page; index is the only tie-breaker for
+              // duplicate strings on one line.
+              key={`${item.charStart}-${index}`}
+              style={{
+                left: item.x * scale,
+                top: item.y * scale,
+                width: item.w * scale,
+                height: item.h * scale,
+                fontSize: item.fontSize * scale,
+              }}
+            >
+              {item.str}
+            </span>
+          ))}
+        </div>
+      ) : null}
+
+      <AnchorOverlay rects={rects} scale={scale} />
+
+      {renderError !== null ? (
+        <div className="pdf-page__error" role="alert">
+          <p>Page {pageNumber} failed to render.</p>
+          <button
+            type="button"
+            className="btn btn--sm"
+            onClick={() => setRetry((current) => current + 1)}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+
+      {renderError === null && textError !== null ? (
+        <span className="pdf-page__note" title={textError}>
+          Text layer unavailable
+        </span>
+      ) : null}
+    </div>
+  );
+}
