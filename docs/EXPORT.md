@@ -52,6 +52,8 @@ export interface CslItem {
 | Markdown notes | Template writer | `.md` + `.bib` |
 | CSL-JSON | `JSON.stringify` | Backup/interchange |
 
+Status: citation-js rendering is implemented for the five styles in `src/lib/export/bibliography.ts`; the hand-rolled `apa.ts` stays until M5-04 retires it.
+
 ## 3. Field mapping
 
 CSL -> BibTeX and RIS. `citation-js` performs most of this; the table is the contract for tests and for fields we fill or repair ourselves.

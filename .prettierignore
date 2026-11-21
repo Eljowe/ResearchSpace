@@ -10,3 +10,6 @@ package-lock.json
 
 # Recorded metadata fixtures keep the recorder's deterministic layout.
 tests/fixtures/http/*.json
+
+# Vendored CSL styles keep the upstream citation-style-language bytes.
+src/lib/export/csl-styles/*.csl

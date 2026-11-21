@@ -21,6 +21,9 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@citation-js/core": "^0.7.21",
+    "@citation-js/plugin-bibtex": "^0.7.21",
+    "@citation-js/plugin-csl": "^0.7.22",
     "@tauri-apps/api": "^2.12.5",
     "pdfjs-dist": "^5.7.284",
     "react": "^19.1.1",
