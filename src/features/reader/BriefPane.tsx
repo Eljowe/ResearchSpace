@@ -7,12 +7,27 @@
  * badge own their own interactions; the reader passes callbacks down.
  */
 
+import { useState } from 'react';
 import { anchorsForClaim, sectionCoverage } from '../../lib/brief/coverage';
 import type {
   BriefGenerationPhase,
   BriefPipelineError,
   GroundedBriefReady,
 } from '../../services/brief/generate';
+import type { BriefUsage } from '../../services/llm/brief';
+import type { ProviderId } from '../../services/llm/provider';
+import {
+  ackLineFor,
+  attemptsLabel,
+  effectiveModelLabel,
+  formatTokenUsage,
+  needsAck,
+  providerLabelForId,
+  providerLabelForModel,
+  readAck,
+  writeAck,
+  type PrivacyAck,
+} from './briefAckModel';
 import { phaseText } from './briefPaneModel';
 import { ClaimRow } from './ClaimRow';
 import { CoverageBadge } from './CoverageBadge';
@@ -21,7 +36,21 @@ export type BriefPaneState =
   | { status: 'empty'; disabledReason: string | null }
   | { status: 'generating'; phase: BriefGenerationPhase }
   | { status: 'ready'; result: GroundedBriefReady }
-  | { status: 'failed'; error: BriefPipelineError };
+  | {
+      status: 'failed';
+      error: BriefPipelineError;
+      /** Kept from the failed record when the caller still has it. */
+      model?: string;
+      usage?: BriefUsage;
+      attempts?: number;
+    };
+
+/** The provider a generate action will call; carried by the reader. */
+export interface BriefProviderInfo {
+  id: ProviderId;
+  label: string;
+  model: string;
+}
 
 export interface BriefPaneProps {
   state: BriefPaneState;
@@ -29,9 +58,51 @@ export interface BriefPaneProps {
   modelLabel: string;
   activeClaimId: string | null;
   regeneratingSectionId: string | null;
+  /**
+   * Provider that will draft the brief. Defaults to the offline mock the stub
+   * reader uses; a network provider must pass its id so the first generate
+   * asks for the privacy acknowledgement.
+   */
+  provider?: BriefProviderInfo;
   onGenerate: () => void;
   onClaimActivate: (claimId: string) => void;
   onRegenerateSection: (sectionId: string) => void;
+}
+
+const DEFAULT_PROVIDER: BriefProviderInfo = {
+  id: 'mock',
+  label: providerLabelForId('mock'),
+  model: 'mock',
+};
+
+const ACK_PANEL_STYLE = {
+  margin: '0 8px 10px',
+  padding: '10px 12px',
+  border: '1px solid var(--line-strong)',
+  borderRadius: 'var(--radius-md)',
+  background: 'var(--panel-2)',
+} as const;
+
+function recordFor(
+  state: BriefPaneState,
+): { model: string; usage: BriefUsage; attempts: number; failed: boolean } | null {
+  if (state.status === 'ready') {
+    return {
+      model: state.result.model,
+      usage: state.result.usage,
+      attempts: state.result.attempts,
+      failed: false,
+    };
+  }
+  if (state.status === 'failed' && state.model !== undefined) {
+    return {
+      model: state.model,
+      usage: state.usage ?? { inputTokens: 0, outputTokens: 0 },
+      attempts: state.attempts ?? 1,
+      failed: true,
+    };
+  }
+  return null;
 }
 
 const PHASES: readonly BriefGenerationPhase[] = ['prompt', 'model', 'grounding'];
@@ -41,13 +112,57 @@ export function BriefPane({
   modelLabel,
   activeClaimId,
   regeneratingSectionId,
+  provider = DEFAULT_PROVIDER,
   onGenerate,
   onClaimActivate,
   onRegenerateSection,
 }: BriefPaneProps) {
+  const [ack, setAck] = useState<PrivacyAck>(() => readAck(window.localStorage));
+  const [ackOpen, setAckOpen] = useState(false);
+
   const ready = state.status === 'ready' ? state.result : null;
   const coverageSections = ready === null ? [] : sectionCoverage(ready.brief, ready.anchors);
+  const record = recordFor(state);
+  const providerModel = effectiveModelLabel(provider.id, provider.model);
+  const providerNeedsAck = needsAck(ack, provider.id);
   let claimNumber = 0;
+
+  function requestGenerate(): void {
+    if (providerNeedsAck) {
+      setAckOpen(true);
+      return;
+    }
+    onGenerate();
+  }
+
+  function confirmAck(): void {
+    try {
+      setAck(writeAck(window.localStorage, provider.id));
+    } catch {
+      // Consent still applies for this session when storage is blocked.
+    }
+    setAckOpen(false);
+    onGenerate();
+  }
+
+  const recordProviderLabel =
+    record === null
+      ? ''
+      : record.model === providerModel
+        ? provider.label
+        : providerLabelForModel(record.model);
+  const recordProviderLine =
+    record === null
+      ? ''
+      : recordProviderLabel === record.model
+        ? record.model
+        : `${recordProviderLabel} · ${record.model}`;
+  const recordMeta =
+    record === null
+      ? ''
+      : record.failed || record.attempts > 1
+        ? `${formatTokenUsage(record.usage)} · ${attemptsLabel(record.attempts)}`
+        : formatTokenUsage(record.usage);
 
   return (
     <div className="brief-pane">
@@ -56,6 +171,36 @@ export function BriefPane({
           <span className="eyebrow">Brief</span>
           <span className="brief-pane__model">{modelLabel}</span>
         </div>
+
+        {record !== null ? (
+          <div
+            aria-label="Brief provider"
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'baseline',
+              gap: 6,
+              marginTop: 2,
+              padding: '5px 8px',
+              border: '1px solid var(--line)',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--panel-2)',
+              color: 'var(--muted-2)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: 10,
+              lineHeight: 1.45,
+            }}
+          >
+            <span
+              aria-hidden="true"
+              style={{ color: record.failed ? 'var(--danger)' : 'var(--accent)' }}
+            >
+              ●
+            </span>
+            <span>{recordProviderLine}</span>
+            <span>{recordMeta}</span>
+          </div>
+        ) : null}
 
         {state.status === 'ready' ? (
           <>
@@ -87,6 +232,22 @@ export function BriefPane({
       </div>
 
       <div className="brief__scroll">
+        {ackOpen ? (
+          <div role="group" aria-labelledby="brief-ack-line" style={ACK_PANEL_STYLE}>
+            <p className="field__hint" id="brief-ack-line" style={{ margin: 0 }}>
+              {ackLineFor(provider.label, providerModel)}
+            </p>
+            <div className="form-row" style={{ marginTop: 8 }}>
+              <button type="button" className="btn btn--primary btn--sm" onClick={confirmAck}>
+                Send text and generate
+              </button>
+              <button type="button" className="btn btn--sm" onClick={() => setAckOpen(false)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {state.status === 'empty' ? (
           <div className="brief-empty">
             <h2 className="reader-empty-brief__title">No brief yet</h2>
@@ -99,14 +260,15 @@ export function BriefPane({
               className="btn btn--primary"
               disabled={state.disabledReason !== null}
               title={state.disabledReason ?? undefined}
-              onClick={onGenerate}
+              onClick={requestGenerate}
             >
               Generate brief
             </button>
             {state.disabledReason === null ? (
               <p className="field__hint">
-                Nothing is sent off this machine; the mock provider runs locally, so no cost is
-                incurred.
+                {provider.id === 'mock'
+                  ? 'Nothing is sent off this machine; the mock provider runs locally, so no cost is incurred.'
+                  : `Source text is sent to ${provider.label} only after you confirm.`}
               </p>
             ) : (
               <p className="field__hint">{state.disabledReason}</p>
@@ -136,7 +298,7 @@ export function BriefPane({
           <div className="brief-failed" role="alert">
             <p className="reader-pane-state__code mono">{state.error.code}</p>
             <p>{state.error.message}</p>
-            <button type="button" className="btn btn--primary" onClick={onGenerate}>
+            <button type="button" className="btn btn--primary" onClick={requestGenerate}>
               Retry
             </button>
           </div>

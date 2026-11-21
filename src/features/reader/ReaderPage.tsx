@@ -29,7 +29,11 @@ import {
 import { buildMockBrief, createMockProvider } from '../../services/llm/mock';
 import type { Claim, LlmProvider } from '../../services/llm/provider';
 import type { BriefPromptSection } from '../../services/llm/prompts';
+import { activeProvider } from '../../services/llm/registry';
+import type { BriefUsage } from '../../services/llm/brief';
 import { extractPaper } from '../../services/pdf/extract';
+import { isTauriRuntime } from '../../services/ipc';
+import { getKeyStatus, getLlmSettings } from '../../services/settings';
 import {
   loadPdfJsHandle,
   openDocument,
@@ -39,7 +43,8 @@ import {
 import type { ExtractionResult } from '../../services/pdf/schema';
 import { PdfToolbar } from './PdfToolbar';
 import { PdfViewer, type PdfViewerHandle } from './PdfViewer';
-import { BriefPane, type BriefPaneState } from './BriefPane';
+import { BriefPane, type BriefPaneState, type BriefProviderInfo } from './BriefPane';
+import { effectiveModelLabel } from './briefAckModel';
 import { generateDisabledReason } from './briefPaneModel';
 import { announcementFor, jumpScrollTarget } from './jumpTarget';
 import {
@@ -94,7 +99,13 @@ type BriefState =
   | { status: 'empty' }
   | { status: 'generating'; phase: BriefGenerationPhase }
   | { status: 'ready'; result: GroundedBriefReady }
-  | { status: 'failed'; error: BriefPipelineError };
+  | {
+      status: 'failed';
+      error: BriefPipelineError;
+      model: string;
+      usage: BriefUsage;
+      attempts: number;
+    };
 
 const STUB = buildStubDocument();
 const SENTENCE_BY_KEY = new Map(
@@ -186,6 +197,50 @@ export default function ReaderPage() {
     briefProviderRef.current = createMockProvider({ mode: 'document' });
   }
   const briefProvider = briefProviderRef.current;
+
+  /**
+   * Provider metadata for the indicator and the first-generate privacy gate.
+   * Generation still uses the document mock above; a configured network
+   * provider only supplies its label and model here. The mock stays the default
+   * when settings say mock, and in browser mode with no key stored.
+   */
+  const [briefProviderInfo, setBriefProviderInfo] = useState<BriefProviderInfo | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadConfiguredProvider(): Promise<void> {
+      try {
+        const settings = await getLlmSettings();
+        if (settings.provider === 'mock') return;
+
+        if (!isTauriRuntime()) {
+          const key = await getKeyStatus(settings.provider);
+          if (!key.present) return;
+        }
+
+        const configured = activeProvider({
+          provider: settings.provider,
+          baseUrl: settings.baseUrl,
+          model: settings.model,
+        });
+        if (cancelled) return;
+
+        setBriefProviderInfo({
+          id: configured.id,
+          label: configured.label,
+          model: effectiveModelLabel(settings.provider, settings.model),
+        });
+      } catch {
+        // Keep the offline document mock when settings or the registry fail.
+      }
+    }
+
+    void loadConfiguredProvider();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [paneWidths, setPaneWidths] = useState(readPaneWidths);
   const [briefOpen, setBriefOpen] = useState(false);
@@ -421,7 +476,13 @@ export default function ReaderPage() {
 
     if (briefRunRef.current !== run) return;
     if (result.status === 'failed') {
-      setBriefState({ status: 'failed', error: result.error });
+      setBriefState({
+        status: 'failed',
+        error: result.error,
+        model: result.model,
+        usage: result.usage,
+        attempts: result.attempts,
+      });
       return;
     }
 
@@ -455,7 +516,13 @@ export default function ReaderPage() {
       setRegeneratingSectionId(null);
 
       if (result.status === 'failed') {
-        setBriefState({ status: 'failed', error: result.error });
+        setBriefState({
+          status: 'failed',
+          error: result.error,
+          model: result.model,
+          usage: result.usage,
+          attempts: result.attempts,
+        });
         return;
       }
 
@@ -997,6 +1064,7 @@ export default function ReaderPage() {
                 modelLabel="mock · document mode"
                 activeClaimId={activeClaimId}
                 regeneratingSectionId={regeneratingSectionId}
+                {...(briefProviderInfo === null ? {} : { provider: briefProviderInfo })}
                 onGenerate={() => void handleGenerateBrief()}
                 onClaimActivate={handleClaimActivate}
                 onRegenerateSection={(sectionId) => void handleRegenerateSection(sectionId)}

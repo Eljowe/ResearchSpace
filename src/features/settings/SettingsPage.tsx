@@ -1,3 +1,4 @@
+import Privacy from './Privacy';
 import Providers from './Providers';
 
 export default function Settings() {
@@ -15,6 +16,7 @@ export default function Settings() {
 
       <div className="page__body">
         <Providers />
+        <Privacy />
       </div>
     </div>
   );
