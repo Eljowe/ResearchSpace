@@ -4,10 +4,12 @@
 //! as Tauri state; commands borrow it through `with_connection`. Connection
 //! pragmas live in `connection`, embedded migrations in `migrate`.
 
+pub mod backlinks;
 pub mod collections;
 pub mod connection;
 pub mod merge;
 pub mod migrate;
+pub mod note_refs;
 pub mod notes;
 pub mod search;
 pub mod settings;

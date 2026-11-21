@@ -14,8 +14,17 @@ export interface CitationPickerProps {
   sources: readonly CitationSource[];
   /** Current note body, used for duplicate detection. */
   body: string;
-  onInsert: (key: string, locator: string | null) => void;
+  /** `citation` inserts a plain marker; `passage` also saves a note ref. */
+  onInsert: (key: string, locator: string | null, mode: InsertMode) => void;
   onClose: () => void;
+}
+
+/** What the insert is for; a passage needs a locator to be meaningful. */
+export type InsertMode = 'citation' | 'passage';
+
+interface PendingDuplicate {
+  key: string;
+  mode: InsertMode;
 }
 
 /** First author family name plus `et al.` when the paper has co-authors. */
@@ -34,7 +43,7 @@ export function CitationPicker({ sources, body, onInsert, onClose }: CitationPic
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [locator, setLocator] = useState('');
-  const [pendingDuplicate, setPendingDuplicate] = useState<string | null>(null);
+  const [pendingDuplicate, setPendingDuplicate] = useState<PendingDuplicate | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const baseId = useId();
@@ -64,27 +73,33 @@ export function CitationPicker({ sources, body, onInsert, onClose }: CitationPic
     });
   };
 
-  const confirmInsert = (key: string): void => {
-    onInsert(key, locator);
+  const confirmInsert = (key: string, mode: InsertMode): void => {
+    onInsert(key, locator, mode);
     setPendingDuplicate(null);
   };
 
-  const requestInsert = (source: CitationSource): void => {
+  const requestInsert = (source: CitationSource, mode: InsertMode): void => {
     if (wouldDuplicate(body, source.citeKey)) {
-      setPendingDuplicate(source.citeKey);
+      setPendingDuplicate({ key: source.citeKey, mode });
       return;
     }
     setPendingDuplicate(null);
-    onInsert(source.citeKey, locator);
+    onInsert(source.citeKey, locator, mode);
   };
 
   const submitActive = (): void => {
     if (pendingDuplicate !== null) {
-      confirmInsert(pendingDuplicate);
+      confirmInsert(pendingDuplicate.key, pendingDuplicate.mode);
       return;
     }
     const source = results[active];
-    if (source !== undefined) requestInsert(source);
+    if (source !== undefined) requestInsert(source, 'citation');
+  };
+
+  const citePassage = (): void => {
+    const source = results[active];
+    if (source === undefined || locator.trim().length === 0) return;
+    requestInsert(source, 'passage');
   };
 
   const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
@@ -164,7 +179,7 @@ export function CitationPicker({ sources, body, onInsert, onClose }: CitationPic
             }
             onMouseDown={(event) => event.preventDefault()}
             onMouseEnter={() => setActiveIndex(index)}
-            onClick={() => requestInsert(source)}
+            onClick={() => requestInsert(source, 'citation')}
           >
             <span className="citation-picker__title">{source.title}</span>
             <span className="citation-picker__meta">
@@ -192,17 +207,30 @@ export function CitationPicker({ sources, body, onInsert, onClose }: CitationPic
           onChange={(event) => setLocator(event.target.value)}
           onKeyDown={onLocatorKeyDown}
         />
+        <button
+          type="button"
+          className="btn btn--sm"
+          onClick={citePassage}
+          disabled={locator.trim().length === 0 || results.length === 0}
+          title={
+            locator.trim().length === 0
+              ? 'Type a locator (for example p. 12) to cite a passage'
+              : 'Insert the citation and save it as a passage reference'
+          }
+        >
+          Cite passage
+        </button>
       </div>
 
       {pendingDuplicate !== null ? (
         <div className="citation-picker__duplicate" role="alert">
           <span>
-            <code>{pendingDuplicate}</code> is already cited - insert again?
+            <code>{pendingDuplicate.key}</code> is already cited - insert again?
           </span>
           <button
             type="button"
             className="btn btn--sm"
-            onClick={() => confirmInsert(pendingDuplicate)}
+            onClick={() => confirmInsert(pendingDuplicate.key, pendingDuplicate.mode)}
           >
             Insert again
           </button>
@@ -217,7 +245,8 @@ export function CitationPicker({ sources, body, onInsert, onClose }: CitationPic
       ) : null}
 
       <p className="citation-picker__hint">
-        Up/Down to move, Enter to insert, Esc to close. Ctrl+Shift+C reopens this picker.
+        Up/Down to move, Enter to insert, Esc to close. Ctrl+Shift+C reopens this picker. A passage
+        citation stores the locator until the PDF passage can be anchored.
       </p>
     </div>
   );

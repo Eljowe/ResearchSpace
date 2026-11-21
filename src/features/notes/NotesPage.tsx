@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { PlusIcon } from '../../components/Icons';
 import { repository } from '../../db/memory';
 import { citeKey } from '../../lib/csl/citeKey';
@@ -77,14 +78,20 @@ function errorText(caught: unknown): string {
 }
 
 export default function Notes() {
+  const [searchParams] = useSearchParams();
+  const noteParam = searchParams.get('note');
+
   const [notes, setNotes] = useState<NoteRecord[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [undoNote, setUndoNote] = useState<NoteRecord | null>(null);
 
   const pendingDelete = useRef<{ id: string; timer: number } | null>(null);
+  const notesRef = useRef<NoteRecord[]>([]);
+  notesRef.current = notes;
 
   const sources = useMemo(() => repository.listSources(), []);
   const citationSources = useMemo<CitationSource[]>(
@@ -106,22 +113,42 @@ export default function Notes() {
     try {
       const loaded = await listNotes();
       setNotes(loaded);
-      setActiveId((current) =>
-        current !== null && loaded.some((note) => note.id === current)
+      setActiveId((current) => {
+        if (noteParam !== null && loaded.some((note) => note.id === noteParam)) return noteParam;
+        return current !== null && loaded.some((note) => note.id === current)
           ? current
-          : (loaded[0]?.id ?? null),
-      );
+          : (loaded[0]?.id ?? null);
+      });
       setLoadError(null);
     } catch (caught) {
       setLoadError(errorText(caught));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [noteParam]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // A later `?note=` navigation (from the library inspector or a reader rail)
+  // preselects the note without forcing the list to reload.
+  useEffect(() => {
+    if (noteParam === null) return;
+    if (notesRef.current.some((note) => note.id === noteParam)) setActiveId(noteParam);
+  }, [noteParam]);
+
+  // The notes page scans the loaded list: title or body, case-insensitive. The
+  // global search page is the FTS-backed path; this box stays a simple filter
+  // so typing never waits on a command round-trip.
+  const visibleNotes = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (needle.length === 0) return notes;
+    return notes.filter(
+      (note) =>
+        noteTitle(note).toLowerCase().includes(needle) || note.body.toLowerCase().includes(needle),
+    );
+  }, [notes, query]);
 
   const create = useCallback(async (): Promise<void> => {
     try {
@@ -206,12 +233,29 @@ export default function Notes() {
         <div className="notes__list-head">
           <div>
             <p className="eyebrow">Notes</p>
-            <p className="page__sub">{notes.length === 1 ? '1 note' : `${notes.length} notes`}</p>
+            <p className="page__sub">
+              {query.trim().length > 0
+                ? `${visibleNotes.length} of ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}`
+                : notes.length === 1
+                  ? '1 note'
+                  : `${notes.length} notes`}
+            </p>
           </div>
           <button type="button" className="btn btn--sm" onClick={() => void create()}>
             <PlusIcon size={13} />
             New
           </button>
+        </div>
+
+        <div className="notes__search">
+          <input
+            className="input"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search notes…"
+            aria-label="Search notes by title or body"
+          />
         </div>
 
         <div className="notes__list-scroll">
@@ -235,7 +279,16 @@ export default function Notes() {
             </div>
           ) : null}
 
-          {notes.map((note) => (
+          {!loading && loadError === null && notes.length > 0 && visibleNotes.length === 0 ? (
+            <div className="notes__placeholder">
+              <p>{`No notes match “${query.trim()}”.`}</p>
+              <button type="button" className="btn btn--sm" onClick={() => setQuery('')}>
+                Clear search
+              </button>
+            </div>
+          ) : null}
+
+          {visibleNotes.map((note) => (
             <button
               key={note.id}
               type="button"

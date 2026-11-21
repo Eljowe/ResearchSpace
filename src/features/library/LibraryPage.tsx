@@ -29,6 +29,7 @@ import {
   type ListSourcesQuery,
 } from '../../services/sources';
 import { ExportDialog } from '../export/ExportDialog';
+import { BacklinksPanel } from './BacklinksPanel';
 import Collections, { type CollectionFilter } from './Collections';
 import { DuplicateDialog } from './DuplicateDialog';
 import ImportButton from './ImportButton';
@@ -864,6 +865,10 @@ export default function Library() {
                     initialTags={selectedTags}
                     onSaved={handleTagsSaved}
                   />
+                </div>
+
+                <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+                  <BacklinksPanel key={`backlinks-${selected.id}`} sourceId={selected.id} />
                 </div>
               </div>
             )}

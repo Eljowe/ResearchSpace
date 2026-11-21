@@ -201,6 +201,8 @@ The claim is supported by the reported BLEU gains [@vaswani2017attention, p. 8].
 :::
 ```
 
+The shipped note export writes the `## References` heading plus the rendered list; the `::: {#refs}` div above is the Pandoc-only alternative.
+
 - Citation markers stay as Pandoc-compatible `[@key]`.
 - The appended `References` div is optional; when exporting for Pandoc, leave it empty and pass `--citeproc` so the style comes from CSL.
 - `chapter-3.bib` contains only cited entries, keys matching `cite_key`.

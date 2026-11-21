@@ -7,7 +7,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { ArrowLeftIcon, CheckIcon, QuoteIcon } from '../../components/Icons';
 import { repository } from '../../db/memory';
@@ -31,6 +31,8 @@ import type { Claim, LlmProvider } from '../../services/llm/provider';
 import type { BriefPromptSection } from '../../services/llm/prompts';
 import { activeProvider } from '../../services/llm/registry';
 import type { BriefUsage } from '../../services/llm/brief';
+import { backlinksForSource, getNoteRef } from '../../services/noteRefs';
+import type { BacklinkRowRecord, NoteRefRecord } from '../../services/contracts';
 import { extractPaper } from '../../services/pdf/extract';
 import { isTauriRuntime } from '../../services/ipc';
 import { getKeyStatus, getLlmSettings } from '../../services/settings';
@@ -165,7 +167,10 @@ function prefersReducedMotion(): boolean {
  */
 export default function ReaderPage() {
   const { sourceId } = useParams();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const focusRefId = searchParams.get('focus');
+  const refParam = searchParams.get('ref');
   const initialPage = useMemo(() => {
     const parsed = pageParamSchema.safeParse(searchParams.get('page'));
     return parsed.success ? parsed.data : undefined;
@@ -176,6 +181,76 @@ export default function ReaderPage() {
   const [pdfPage, setPdfPage] = useState(1);
   const viewerRef = useRef<PdfViewerHandle>(null);
   const stubScrollRef = useRef<HTMLDivElement>(null);
+
+  /* --------------------------------------------------- note refs and backlinks */
+
+  const [backlinkRows, setBacklinkRows] = useState<BacklinkRowRecord[]>([]);
+  const [focusRef, setFocusRef] = useState<NoteRefRecord | null>(null);
+  const [noteRefError, setNoteRefError] = useState<string | null>(null);
+
+  // The rail line is source-side: how many notes cite this paper.
+  useEffect(() => {
+    if (sourceId === undefined) {
+      setBacklinkRows([]);
+      return undefined;
+    }
+
+    let cancelled = false;
+    backlinksForSource(sourceId)
+      .then((rows) => {
+        if (!cancelled) setBacklinkRows(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setBacklinkRows([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceId]);
+
+  // `?ref=` is a note reference id: resolve it and open the note that owns it.
+  // There is no auto-jump because a pending passage has no rectangles yet.
+  useEffect(() => {
+    if (refParam === null) return undefined;
+
+    let cancelled = false;
+    getNoteRef(refParam)
+      .then((ref) => {
+        if (!cancelled) {
+          navigate(`/notes?note=${encodeURIComponent(ref.noteId)}`, { replace: true });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setNoteRefError(`No note reference with id ${refParam}.`);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [navigate, refParam]);
+
+  // `?focus=` is shown as an honest pending state; the row has no anchor
+  // rectangles until M3-01's selection flow resolves it.
+  useEffect(() => {
+    if (focusRefId === null) {
+      setFocusRef(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+    getNoteRef(focusRefId)
+      .then((ref) => {
+        if (!cancelled) setFocusRef(ref);
+      })
+      .catch(() => {
+        if (!cancelled) setFocusRef(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [focusRefId]);
 
   /* ------------------------------------------------------------ brief state */
 
@@ -881,7 +956,15 @@ export default function ReaderPage() {
           }
           annotationCount={annotations.length}
           readingStatus={readingStatus}
+          backlinkCount={backlinkRows.length}
           onSelect={handleSectionSelect}
+          onOpenBacklinks={() =>
+            navigate(
+              backlinkRows[0] === undefined
+                ? '/notes'
+                : `/notes?note=${encodeURIComponent(backlinkRows[0].noteId)}`,
+            )
+          }
         />
 
         <ResizeHandle
@@ -1119,6 +1202,21 @@ export default function ReaderPage() {
         />
 
         <section className="reader-doc" aria-label="Document">
+          {focusRefId !== null ? (
+            <div className="library-notice" role="status" style={{ margin: '8px 12px 0' }}>
+              <strong>Passage pending resolution.</strong>{' '}
+              {focusRef === null
+                ? 'This citation is stored as a passage reference.'
+                : `“${focusRef.quote ?? focusRef.locator ?? 'Citation'}” (${focusRef.citeKey}).`}{' '}
+              The anchor has no rectangles yet, so there is nothing to jump to. Selecting text to
+              anchor a passage (M3-01) is not implemented.
+            </div>
+          ) : null}
+          {noteRefError !== null ? (
+            <div className="library-notice" role="alert" style={{ margin: '8px 12px 0' }}>
+              {noteRefError}
+            </div>
+          ) : null}
           {pdfState.status === 'ready' ? (
             <PdfViewer
               key={`pdf-${pdfEpoch}`}

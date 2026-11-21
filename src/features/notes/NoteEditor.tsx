@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { firstHeading, renderMarkdown } from '../../lib/markdown';
-import { IpcError, type NoteRecord } from '../../services/contracts';
+import { IpcError, type NoteRecord, type NoteRefRecord } from '../../services/contracts';
 import {
   describeExportError,
   runNoteExport,
   type NoteExportRunResult,
 } from '../../services/export';
+import { listNoteRefs, savePassageRef, syncNoteRefs } from '../../services/noteRefs';
 import { updateNote } from '../../services/notes';
-import { CitationPicker } from './CitationPicker';
+import { CitationPicker, type InsertMode } from './CitationPicker';
 import { insertCitation, knownKeys, unknownKeys, type CitationSource } from './citationPickerModel';
 
 /** Debounce before an edit is written; matches the UX autosave timing. */
@@ -113,6 +115,7 @@ interface NoteEditorProps {
  * in the body, which is why the note can be written before it is named.
  */
 export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps) {
+  const navigate = useNavigate();
   const storedTitle = note.title ?? '';
 
   const [titleInput, setTitleInput] = useState(storedTitle);
@@ -126,6 +129,9 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
   const [pendingCaret, setPendingCaret] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [exportPhase, setExportPhase] = useState<ExportPhase>({ status: 'idle' });
+  const [refs, setRefs] = useState<NoteRefRecord[]>([]);
+  const [refsLoading, setRefsLoading] = useState(true);
+  const [refsError, setRefsError] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const caretRef = useRef(0);
@@ -145,22 +151,17 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
   const citedCount = useMemo(() => knownKeys(body).size, [body]);
   /** Cited keys that have a source; what the confirm panel and result report. */
   const foundCitationCount = citedCount - missingCitationKeys.length;
+  const passageRefs = useMemo(
+    () => refs.filter((ref) => ref.locator !== null || ref.quote !== null),
+    [refs],
+  );
 
   const persist = useCallback(
     async (title: string, text: string, seq: number): Promise<void> => {
       setStatus('saving');
+      let saved: NoteRecord;
       try {
-        const saved = await updateNote({ id: note.id, title, body: text });
-        if (seq !== sequence.current) return;
-
-        savedRef.current = { title: saved.title ?? '', body: saved.body };
-        clearDraft(note.id);
-        setError(null);
-        setSavedAt(
-          new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }),
-        );
-        setStatus('saved');
-        onSaved(saved);
+        saved = await updateNote({ id: note.id, title, body: text });
       } catch (caught) {
         if (seq !== sequence.current) return;
 
@@ -169,9 +170,36 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
           message: caught instanceof Error ? caught.message : 'The note could not be saved.',
         });
         setStatus('failed');
+        return;
+      }
+
+      if (seq !== sequence.current) return;
+
+      savedRef.current = { title: saved.title ?? '', body: saved.body };
+      clearDraft(note.id);
+      setError(null);
+      setSavedAt(new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }));
+      setStatus('saved');
+      onSaved(saved);
+
+      // Ref reconciliation rides the same autosave: a save that succeeded must
+      // not fail because the ref table lagged behind.
+      try {
+        const synced = await syncNoteRefs(note.id, text, sources);
+        if (seq !== sequence.current) return;
+        setRefs(synced);
+        setRefsLoading(false);
+        setRefsError(null);
+      } catch (caught) {
+        if (seq !== sequence.current) return;
+        setRefsError(
+          caught instanceof IpcError
+            ? `${caught.code}: ${caught.message}`
+            : 'The note references could not be synced.',
+        );
       }
     },
-    [note.id, onSaved],
+    [note.id, onSaved, sources],
   );
 
   // Autosave: arm one timer per editing burst, and keep the draft for recovery.
@@ -224,6 +252,34 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
     setOfferedDraft(stored);
   }, [note.id, note.body, storedTitle]);
 
+  // Load the stored refs once per note. A failed load is shown next to the
+  // passage list; editing and saving still work.
+  useEffect(() => {
+    let cancelled = false;
+    setRefsLoading(true);
+    setRefsError(null);
+
+    listNoteRefs(note.id, sources)
+      .then((loaded) => {
+        if (cancelled) return;
+        setRefs(loaded);
+        setRefsLoading(false);
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setRefsLoading(false);
+        setRefsError(
+          caught instanceof IpcError
+            ? `${caught.code}: ${caught.message}`
+            : 'The note references could not be loaded.',
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [note.id, sources]);
+
   // An inserted citation moves focus back to the textarea, caret after the marker.
   useEffect(() => {
     if (pendingCaret === null) return;
@@ -263,13 +319,46 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
     }
   };
 
-  const handleCitationInsert = (key: string, locator: string | null): void => {
+  const handleCitationInsert = (
+    key: string,
+    locator: string | null,
+    insertMode: InsertMode,
+  ): void => {
     const result = insertCitation(body, caretRef.current, key, locator);
     setBody(result.body);
     caretRef.current = result.nextCaret;
     setPendingCaret(result.nextCaret);
     setPickerOpen(false);
     setMode('write');
+
+    if (insertMode !== 'passage') return;
+
+    const source = sources.find((candidate) => candidate.citeKey === key);
+    if (source === undefined) return;
+
+    // The row is deliberately pending: M3-01 has no selected text yet, so the
+    // locator is the quote fallback and no page or anchor is claimed.
+    void savePassageRef({
+      noteId: note.id,
+      sourceId: source.id,
+      quote: locator ?? source.title,
+      ...(locator === null ? {} : { locator }),
+    })
+      .then((saved) => {
+        setRefs((current) => {
+          const next = current.filter((ref) => ref.id !== saved.id);
+          next.push(saved);
+          return next;
+        });
+        setRefsError(null);
+      })
+      .catch((caught: unknown) => {
+        setRefsError(
+          caught instanceof IpcError
+            ? `${caught.code}: ${caught.message}`
+            : 'The passage reference could not be saved.',
+        );
+      });
   };
 
   /**
@@ -409,6 +498,45 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
           onClose={closePicker}
         />
       ) : null}
+
+      <section className="note-refs" aria-label="Cited passages">
+        <p className="field__label">Cited passages</p>
+        {refsLoading ? <p className="note-editor__hint">Loading citations…</p> : null}
+        {refsError !== null ? (
+          <p className="note-editor__error-text" role="alert">
+            {refsError}
+          </p>
+        ) : null}
+        {!refsLoading && passageRefs.length === 0 ? (
+          <p className="note-editor__hint">
+            No passages cited yet. Use Cite, type a locator such as p. 12, then Cite passage.
+          </p>
+        ) : null}
+        {passageRefs.length > 0 ? (
+          <ul className="note-refs__list">
+            {passageRefs.map((ref) => (
+              <li key={ref.id}>
+                <button
+                  type="button"
+                  className="note-refs__item"
+                  onClick={() =>
+                    navigate(`/reader/${ref.sourceId}?focus=${encodeURIComponent(ref.id)}`)
+                  }
+                  title="Open the paper; the passage is pending resolution until it is anchored"
+                >
+                  <span className="note-refs__key mono">{ref.citeKey}</span>
+                  <span className="note-refs__locator">{ref.locator ?? 'Passage'}</span>
+                  <span className="note-refs__quote">
+                    {ref.quote === null || ref.quote === ref.locator
+                      ? 'Pending resolution'
+                      : ref.quote}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </section>
 
       {offeredDraft !== null ? (
         <div className="note-editor__draft" role="status">

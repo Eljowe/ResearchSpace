@@ -9,6 +9,7 @@ pub mod import;
 pub mod import_queue;
 pub mod merge;
 pub mod metadata;
+pub mod note_refs;
 pub mod notes;
 pub mod search;
 pub mod secrets;
@@ -27,6 +28,10 @@ pub use merge::{
     duplicate_status, link_source_file, merge_duplicate, LinkSourceFileResult, MergeDuplicateResult,
 };
 pub use metadata::lookup_metadata;
+pub use note_refs::{
+    backlinks_for_source, note_refs_get, note_refs_list, note_refs_sync, passage_ref_save,
+    BacklinksResult, NoteRefResult, NoteRefsListResult,
+};
 pub use notes::{notes_create, notes_delete, notes_get, notes_list, notes_update};
 pub use search::{search_all, SearchResult};
 pub use secrets::{

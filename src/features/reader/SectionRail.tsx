@@ -7,7 +7,9 @@ export interface SectionRailProps {
   pageCount: number;
   annotationCount: number;
   readingStatus: ReadingStatus;
+  backlinkCount: number;
   onSelect: (section: RailSection) => void;
+  onOpenBacklinks: () => void;
 }
 
 /**
@@ -21,7 +23,9 @@ export function SectionRail({
   pageCount,
   annotationCount,
   readingStatus,
+  backlinkCount,
   onSelect,
+  onOpenBacklinks,
 }: SectionRailProps) {
   return (
     <aside className="reader-rail" aria-label="Sections">
@@ -68,6 +72,28 @@ export function SectionRail({
         <span>{annotationCount} annotations</span>
         <span aria-hidden="true">·</span>
         <span className="reader-rail__reading">Reading: {readingStatus}</span>
+        <span aria-hidden="true">·</span>
+        {backlinkCount > 0 ? (
+          <button
+            type="button"
+            className="reader-rail__reading"
+            style={{
+              border: 0,
+              padding: 0,
+              background: 'none',
+              color: 'var(--accent-strong)',
+              font: 'inherit',
+              cursor: 'pointer',
+              textAlign: 'left',
+            }}
+            onClick={onOpenBacklinks}
+            title="Open the notes that reference this paper"
+          >
+            {backlinkCount} {backlinkCount === 1 ? 'note references' : 'notes reference'} this paper
+          </button>
+        ) : (
+          <span>No note references</span>
+        )}
       </div>
     </aside>
   );

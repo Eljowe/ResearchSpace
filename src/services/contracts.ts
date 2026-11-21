@@ -481,6 +481,99 @@ export const notesDeleteResultSchema = z.object({ id: z.string().min(1) });
 export type NotesDeleteResult = z.infer<typeof notesDeleteResultSchema>;
 
 /**
+ * Note reference and backlink contracts (TASKS M3-05, M3-06, M3-08); mirror
+ * `NoteRefRow` in `src-tauri/src/db/note_refs.rs`, `BacklinkRow` in
+ * `src-tauri/src/db/backlinks.rs`, and the argument checks in
+ * `src-tauri/src/commands/note_refs.rs`.
+ *
+ * `page` and `anchorId` are null while a passage is pending: M3-01 has not
+ * shipped, so nothing has resolved the passage to rectangles yet. `quote` may
+ * be the locator as an honest fallback until selected text exists.
+ */
+export const NOTE_REF_QUOTE_MAX_LENGTH = 400;
+
+export const noteRefRecordSchema = z.object({
+  id: z.string().min(1),
+  noteId: z.string().min(1),
+  sourceId: z.string().min(1),
+  citeKey: z.string().min(1),
+  locator: z.string().min(1).nullable(),
+  quote: z.string().nullable(),
+  page: z.number().int().nullable(),
+  anchorId: z.string().min(1).nullable(),
+  createdAt: z.string().min(1),
+});
+
+export type NoteRefRecord = z.infer<typeof noteRefRecordSchema>;
+
+/** `note_refs_sync` payload; `citeKeys` is the known-key list the body parsed to. */
+export const noteRefsSyncPayloadSchema = z.object({
+  noteId: z.string().trim().min(1),
+  body: z.string().max(NOTE_BODY_MAX_LENGTH),
+  citeKeys: z.array(z.string().min(1)).max(10_000),
+});
+
+export type NoteRefsSyncPayload = z.infer<typeof noteRefsSyncPayloadSchema>;
+
+/** `note_refs_list` / `note_refs_get` / `passage_ref_save` payloads. */
+export const noteRefsListPayloadSchema = z.object({ noteId: z.string().trim().min(1) });
+
+export type NoteRefsListPayload = z.infer<typeof noteRefsListPayloadSchema>;
+
+export const noteRefsGetPayloadSchema = z.object({ id: z.string().trim().min(1) });
+
+export type NoteRefsGetPayload = z.infer<typeof noteRefsGetPayloadSchema>;
+
+/** `note_refs_sync` / `note_refs_list` response. */
+export const noteRefsListResultSchema = z.object({ refs: z.array(noteRefRecordSchema) });
+
+export type NoteRefsListResult = z.infer<typeof noteRefsListResultSchema>;
+
+/** `note_refs_get` / `passage_ref_save` response. */
+export const noteRefResultSchema = z.object({ noteRef: noteRefRecordSchema });
+
+export type NoteRefResult = z.infer<typeof noteRefResultSchema>;
+
+/**
+ * `passage_ref_save` payload. `locator` is optional so a source-level passage
+ * (no page yet) can still carry a quote; the picker normally sends both.
+ */
+export const passageRefSavePayloadSchema = z.object({
+  noteId: z.string().trim().min(1),
+  sourceId: z.string().trim().min(1),
+  quote: z.string().trim().min(1).max(NOTE_REF_QUOTE_MAX_LENGTH),
+  locator: z.string().trim().max(200).nullable().optional(),
+  prefix: z.string().max(400).optional(),
+  suffix: z.string().max(400).optional(),
+});
+
+export type PassageRefSavePayload = z.infer<typeof passageRefSavePayloadSchema>;
+
+/** `backlinks_for_source` payload. */
+export const backlinksForSourcePayloadSchema = z.object({
+  sourceId: z.string().trim().min(1),
+});
+
+export type BacklinksForSourcePayload = z.infer<typeof backlinksForSourcePayloadSchema>;
+
+/** One note that references a source; mirrors `BacklinkRow` in Rust. */
+export const backlinkRowSchema = z.object({
+  noteId: z.string().min(1),
+  noteTitle: z.string(),
+  refCount: z.number().int().min(0),
+  hasPassage: z.boolean(),
+});
+
+export type BacklinkRowRecord = z.infer<typeof backlinkRowSchema>;
+
+/** `backlinks_for_source` response. */
+export const backlinksForSourceResultSchema = z.object({
+  backlinks: z.array(backlinkRowSchema),
+});
+
+export type BacklinksForSourceResult = z.infer<typeof backlinksForSourceResultSchema>;
+
+/**
  * Tag contracts; mirror `SourceTagsRow` in `src-tauri/src/db/tags.rs` and the
  * argument checks in `src-tauri/src/commands/tags.rs`.
  *
@@ -752,6 +845,11 @@ export const commandResultSchemas = {
   notes_create: notesCreateResultSchema,
   notes_update: notesUpdateResultSchema,
   notes_delete: notesDeleteResultSchema,
+  note_refs_sync: noteRefsListResultSchema,
+  note_refs_list: noteRefsListResultSchema,
+  note_refs_get: noteRefResultSchema,
+  passage_ref_save: noteRefResultSchema,
+  backlinks_for_source: backlinksForSourceResultSchema,
   source_tags_set: sourceTagsResultSchema,
   collections_list: collectionsListResultSchema,
   collections_create: collectionResultSchema,
