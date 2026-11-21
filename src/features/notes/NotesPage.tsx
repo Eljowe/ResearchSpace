@@ -1,9 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PlusIcon } from '../../components/Icons';
 import { repository } from '../../db/memory';
-import type { Note, Source } from '../../lib/db/types';
 import { citeKey } from '../../lib/csl/citeKey';
 import type { CslItem } from '../../lib/csl/types';
+import type { Source } from '../../lib/db/types';
+import { IpcError, type NoteRecord } from '../../services/contracts';
+import { createNote, deleteNote, listNotes } from '../../services/notes';
+import { NoteEditor, type CitationChip } from './NoteEditor';
+import './notes.css';
+
+/** How long a deleted note can be brought back before the row is soft-deleted. */
+const UNDO_WINDOW_MS = 5000;
 
 function citationKeyFor(source: Source): string {
   const author = source.authors[0] ?? 'Unknown';
@@ -28,73 +35,163 @@ function formatDate(iso: string): string {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+/** The list label: the stored or derived title, never an empty row. */
+function noteTitle(note: NoteRecord): string {
+  const title = (note.title ?? '').trim();
+  return title.length > 0 ? title : 'Untitled note';
+}
+
+/** The first meaningful line of the body, without headings or citation markers. */
+function noteSnippet(body: string): string {
+  const line = body
+    .split('\n')
+    .map((part) =>
+      part
+        .replace(/^#+\s*/, '')
+        .replace(/\[@[^\]]+\]/g, '')
+        .trim(),
+    )
+    .find((part) => part.length > 0);
+  if (line === undefined) return 'Empty note';
+  return line.length > 90 ? `${line.slice(0, 89)}…` : line;
+}
+
+function wordCount(body: string): number {
+  const trimmed = body.trim();
+  return trimmed.length === 0 ? 0 : trimmed.split(/\s+/).length;
+}
+
+/** Newest first, with the id as a stable tiebreak; mirrors `list_notes`. */
+function sortNotes(notes: NoteRecord[]): NoteRecord[] {
+  return [...notes].sort((a, b) => {
+    const byUpdated = b.updatedAt.localeCompare(a.updatedAt);
+    return byUpdated !== 0 ? byUpdated : b.id.localeCompare(a.id);
+  });
+}
+
+function errorText(caught: unknown): string {
+  if (caught instanceof IpcError) return `${caught.code}: ${caught.message}`;
+  if (caught instanceof Error) return `E_INTERNAL: ${caught.message}`;
+  return 'E_INTERNAL: The notes request failed.';
+}
+
 export default function Notes() {
-  const initial = useMemo(() => repository.listNotes(), []);
+  const [notes, setNotes] = useState<NoteRecord[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
+  const [undoNote, setUndoNote] = useState<NoteRecord | null>(null);
+
+  const pendingDelete = useRef<{ id: string; timer: number } | null>(null);
+
   const sources = useMemo(() => repository.listSources(), []);
-  const [notes, setNotes] = useState<Note[]>(initial);
-  const [activeId, setActiveId] = useState<string | null>(initial[0]?.id ?? null);
-  const [title, setTitle] = useState(initial[0]?.title ?? '');
-  const [body, setBody] = useState(initial[0]?.body ?? '');
-  const [sourceIds, setSourceIds] = useState<string[]>(initial[0]?.sourceIds ?? []);
-  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const citations = useMemo<CitationChip[]>(
+    () =>
+      sources.slice(0, 4).map((source) => ({ key: citationKeyFor(source), title: source.title })),
+    [sources],
+  );
 
   const active = notes.find((note) => note.id === activeId) ?? null;
-  const dirty =
-    active !== null &&
-    (title !== active.title ||
-      body !== active.body ||
-      sourceIds.join('|') !== active.sourceIds.join('|'));
 
-  const selectNote = (note: Note): void => {
-    setActiveId(note.id);
-    setTitle(note.title);
-    setBody(note.body);
-    setSourceIds(note.sourceIds);
-    setSavedAt(null);
+  const load = useCallback(async (): Promise<void> => {
+    setLoading(true);
+    try {
+      const loaded = await listNotes();
+      setNotes(loaded);
+      setActiveId((current) =>
+        current !== null && loaded.some((note) => note.id === current)
+          ? current
+          : (loaded[0]?.id ?? null),
+      );
+      setLoadError(null);
+    } catch (caught) {
+      setLoadError(errorText(caught));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const create = useCallback(async (): Promise<void> => {
+    try {
+      const created = await createNote();
+      setNotes((current) => [created, ...current]);
+      setActiveId(created.id);
+      setBanner(null);
+    } catch (caught) {
+      setBanner(errorText(caught));
+    }
+  }, []);
+
+  const handleSaved = useCallback((saved: NoteRecord): void => {
+    setNotes((current) => sortNotes(current.map((note) => (note.id === saved.id ? saved : note))));
+  }, []);
+
+  /** Writes the deferred soft delete; a failure reloads the real list. */
+  const commitDelete = useCallback(
+    async (id: string): Promise<void> => {
+      try {
+        await deleteNote(id);
+      } catch (caught) {
+        setBanner(errorText(caught));
+        await load();
+      }
+    },
+    [load],
+  );
+
+  const requestDelete = (note: NoteRecord): void => {
+    const previous = pendingDelete.current;
+    if (previous !== null) {
+      // One undo window at a time: the older deletion is committed now.
+      window.clearTimeout(previous.timer);
+      pendingDelete.current = null;
+      void commitDelete(previous.id);
+    }
+
+    const remaining = notes.filter((candidate) => candidate.id !== note.id);
+    setNotes(remaining);
+    setActiveId((current) => (current === note.id ? (remaining[0]?.id ?? null) : current));
+    setBanner(null);
+    setUndoNote(note);
+
+    const timer = window.setTimeout(() => {
+      pendingDelete.current = null;
+      setUndoNote(null);
+      void commitDelete(note.id);
+    }, UNDO_WINDOW_MS);
+    pendingDelete.current = { id: note.id, timer };
   };
 
-  const createNote = (): void => {
-    const note: Note = {
-      id: `note-${Math.random().toString(36).slice(2, 9)}`,
-      title: 'Untitled note',
-      body: '',
-      sourceIds: [],
-      tags: ['draft'],
-      updatedAt: new Date().toISOString(),
-    };
-    repository.saveNote(note);
-    setNotes(repository.listNotes());
-    selectNote(note);
+  const undoDelete = (): void => {
+    const pending = pendingDelete.current;
+    if (pending === null) return;
+
+    window.clearTimeout(pending.timer);
+    pendingDelete.current = null;
+    const restored = undoNote;
+    setUndoNote(null);
+    if (restored !== null) {
+      setNotes((current) => sortNotes([...current, restored]));
+      setActiveId(restored.id);
+    }
   };
 
-  const save = (): void => {
-    if (active === null) return;
-    const updated: Note = {
-      ...active,
-      title: title.trim().length === 0 ? 'Untitled note' : title.trim(),
-      body,
-      sourceIds,
-      updatedAt: new Date().toISOString(),
-    };
-    repository.saveNote(updated);
-    setNotes(repository.listNotes());
-    setTitle(updated.title);
-    setSavedAt(new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }));
-  };
-
-  const insertCitation = (source: Source): void => {
-    const key = citationKeyFor(source);
-    setBody((previous) => {
-      const spacer = previous.length === 0 || /\s$/.test(previous) ? '' : ' ';
-      return `${previous}${spacer}[@${key}]`;
-    });
-    setSourceIds((previous) =>
-      previous.includes(source.id) ? previous : [...previous, source.id],
-    );
-    setSavedAt(null);
-  };
-
-  const cited = sources.filter((source) => sourceIds.includes(source.id));
+  // Leaving the screen commits a deletion whose undo window is still open.
+  useEffect(
+    () => () => {
+      const pending = pendingDelete.current;
+      if (pending === null) return;
+      window.clearTimeout(pending.timer);
+      pendingDelete.current = null;
+      void deleteNote(pending.id);
+    },
+    [],
+  );
 
   return (
     <div className="notes">
@@ -102,113 +199,97 @@ export default function Notes() {
         <div className="notes__list-head">
           <div>
             <p className="eyebrow">Notes</p>
-            <p className="page__sub">{notes.length} notes</p>
+            <p className="page__sub">{notes.length === 1 ? '1 note' : `${notes.length} notes`}</p>
           </div>
-          <button type="button" className="btn btn--sm" onClick={createNote}>
+          <button type="button" className="btn btn--sm" onClick={() => void create()}>
             <PlusIcon size={13} />
             New
           </button>
         </div>
 
         <div className="notes__list-scroll">
+          {loading ? <p className="notes__placeholder">Loading notes…</p> : null}
+
+          {!loading && loadError !== null ? (
+            <div className="notes__placeholder" role="alert">
+              <p>Could not load notes ({loadError}).</p>
+              <button type="button" className="btn btn--sm" onClick={() => void load()}>
+                Retry
+              </button>
+            </div>
+          ) : null}
+
+          {!loading && loadError === null && notes.length === 0 ? (
+            <div className="notes__placeholder">
+              <p>No notes yet - create one.</p>
+              <button type="button" className="btn btn--sm" onClick={() => void create()}>
+                New note
+              </button>
+            </div>
+          ) : null}
+
           {notes.map((note) => (
             <button
               key={note.id}
               type="button"
               className={note.id === activeId ? 'note-item note-item--active' : 'note-item'}
               aria-pressed={note.id === activeId}
-              onClick={() => selectNote(note)}
+              onClick={() => setActiveId(note.id)}
             >
-              <div className="note-item__title">{note.title}</div>
+              <div className="note-item__title">{noteTitle(note)}</div>
               <div className="note-item__meta">
                 <span>{formatDate(note.updatedAt)}</span>
                 <span aria-hidden="true">·</span>
-                <span>
-                  {note.sourceIds.length} {note.sourceIds.length === 1 ? 'source' : 'sources'}
-                </span>
-                {note.tags.slice(0, 1).map((tag) => (
-                  <span className="tag" key={tag}>
-                    {tag}
-                  </span>
-                ))}
+                <span>{wordCount(note.body)} words</span>
               </div>
+              <div className="note-item__snippet">{noteSnippet(note.body)}</div>
             </button>
           ))}
         </div>
       </aside>
 
       <section className="notes__editor" aria-label="Note editor">
-        {active === null ? (
-          <div className="empty">
-            <p>No note selected.</p>
-            <button type="button" className="btn btn--sm" onClick={createNote}>
-              <PlusIcon size={13} />
-              New note
+        {banner !== null ? (
+          <div className="note-editor__banner" role="alert">
+            <span>{banner}</span>
+            <button
+              type="button"
+              className="btn btn--sm btn--ghost"
+              onClick={() => setBanner(null)}
+            >
+              Dismiss
             </button>
           </div>
-        ) : (
-          <>
-            <div className="notes__editor-head">
-              <p className="eyebrow">Note</p>
-              <span className="notes__save-state">
-                {dirty ? 'Unsaved changes' : savedAt !== null ? `Saved at ${savedAt}` : 'Saved'}
-              </span>
-            </div>
+        ) : null}
 
-            <input
-              className="notes__title-input"
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              aria-label="Note title"
-              placeholder="Note title"
-            />
-
-            <div className="citation-bar">
-              <span className="eyebrow">Insert citation</span>
-              {sources.slice(0, 4).map((source) => (
-                <button
-                  key={source.id}
-                  type="button"
-                  className="citation-chip"
-                  title={`Insert ${citationKeyFor(source)} — ${source.title}`}
-                  onClick={() => insertCitation(source)}
-                >
-                  {citationKeyFor(source)}
-                </button>
-              ))}
-            </div>
-
-            <textarea
-              className="notes__textarea"
-              value={body}
-              onChange={(event) => setBody(event.target.value)}
-              aria-label="Note body"
-              placeholder="Write, link claims, and cite sources with [@key]."
-              spellCheck
-            />
-
-            <div className="notes__footer">
-              <button type="button" className="btn btn--primary" onClick={save} disabled={!dirty}>
-                Save note
+        {active === null ? (
+          <div className="empty">
+            <p>{loading ? 'Loading notes…' : 'No notes yet - create one.'}</p>
+            {loading ? null : (
+              <button type="button" className="btn btn--sm" onClick={() => void create()}>
+                New note
               </button>
-              <span className="notes__save-state">
-                Markdown-style citations, e.g. [@okafor2024sparse]
-              </span>
-            </div>
-
-            {cited.length > 0 ? (
-              <div className="notes__source-tags">
-                <span className="eyebrow">Cited</span>
-                {cited.map((source) => (
-                  <span className="tag" key={source.id} title={source.title}>
-                    {citationKeyFor(source)}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-          </>
+            )}
+          </div>
+        ) : (
+          <NoteEditor
+            key={active.id}
+            note={active}
+            citations={citations}
+            onSaved={handleSaved}
+            onDelete={requestDelete}
+          />
         )}
       </section>
+
+      {undoNote !== null ? (
+        <div className="notes__snackbar" role="status" aria-live="polite">
+          <span>{`Deleted “${noteTitle(undoNote)}”.`}</span>
+          <button type="button" className="btn btn--sm" onClick={undoDelete}>
+            Undo
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

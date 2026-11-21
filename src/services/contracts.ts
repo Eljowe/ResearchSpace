@@ -175,6 +175,85 @@ export const updateSourceMetadataResultSchema = z.object({
 export type UpdateSourceMetadataResult = z.infer<typeof updateSourceMetadataResultSchema>;
 
 /**
+ * Notes contracts; mirror `NoteRow` in `src-tauri/src/db/notes.rs` and the
+ * argument checks in `src-tauri/src/commands/notes.rs`.
+ *
+ * `body` is Markdown source, not rendered HTML: the preview is produced by the
+ * pure renderer in `src/lib/markdown.ts`. `title` is nullable because the
+ * renderer derives it from the first heading until the user types one.
+ *
+ * The delete pair exists so the 5 s undo in the notes screen can defer the
+ * actual soft delete instead of dropping the row immediately.
+ */
+
+/** Longest accepted title; mirrors `NOTE_TITLE_MAX_LENGTH` in Rust. */
+export const NOTE_TITLE_MAX_LENGTH = 500;
+
+/** Longest accepted body; mirrors `NOTE_BODY_MAX_LENGTH` in Rust. */
+export const NOTE_BODY_MAX_LENGTH = 1_000_000;
+
+export const noteSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().max(NOTE_TITLE_MAX_LENGTH).nullable(),
+  body: z.string().max(NOTE_BODY_MAX_LENGTH),
+  updatedAt: z.string().min(1),
+});
+
+export type NoteRecord = z.infer<typeof noteSchema>;
+
+/** `notes_list` response, most recently updated first. */
+export const notesListResultSchema = z.object({ notes: z.array(noteSchema) });
+
+export type NotesListResult = z.infer<typeof notesListResultSchema>;
+
+/** `notes_get` payload. */
+export const notesGetPayloadSchema = z.object({ id: z.string().trim().min(1) });
+
+export type NotesGetPayload = z.infer<typeof notesGetPayloadSchema>;
+
+/** `notes_get` response. */
+export const notesGetResultSchema = z.object({ note: noteSchema });
+
+export type NotesGetResult = z.infer<typeof notesGetResultSchema>;
+
+/** `notes_create` payload; omitted fields start empty. */
+export const notesCreatePayloadSchema = z.object({
+  title: z.string().max(NOTE_TITLE_MAX_LENGTH).optional(),
+  body: z.string().max(NOTE_BODY_MAX_LENGTH).optional(),
+});
+
+export type NotesCreatePayload = z.infer<typeof notesCreatePayloadSchema>;
+
+/** `notes_create` response. */
+export const notesCreateResultSchema = z.object({ note: noteSchema });
+
+export type NotesCreateResult = z.infer<typeof notesCreateResultSchema>;
+
+/** `notes_update` payload: the whole editable state, so saves are idempotent. */
+export const notesUpdatePayloadSchema = z.object({
+  id: z.string().trim().min(1),
+  title: z.string().max(NOTE_TITLE_MAX_LENGTH).nullable(),
+  body: z.string().max(NOTE_BODY_MAX_LENGTH),
+});
+
+export type NotesUpdatePayload = z.infer<typeof notesUpdatePayloadSchema>;
+
+/** `notes_update` response. */
+export const notesUpdateResultSchema = z.object({ note: noteSchema });
+
+export type NotesUpdateResult = z.infer<typeof notesUpdateResultSchema>;
+
+/** `notes_delete` payload. */
+export const notesDeletePayloadSchema = z.object({ id: z.string().trim().min(1) });
+
+export type NotesDeletePayload = z.infer<typeof notesDeletePayloadSchema>;
+
+/** `notes_delete` response: the id that was soft-deleted. */
+export const notesDeleteResultSchema = z.object({ id: z.string().min(1) });
+
+export type NotesDeleteResult = z.infer<typeof notesDeleteResultSchema>;
+
+/**
  * LLM provider ids accepted in settings; mirrors `PROVIDER_IDS` in
  * `src-tauri/src/db/settings.rs`.
  */
@@ -256,6 +335,11 @@ export const commandResultSchemas = {
   store_write: storeWriteResultSchema,
   store_read: storeReadResultSchema,
   store_delete: storeDeleteResultSchema,
+  notes_list: notesListResultSchema,
+  notes_get: notesGetResultSchema,
+  notes_create: notesCreateResultSchema,
+  notes_update: notesUpdateResultSchema,
+  notes_delete: notesDeleteResultSchema,
   llm_key_set: llmKeyStatusSchema,
   llm_key_status: llmKeyStatusSchema,
   llm_key_delete: llmKeyStatusSchema,

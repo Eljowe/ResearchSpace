@@ -1,0 +1,390 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { z } from 'zod';
+import { firstHeading, renderMarkdown } from '../../lib/markdown';
+import { IpcError, type NoteRecord } from '../../services/contracts';
+import { updateNote } from '../../services/notes';
+
+/** One citation shortcut offered above the textarea; inserts `[@key]`. */
+export interface CitationChip {
+  key: string;
+  title: string;
+}
+
+/** Debounce before an edit is written; matches the UX autosave timing. */
+const AUTOSAVE_DELAY_MS = 800;
+
+/** How long the "Saved" confirmation stays highlighted. */
+const SAVED_FLASH_MS = 1600;
+
+const DRAFT_PREFIX = 'researchSpace.noteDraft.';
+
+type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'failed';
+
+/** The unsaved state kept in `sessionStorage`, so a crash or reload recovers it. */
+interface NoteDraft {
+  title: string;
+  titleTouched: boolean;
+  body: string;
+}
+
+const draftSchema = z.object({
+  title: z.string(),
+  titleTouched: z.boolean(),
+  body: z.string(),
+});
+
+function draftKey(id: string): string {
+  return `${DRAFT_PREFIX}${id}`;
+}
+
+function readDraft(id: string): NoteDraft | null {
+  try {
+    const raw = window.sessionStorage.getItem(draftKey(id));
+    if (raw === null) return null;
+    const value: unknown = JSON.parse(raw);
+    const parsed = draftSchema.safeParse(value);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDraft(id: string, draft: NoteDraft): void {
+  try {
+    window.sessionStorage.setItem(draftKey(id), JSON.stringify(draft));
+  } catch {
+    // Session storage is optional; autosave and the error state still work.
+  }
+}
+
+function clearDraft(id: string): void {
+  try {
+    window.sessionStorage.removeItem(draftKey(id));
+  } catch {
+    // Nothing to remove when storage is unavailable.
+  }
+}
+
+function statusLabel(status: SaveStatus, savedAt: string | null): string {
+  switch (status) {
+    case 'dirty':
+      return 'Unsaved changes';
+    case 'saving':
+      return 'Saving…';
+    case 'saved':
+      return savedAt === null ? 'Saved' : `Saved ${savedAt}`;
+    case 'failed':
+      return 'Not saved';
+    case 'idle':
+      return 'Saved';
+  }
+}
+
+interface NoteEditorProps {
+  note: NoteRecord;
+  citations: CitationChip[];
+  onSaved: (note: NoteRecord) => void;
+  onDelete: (note: NoteRecord) => void;
+}
+
+/**
+ * One note: title, Markdown body, preview, and autosave.
+ *
+ * The parent keys this component by note id, so every field starts from the
+ * selected note. A save is debounced 800 ms; Ctrl+Enter flushes immediately.
+ * While the title field is untouched the title follows the first `# Heading`
+ * in the body, which is why the note can be written before it is named.
+ */
+export function NoteEditor({ note, citations, onSaved, onDelete }: NoteEditorProps) {
+  const storedTitle = note.title ?? '';
+
+  const [titleInput, setTitleInput] = useState(storedTitle);
+  const [titleTouched, setTitleTouched] = useState(false);
+  const [body, setBody] = useState(note.body);
+  const [status, setStatus] = useState<SaveStatus>('idle');
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [error, setError] = useState<{ code: string; message: string } | null>(null);
+  const [mode, setMode] = useState<'write' | 'preview'>('write');
+  const [offeredDraft, setOfferedDraft] = useState<NoteDraft | null>(null);
+  const [pendingCaret, setPendingCaret] = useState<number | null>(null);
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const savedRef = useRef<{ title: string; body: string }>({ title: storedTitle, body: note.body });
+  const sequence = useRef(0);
+  const timerRef = useRef<number | null>(null);
+  const draftChecked = useRef(false);
+
+  const derivedTitle = useMemo(() => firstHeading(body) ?? '', [body]);
+  const displayTitle = titleTouched
+    ? titleInput
+    : derivedTitle.length > 0
+      ? derivedTitle
+      : storedTitle;
+  const effectiveTitle = displayTitle.trim();
+
+  const persist = useCallback(
+    async (title: string, text: string, seq: number): Promise<void> => {
+      setStatus('saving');
+      try {
+        const saved = await updateNote({ id: note.id, title, body: text });
+        if (seq !== sequence.current) return;
+
+        savedRef.current = { title: saved.title ?? '', body: saved.body };
+        clearDraft(note.id);
+        setError(null);
+        setSavedAt(
+          new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }),
+        );
+        setStatus('saved');
+        onSaved(saved);
+      } catch (caught) {
+        if (seq !== sequence.current) return;
+
+        setError({
+          code: caught instanceof IpcError ? caught.code : 'E_INTERNAL',
+          message: caught instanceof Error ? caught.message : 'The note could not be saved.',
+        });
+        setStatus('failed');
+      }
+    },
+    [note.id, onSaved],
+  );
+
+  // Autosave: arm one timer per editing burst, and keep the draft for recovery.
+  useEffect(() => {
+    if (body === savedRef.current.body && effectiveTitle === savedRef.current.title) {
+      return;
+    }
+
+    setStatus('dirty');
+    setError(null);
+    writeDraft(note.id, { title: effectiveTitle, titleTouched, body });
+
+    sequence.current += 1;
+    const seq = sequence.current;
+
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      void persist(effectiveTitle, body, seq);
+    }, AUTOSAVE_DELAY_MS);
+
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [body, effectiveTitle, note.id, persist, titleTouched]);
+
+  // Let the saved flash fade back to the resting label.
+  useEffect(() => {
+    if (status !== 'saved') return;
+    const timer = window.setTimeout(() => setStatus('idle'), SAVED_FLASH_MS);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
+  // Offer a recovered draft once, when this note opens.
+  useEffect(() => {
+    if (draftChecked.current) return;
+    draftChecked.current = true;
+
+    const stored = readDraft(note.id);
+    if (stored === null) return;
+    if (stored.body === note.body && stored.title === storedTitle) {
+      clearDraft(note.id);
+      return;
+    }
+    setOfferedDraft(stored);
+  }, [note.id, note.body, storedTitle]);
+
+  // A citation chip moves focus back to the textarea, caret after the marker.
+  useEffect(() => {
+    if (pendingCaret === null) return;
+    const textarea = textareaRef.current;
+    if (textarea !== null) {
+      textarea.focus();
+      textarea.setSelectionRange(pendingCaret, pendingCaret);
+    }
+    setPendingCaret(null);
+  }, [pendingCaret]);
+
+  const saveNow = useCallback((): void => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (body === savedRef.current.body && effectiveTitle === savedRef.current.title) {
+      return;
+    }
+    sequence.current += 1;
+    writeDraft(note.id, { title: effectiveTitle, titleTouched, body });
+    void persist(effectiveTitle, body, sequence.current);
+  }, [body, effectiveTitle, note.id, persist, titleTouched]);
+
+  const insertCitation = (key: string): void => {
+    const spacer = body.length === 0 || /\s$/.test(body) ? '' : ' ';
+    const next = `${body}${spacer}[@${key}]`;
+    setBody(next);
+    setPendingCaret(next.length);
+  };
+
+  const restoreDraft = (): void => {
+    if (offeredDraft === null) return;
+    setTitleInput(offeredDraft.title);
+    setTitleTouched(offeredDraft.titleTouched);
+    setBody(offeredDraft.body);
+    setOfferedDraft(null);
+  };
+
+  const discardDraft = (): void => {
+    clearDraft(note.id);
+    setOfferedDraft(null);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      saveNow();
+    }
+  };
+
+  const titleId = `note-title-${note.id}`;
+  const bodyId = `note-body-${note.id}`;
+  const saving = status === 'dirty' || status === 'saving';
+
+  return (
+    <div className="note-editor" onKeyDown={onKeyDown}>
+      <div className="notes__editor-head">
+        <p className="eyebrow">Note</p>
+        <span
+          className={
+            status === 'saved' ? 'notes__save-state notes__save-state--flash' : 'notes__save-state'
+          }
+          aria-live="polite"
+        >
+          <span
+            className={saving ? 'notes__save-dot notes__save-dot--dirty' : 'notes__save-dot'}
+            aria-hidden="true"
+          />
+          {statusLabel(status, savedAt)}
+        </span>
+        <div className="note-editor__actions">
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost"
+            onClick={() => onDelete(note)}
+            aria-label="Delete this note"
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+
+      <label className="notes__label" htmlFor={titleId}>
+        Note title
+      </label>
+      <input
+        id={titleId}
+        className="notes__title-input"
+        value={displayTitle}
+        onChange={(event) => {
+          setTitleInput(event.target.value);
+          setTitleTouched(true);
+        }}
+        placeholder="Note title"
+        autoComplete="off"
+      />
+
+      <div className="note-editor__bar">
+        <div className="note-editor__mode" role="group" aria-label="Editor mode">
+          <button
+            type="button"
+            className="note-editor__mode-btn"
+            aria-pressed={mode === 'write'}
+            onClick={() => setMode('write')}
+          >
+            Write
+          </button>
+          <button
+            type="button"
+            className="note-editor__mode-btn"
+            aria-pressed={mode === 'preview'}
+            onClick={() => setMode('preview')}
+          >
+            Preview
+          </button>
+        </div>
+        <span className="note-editor__hint">Ctrl+Enter saves now</span>
+      </div>
+
+      {offeredDraft !== null ? (
+        <div className="note-editor__draft" role="status">
+          <span>Restore draft? An unsaved version of this note was kept in this session.</span>
+          <button type="button" className="btn btn--sm" onClick={restoreDraft}>
+            Restore draft
+          </button>
+          <button type="button" className="btn btn--sm btn--ghost" onClick={discardDraft}>
+            Discard
+          </button>
+        </div>
+      ) : null}
+
+      {status === 'failed' && error !== null ? (
+        <div className="note-editor__error" role="alert">
+          <span>{`Could not save (${error.code}). Your text is kept in this session as a draft.`}</span>
+          <button type="button" className="btn btn--sm" onClick={saveNow}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+
+      <div className="citation-bar">
+        <span className="eyebrow">Insert citation</span>
+        {citations.map((citation) => (
+          <button
+            key={citation.key}
+            type="button"
+            className="citation-chip"
+            title={`Insert ${citation.key} — ${citation.title}`}
+            aria-label={`Insert citation ${citation.key}`}
+            onClick={() => insertCitation(citation.key)}
+          >
+            {citation.key}
+          </button>
+        ))}
+      </div>
+
+      {mode === 'write' ? (
+        <>
+          <label className="notes__label" htmlFor={bodyId}>
+            Note body, Markdown
+          </label>
+          <textarea
+            id={bodyId}
+            ref={textareaRef}
+            className="notes__textarea"
+            value={body}
+            onChange={(event) => setBody(event.target.value)}
+            placeholder="Write in Markdown. Start with # Title to name the note."
+            spellCheck
+          />
+        </>
+      ) : (
+        <div className="notes__preview" role="region" aria-label="Markdown preview">
+          {body.trim().length === 0 ? (
+            <p className="muted">Nothing to preview yet.</p>
+          ) : (
+            <div dangerouslySetInnerHTML={{ __html: renderMarkdown(body) }} />
+          )}
+        </div>
+      )}
+
+      <p className="note-editor__footnote muted">
+        {`Citations are Markdown markers, e.g. [@okafor2024sparse]. Changes save ${AUTOSAVE_DELAY_MS / 1000} s after you stop typing.`}
+      </p>
+    </div>
+  );
+}

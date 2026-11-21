@@ -6,6 +6,7 @@
 
 pub mod connection;
 pub mod migrate;
+pub mod notes;
 pub mod settings;
 pub mod sources;
 

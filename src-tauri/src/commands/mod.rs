@@ -6,6 +6,7 @@
 pub mod app;
 pub mod import;
 pub mod metadata;
+pub mod notes;
 pub mod secrets;
 pub mod sources;
 pub mod store;
@@ -13,6 +14,7 @@ pub mod store;
 pub use app::{app_info, AppInfo};
 pub use import::{import_pdf, ImportResult};
 pub use metadata::lookup_metadata;
+pub use notes::{notes_create, notes_delete, notes_get, notes_list, notes_update};
 pub use secrets::{
     llm_key_delete, llm_key_set, llm_key_status, llm_settings_get, llm_settings_set,
 };

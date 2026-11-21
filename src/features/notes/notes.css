@@ -1,0 +1,252 @@
+/*
+ * Notes screen additions.
+ *
+ * The two-pane frame, list rows, textarea, and citation chips come from
+ * `src/styles/base.css`; this file styles only what M3-03 added: the save
+ * indicator, editor toolbar, Markdown preview, draft and error panels, and the
+ * undo snackbar.
+ */
+
+.notes__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.notes__placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 16px 14px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.note-item__snippet {
+  margin-top: 5px;
+  overflow: hidden;
+  color: var(--muted-2);
+  font-size: 10.5px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.note-editor__actions {
+  margin-left: auto;
+}
+
+.notes__save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.notes__save-state--flash {
+  color: var(--success);
+}
+
+.notes__save-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+}
+
+.notes__save-dot--dirty {
+  background: var(--warning);
+}
+
+.note-editor__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.note-editor__mode {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+
+.note-editor__mode-btn {
+  height: 26px;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+
+.note-editor__mode-btn:hover {
+  color: var(--fg);
+}
+
+.note-editor__mode-btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.note-editor__hint,
+.note-editor__footnote {
+  color: var(--muted-2);
+  font-size: 10.5px;
+}
+
+.note-editor__footnote {
+  margin-top: 10px;
+}
+
+.note-editor__draft,
+.note-editor__error,
+.note-editor__banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel-2);
+  color: var(--fg);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.note-editor__draft {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.note-editor__error {
+  border-color: var(--danger);
+}
+
+.notes__preview {
+  flex: 1;
+  min-height: 260px;
+  overflow-y: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.notes__preview h1,
+.notes__preview h2,
+.notes__preview h3,
+.notes__preview h4 {
+  margin: 1.1em 0 0.4em;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.notes__preview h1 {
+  font-size: 1.35em;
+}
+
+.notes__preview h2 {
+  font-size: 1.2em;
+}
+
+.notes__preview h3 {
+  font-size: 1.08em;
+}
+
+.notes__preview h4 {
+  font-size: 1em;
+}
+
+.notes__preview > div > :first-child {
+  margin-top: 0;
+}
+
+.notes__preview p {
+  margin: 0.6em 0;
+}
+
+.notes__preview ul,
+.notes__preview ol {
+  margin: 0.6em 0;
+  padding-left: 1.4em;
+}
+
+.notes__preview li {
+  margin: 0.2em 0;
+}
+
+.notes__preview blockquote {
+  margin: 0.8em 0;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--accent-line);
+  color: var(--muted);
+}
+
+.notes__preview code {
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.notes__preview pre {
+  margin: 0.8em 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel-2);
+}
+
+.notes__preview pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.notes__preview a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.notes__snackbar {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+  color: var(--fg);
+  font-size: 12px;
+  transform: translateX(-50%);
+}
