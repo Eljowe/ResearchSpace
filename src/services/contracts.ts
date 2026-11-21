@@ -7,6 +7,7 @@
  */
 
 import { z } from 'zod';
+import { cslItemSchema } from '../lib/csl/schema';
 
 /**
  * Error codes mirror `ErrorCode` in `src-tauri/src/error.rs` and the taxonomy
@@ -133,11 +134,52 @@ export const lookupMetadataResultSchema = z.object({
 
 export type LookupMetadataResult = z.infer<typeof lookupMetadataResultSchema>;
 
+/**
+ * `update_source_metadata` payload; mirrors the `source_id`/`csl` arguments in
+ * `src-tauri/src/commands/sources.rs`. The CSL record is validated here and
+ * again in Rust before the one write that updates `csl_json` and its derived
+ * columns.
+ */
+export const updateSourceMetadataPayloadSchema = z.object({
+  sourceId: z.string().min(1),
+  csl: cslItemSchema,
+});
+
+export type UpdateSourceMetadataPayload = z.infer<typeof updateSourceMetadataPayloadSchema>;
+
+/**
+ * One `sources` row after a metadata save; mirrors `SourceMetadataRow` in
+ * `src-tauri/src/db/sources.rs`. `csl` is parsed JSON, not the stored string.
+ */
+export const sourceMetadataSchema = z.object({
+  id: z.string().min(1),
+  csl: cslItemSchema,
+  citeKey: z.string().min(1),
+  title: z.string(),
+  authors: z.string(),
+  year: z.number().int().nullable(),
+  container: z.string().nullable(),
+  doi: z.string().nullable(),
+  url: z.string().nullable(),
+  metadataIncomplete: z.boolean(),
+  updatedAt: z.string().min(1),
+});
+
+export type SourceMetadata = z.infer<typeof sourceMetadataSchema>;
+
+/** `update_source_metadata` response: `{ source }` around the updated row. */
+export const updateSourceMetadataResultSchema = z.object({
+  source: sourceMetadataSchema,
+});
+
+export type UpdateSourceMetadataResult = z.infer<typeof updateSourceMetadataResultSchema>;
+
 /** Result schemas keyed by command name. Every registered command needs one. */
 export const commandResultSchemas = {
   app_info: appInfoSchema,
   import_pdf: importResultSchema,
   lookup_metadata: lookupMetadataResultSchema,
+  update_source_metadata: updateSourceMetadataResultSchema,
   store_write: storeWriteResultSchema,
   store_read: storeReadResultSchema,
   store_delete: storeDeleteResultSchema,

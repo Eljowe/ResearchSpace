@@ -32,6 +32,7 @@ pub fn run() {
             commands::app::app_info,
             commands::import::import_pdf,
             commands::metadata::lookup_metadata,
+            commands::sources::update_source_metadata,
             commands::store::store_write,
             commands::store::store_read,
             commands::store::store_delete,

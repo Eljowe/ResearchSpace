@@ -1,10 +1,14 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { StatusChip } from '../../components/StatusChip';
-import { PlusIcon, UploadIcon } from '../../components/Icons';
+import { PlusIcon } from '../../components/Icons';
 import { repository } from '../../db/memory';
 import type { Source } from '../../lib/db/types';
-import { createBrowserFileStore } from '../../services/store';
+import type { CslItem, CslName } from '../../lib/csl/types';
+import { metadataComplete } from '../../lib/csl/derive';
+import type { ImportResult, SourceMetadata } from '../../services/contracts';
+import ImportButton from './ImportButton';
+import MetadataForm from './MetadataForm';
 
 type FilterId = 'all' | 'reading' | 'read' | 'queued' | 'pdf';
 
@@ -32,56 +36,98 @@ function authorLine(authors: string[]): string {
   return `${authors[0]} et al.`;
 }
 
+/** Splits a display name back into CSL parts for the form's initial state. */
+function displayNameToCsl(name: string): CslName {
+  const trimmed = name.trim();
+  const comma = trimmed.lastIndexOf(',');
+  if (comma > 0) {
+    const family = trimmed.slice(0, comma).trim();
+    const given = trimmed.slice(comma + 1).trim();
+    return given.length > 0 ? { family, given } : { family };
+  }
+
+  const parts = trimmed.split(/\s+/).filter((part) => part.length > 0);
+  if (parts.length >= 2) {
+    const family = parts[parts.length - 1] ?? trimmed;
+    return { family, given: parts.slice(0, -1).join(' ') };
+  }
+  return { literal: trimmed };
+}
+
+/** The seed rows carry display fields; the form edits a CSL record. */
+function cslFromSource(source: Source): CslItem {
+  const csl: CslItem = {
+    id: source.id,
+    type: 'other',
+    title: source.title,
+  };
+
+  const authors = source.authors.map(displayNameToCsl);
+  if (authors.length > 0) {
+    csl.author = authors;
+  }
+  if (source.year !== null) {
+    csl.issued = { 'date-parts': [[source.year]] };
+  }
+  if (source.venue.trim().length > 0) {
+    csl['container-title'] = source.venue;
+  }
+
+  return csl;
+}
+
 export default function Library() {
   const [sources, setSources] = useState<Source[]>(() => repository.listSources());
   const [filter, setFilter] = useState<FilterId>('all');
   const [doi, setDoi] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
-  const [importing, setImporting] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const visible = useMemo(
     () => sources.filter((source) => matchesFilter(source, filter)),
     [sources, filter],
   );
 
+  const selected = sources.find((source) => source.id === selectedId);
+  const selectedCsl = selected === undefined ? null : cslFromSource(selected);
+
   const refresh = (message: string | null): void => {
     setSources(repository.listSources());
     setNotice(message);
   };
 
-  const handleImport = async (): Promise<void> => {
-    setImporting(true);
-    try {
-      const picked = await createBrowserFileStore().pickFiles({
-        accept: 'application/pdf,.pdf',
-        multiple: true,
+  const handleImported = (result: ImportResult): void => {
+    if (repository.getSource(result.sourceId) === undefined) {
+      repository.addSource({
+        id: result.sourceId,
+        title: result.status === 'duplicate' ? 'Existing PDF' : 'Imported PDF',
+        authors: [],
+        year: null,
+        venue: result.status === 'duplicate' ? 'Already in library' : 'Local PDF',
+        status: 'queued',
+        tags: ['pdf'],
+        kind: 'pdf',
+        addedAt: new Date().toISOString(),
+        progress: 0,
       });
-      if (picked.length === 0) return;
-
-      for (const file of picked) {
-        repository.addSource({
-          id: newId(),
-          title: file.name.replace(/\.pdf$/i, ''),
-          authors: ['Unknown authors'],
-          year: null,
-          venue: 'Local PDF',
-          status: 'queued',
-          tags: ['pdf', 'unread'],
-          kind: 'pdf',
-          addedAt: new Date().toISOString(),
-          progress: 0,
-        });
-      }
-      refresh(
-        picked.length === 1
-          ? 'Imported 1 PDF. Text extraction arrives with the desktop shell.'
-          : `Imported ${picked.length} PDFs. Text extraction arrives with the desktop shell.`,
-      );
-    } catch {
-      setNotice('That file could not be read. Only local PDFs are supported.');
-    } finally {
-      setImporting(false);
     }
+    refresh(
+      result.status === 'duplicate' ? 'That PDF is already in the library.' : 'PDF imported.',
+    );
+  };
+
+  const handleSaved = (source: SourceMetadata): void => {
+    repository.updateSource(source.id, {
+      title: source.title.length > 0 ? source.title : 'Untitled',
+      authors: source.authors.length > 0 ? source.authors.split('; ') : [],
+      year: source.year,
+      venue: source.container ?? 'Unknown venue',
+    });
+    refresh(
+      source.metadataIncomplete
+        ? 'Metadata saved. Some required fields are still missing.'
+        : 'Metadata saved.',
+    );
   };
 
   const handleAddByDoi = (event: FormEvent<HTMLFormElement>): void => {
@@ -117,15 +163,7 @@ export default function Library() {
           </p>
         </div>
         <div className="page__actions">
-          <button
-            type="button"
-            className="btn btn--primary"
-            onClick={() => void handleImport()}
-            disabled={importing}
-          >
-            <UploadIcon size={15} />
-            {importing ? 'Reading…' : 'Import PDF'}
-          </button>
+          <ImportButton onImported={handleImported} />
         </div>
       </div>
 
@@ -162,57 +200,124 @@ export default function Library() {
           </form>
         </div>
 
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th style={{ width: '38%' }}>Title</th>
-                <th style={{ width: '17%' }}>Authors</th>
-                <th style={{ width: '7%' }}>Year</th>
-                <th style={{ width: '17%' }}>Venue</th>
-                <th style={{ width: '9%' }}>Status</th>
-                <th style={{ width: '12%' }}>Tags</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visible.map((source) => (
-                <tr key={source.id}>
-                  <td className="table__title-cell">
-                    <Link className="source-title" to={`/reader/${source.id}`}>
-                      {source.title}
-                    </Link>
-                    <span className="source-kind">{source.kind}</span>
-                  </td>
-                  <td>
-                    <div className="source-authors truncate" title={source.authors.join(', ')}>
-                      {authorLine(source.authors)}
-                    </div>
-                  </td>
-                  <td className="cell-num">{source.year ?? '—'}</td>
-                  <td>
-                    <div className="truncate" title={source.venue}>
-                      {source.venue}
-                    </div>
-                  </td>
-                  <td>
-                    <StatusChip status={source.status} />
-                  </td>
-                  <td>
-                    <div className="tag-row">
-                      {source.tags.slice(0, 3).map((tag) => (
-                        <span className="tag" key={tag}>
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {visible.length === 0 ? (
-            <div className="empty">No sources match this filter yet.</div>
-          ) : null}
+        <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 1 560px', minWidth: 0 }}>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '34%' }}>Title</th>
+                    <th style={{ width: '15%' }}>Authors</th>
+                    <th style={{ width: '6%' }}>Year</th>
+                    <th style={{ width: '15%' }}>Venue</th>
+                    <th style={{ width: '8%' }}>Status</th>
+                    <th style={{ width: '10%' }}>Tags</th>
+                    <th style={{ width: '12%' }}>Metadata</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible.map((source) => (
+                    <tr
+                      key={source.id}
+                      style={
+                        selectedId === source.id ? { background: 'var(--panel-2)' } : undefined
+                      }
+                    >
+                      <td className="table__title-cell">
+                        <Link className="source-title" to={`/reader/${source.id}`}>
+                          {source.title}
+                        </Link>
+                        <span className="source-kind">{source.kind}</span>
+                      </td>
+                      <td>
+                        <div className="source-authors truncate" title={source.authors.join(', ')}>
+                          {authorLine(source.authors)}
+                        </div>
+                      </td>
+                      <td className="cell-num">{source.year ?? '—'}</td>
+                      <td>
+                        <div className="truncate" title={source.venue}>
+                          {source.venue}
+                        </div>
+                      </td>
+                      <td>
+                        <StatusChip status={source.status} />
+                      </td>
+                      <td>
+                        <div className="tag-row">
+                          {source.tags.slice(0, 3).map((tag) => (
+                            <span className="tag" key={tag}>
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          aria-pressed={selectedId === source.id}
+                          onClick={() => setSelectedId(source.id)}
+                        >
+                          {selectedId === source.id ? 'Editing' : 'Edit metadata'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {visible.length === 0 ? (
+                <div className="empty">No sources match this filter yet.</div>
+              ) : null}
+            </div>
+          </div>
+
+          <aside
+            aria-label="Metadata inspector"
+            style={{ flex: '0 1 340px', width: 340, maxWidth: '100%' }}
+          >
+            {selected === undefined || selectedCsl === null ? (
+              <div className="card" style={{ padding: 16 }}>
+                <p className="eyebrow">Inspector</p>
+                <p className="field__hint">
+                  Select a paper&apos;s metadata button to inspect and edit it.
+                </p>
+              </div>
+            ) : (
+              <div className="card" style={{ padding: 16, display: 'grid', gap: 14 }}>
+                <div>
+                  <p className="eyebrow">Inspector</p>
+                  <p style={{ margin: '4px 0', fontWeight: 600 }}>{selected.title}</p>
+                  <dl
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'auto 1fr',
+                      gap: '4px 10px',
+                      margin: 0,
+                      fontSize: 12,
+                    }}
+                  >
+                    <dt className="field__label">Authors</dt>
+                    <dd style={{ margin: 0 }}>{authorLine(selected.authors)}</dd>
+                    <dt className="field__label">Year</dt>
+                    <dd style={{ margin: 0 }}>{selected.year ?? '—'}</dd>
+                    <dt className="field__label">Status</dt>
+                    <dd style={{ margin: 0 }}>
+                      <StatusChip status={selected.status} />
+                    </dd>
+                  </dl>
+                </div>
+
+                <MetadataForm
+                  key={selected.id}
+                  sourceId={selected.id}
+                  initialCsl={selectedCsl}
+                  metadataIncomplete={!metadataComplete(selectedCsl)}
+                  onSaved={handleSaved}
+                />
+              </div>
+            )}
+          </aside>
         </div>
       </div>
     </div>
