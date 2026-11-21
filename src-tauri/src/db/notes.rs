@@ -134,9 +134,11 @@ pub fn create_note(
 
 /// Writes `title` and `body_md` and bumps `updated_at`, in one transaction.
 ///
-/// `updated_at` always moves forward: it is ordered by the notes list, and two
-/// autosaves can land in the same millisecond. When SQLite's clock has not
-/// advanced, the previous value plus one millisecond is used instead.
+/// `updated_at` always moves strictly past every live note's timestamp: it is
+/// ordered by the notes list, and another note may have been written in the
+/// millisecond this edit reads, or while the clock was skewed. When SQLite's
+/// clock is not past the newest stored value, that value plus one millisecond
+/// is used instead, so the edited note is always listed first.
 pub fn update_note(
     connection: &Connection,
     id: &str,
@@ -150,9 +152,15 @@ pub fn update_note(
             SET title = :title,
                 body_md = :body_md,
                 updated_at = CASE
-                    WHEN strftime('%Y-%m-%dT%H:%M:%fZ','now') > updated_at
+                    WHEN strftime('%Y-%m-%dT%H:%M:%fZ','now') > (
+                        SELECT MAX(updated_at) FROM notes WHERE deleted_at IS NULL
+                    )
                       THEN strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                    ELSE strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds')
+                    ELSE strftime(
+                        '%Y-%m-%dT%H:%M:%fZ',
+                        (SELECT MAX(updated_at) FROM notes WHERE deleted_at IS NULL),
+                        '+0.001 seconds'
+                    )
                 END
           WHERE id = :id AND deleted_at IS NULL",
         named_params! {
@@ -323,6 +331,50 @@ mod tests {
             .map(|note| note.id)
             .collect::<Vec<_>>();
         assert_eq!(ids, vec![first.id, third.id, second.id]);
+    }
+
+    #[test]
+    fn editing_a_note_puts_it_first_even_when_the_clock_lags() {
+        let (_temp, db) = open("notes-edit-first");
+
+        let edited = create(&db, "Edited", "first draft");
+        let other = create(&db, "Other", "second draft");
+
+        for round in 0..20 {
+            // A competing timestamp just ahead of the clock: a note written in
+            // the millisecond the edit reads, or one written while the system
+            // clock stepped backwards. The edit must outrank it either way.
+            db.with_connection(|connection| {
+                connection.execute(
+                    "UPDATE notes
+                        SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now','+0.001 seconds')
+                      WHERE id = ?1",
+                    params![other.id],
+                )?;
+                Ok(())
+            })
+            .expect("the competing timestamp should write");
+            let competing = get(&db, &other.id).expect("the other note should exist");
+
+            let body = format!("draft {round}");
+            let updated = update(&db, &edited.id, "Edited", &body).expect("the update");
+            assert!(
+                updated.updated_at > competing.updated_at,
+                "round {round}: {} must sort after {}",
+                updated.updated_at,
+                competing.updated_at
+            );
+
+            let ids = list(&db)
+                .into_iter()
+                .map(|note| note.id)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                ids.first(),
+                Some(&edited.id),
+                "round {round}: the edited note is listed first"
+            );
+        }
     }
 
     #[test]
