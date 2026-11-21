@@ -1,0 +1,206 @@
+/**
+ * Export scope and format model (TASKS M5-05).
+ *
+ * Pure and synchronous: it takes the repository seam's `Source[]` and `Note[]`,
+ * resolves the scope to CSL items, and routes the items to the committed
+ * renderers (`docs/EXPORT.md` sections 1, 6 and 8). The dialog and
+ * `services/export.ts` own no rules of their own; every count here is what the
+ * dialog shows and what the file contains.
+ *
+ * The browser seam has no `sources.csl_json` yet, so a `Source` row is mapped to
+ * a CSL item with the same display-name parsing the library form uses. When
+ * M5-01 lands, `sourceToExportItem` becomes a read of the stored CSL.
+ */
+
+import { citeKey } from '../../lib/csl/citeKey';
+import type { CslName, CslType } from '../../lib/csl/types';
+import type { Note, Source } from '../../lib/db/types';
+import { renderBibliography, type StyleId } from '../../lib/export/bibliography';
+import { renderBibTeX, type ExportItem } from '../../lib/export/bibtex';
+import { renderRIS } from '../../lib/export/ris';
+import { knownKeys } from '../notes/citationPickerModel';
+
+/** What an export covers. `collection` is populated once M1-05 lands. */
+export type ExportScope =
+  | { kind: 'library' }
+  | { kind: 'selection'; ids: string[] }
+  | { kind: 'cited'; noteIds: string[] }
+  | { kind: 'collection'; ids: string[] };
+
+export type ExportFormat =
+  'apa' | 'chicago-author-date' | 'chicago-notes' | 'ieee' | 'vancouver' | 'bibtex' | 'ris';
+
+export interface FormatOption {
+  id: ExportFormat;
+  /** Dialog label; names the style or file format, never the renderer. */
+  label: string;
+  /** Download extension, without the dot. */
+  extension: string;
+}
+
+export const FORMAT_OPTIONS: readonly FormatOption[] = [
+  { id: 'apa', label: 'APA 7', extension: 'txt' },
+  { id: 'chicago-author-date', label: 'Chicago author-date', extension: 'txt' },
+  { id: 'chicago-notes', label: 'Chicago notes-bibliography', extension: 'txt' },
+  { id: 'ieee', label: 'IEEE', extension: 'txt' },
+  { id: 'vancouver', label: 'Vancouver', extension: 'txt' },
+  { id: 'bibtex', label: 'BibTeX', extension: 'bib' },
+  { id: 'ris', label: 'RIS', extension: 'ris' },
+];
+
+const BIBLIOGRAPHY_STYLES: Partial<Record<ExportFormat, StyleId>> = {
+  apa: 'apa',
+  'chicago-author-date': 'chicago-author-date',
+  'chicago-notes': 'chicago-notes',
+  ieee: 'ieee',
+  vancouver: 'vancouver',
+};
+
+export interface BuiltExport {
+  /** The complete document; empty when the scope resolves to nothing. */
+  text: string;
+  /** Items that made it into `text`. */
+  count: number;
+  /**
+   * Cited keys the notes mention that match no source. Always 0 outside the
+   * cited scope; other scopes never drop an item.
+   */
+  skipped: number;
+}
+
+/** The dialog label for one format; falls back to the id for unknown input. */
+export function formatLabel(format: ExportFormat): string {
+  return FORMAT_OPTIONS.find((option) => option.id === format)?.label ?? format;
+}
+
+/**
+ * `<library-slug>-<date>.<ext>` from `docs/EXPORT.md` section 8. The browser
+ * seam has no library name, so the slug is the literal `library`.
+ */
+export function exportFileName(format: ExportFormat, now: Date = new Date()): string {
+  const date = now.toISOString().slice(0, 10);
+  const extension = FORMAT_OPTIONS.find((option) => option.id === format)?.extension ?? 'txt';
+  return `library-${date}.${extension}`;
+}
+
+/**
+ * Display name -> CSL name. Mirrors `displayNameToCsl` in `LibraryPage` and the
+ * author split in `NotesPage`, so a cite key derived here matches the key the
+ * citation picker inserted into a note.
+ */
+function displayNameToCsl(name: string): CslName {
+  const trimmed = name.trim();
+  const comma = trimmed.lastIndexOf(',');
+  if (comma > 0) {
+    const family = trimmed.slice(0, comma).trim();
+    const given = trimmed.slice(comma + 1).trim();
+    if (family.length === 0) return { literal: trimmed };
+    return given.length > 0 ? { family, given } : { family };
+  }
+
+  const parts = trimmed.split(/\s+/).filter((part) => part.length > 0);
+  if (parts.length >= 2) {
+    const family = parts[parts.length - 1] ?? trimmed;
+    return { family, given: parts.slice(0, -1).join(' ') };
+  }
+  return { literal: trimmed };
+}
+
+/**
+ * One library row as an export entry. A non-empty venue is treated as a
+ * journal-like container; with no stored CSL type (M5-01) everything else is
+ * `other`, which both BibTeX and RIS map to their generic entry.
+ */
+export function sourceToExportItem(source: Source): ExportItem {
+  const type: CslType = source.venue.trim().length > 0 ? 'article-journal' : 'other';
+  const item: ExportItem = { id: source.id, type, title: source.title };
+
+  const authors = source.authors.map(displayNameToCsl).filter((name) => {
+    const family = name.family?.trim() ?? '';
+    return family.length > 0 || (name.literal?.trim() ?? '').length > 0;
+  });
+  if (authors.length > 0) item.author = authors;
+
+  if (source.year !== null) item.issued = { 'date-parts': [[source.year]] };
+  const venue = source.venue.trim();
+  if (venue.length > 0) item['container-title'] = venue;
+
+  item['citation-key'] = citeKey(item);
+  return item;
+}
+
+/** Every distinct key cited by the chosen notes, in first-appearance order. */
+function citedKeysIn(noteIds: readonly string[], notes: readonly Note[]): Set<string> {
+  const byId = new Map(notes.map((note) => [note.id, note] as const));
+  const keys = new Set<string>();
+  for (const noteId of noteIds) {
+    const note = byId.get(noteId);
+    if (note === undefined) continue;
+    for (const key of knownKeys(note.body)) keys.add(key);
+  }
+  return keys;
+}
+
+/** The CSL items an export scope covers, in repository order. */
+export function resolveItems(
+  scope: ExportScope,
+  sources: readonly Source[],
+  notes: readonly Note[],
+): ExportItem[] {
+  const items = sources.map(sourceToExportItem);
+
+  switch (scope.kind) {
+    case 'library':
+      return items;
+    case 'selection':
+    case 'collection': {
+      const ids = new Set(scope.ids);
+      return items.filter((item) => item.id !== undefined && ids.has(item.id));
+    }
+    case 'cited': {
+      const keys = citedKeysIn(scope.noteIds, notes);
+      return items.filter((item) => keys.has(item['citation-key'] ?? ''));
+    }
+  }
+}
+
+/** The dialog's live count for a scope; equals the item count of `buildExport`. */
+export function countFor(
+  scope: ExportScope,
+  sources: readonly Source[],
+  notes: readonly Note[],
+): number {
+  return resolveItems(scope, sources, notes).length;
+}
+
+function renderItems(items: readonly ExportItem[], format: ExportFormat): string {
+  const style = BIBLIOGRAPHY_STYLES[format];
+  if (style !== undefined) return renderBibliography([...items], style);
+  if (format === 'bibtex') return renderBibTeX(items);
+  return renderRIS(items);
+}
+
+/**
+ * Build the complete export document for a scope and format. Nothing is
+ * written here: the caller hands `text` to the file sink only after this
+ * returns, so a failed or cancelled export leaves no partial file.
+ */
+export function buildExport(
+  scope: ExportScope,
+  sources: readonly Source[],
+  notes: readonly Note[],
+  format: ExportFormat,
+): BuiltExport {
+  const items = resolveItems(scope, sources, notes);
+  const text = renderItems(items, format);
+
+  let skipped = 0;
+  if (scope.kind === 'cited') {
+    const cited = citedKeysIn(scope.noteIds, notes);
+    skipped = [...cited].filter(
+      (key) => !items.some((item) => item['citation-key'] === key),
+    ).length;
+  }
+
+  return { text, count: items.length, skipped };
+}

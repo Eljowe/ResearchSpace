@@ -1,0 +1,206 @@
+/*
+ * Export dialog additions (TASKS M5-05).
+ *
+ * The dialog is a modal card: a dimmed backdrop, one focused panel, native
+ * radios for scope and format. Everything shared (`.btn`, `.eyebrow`, tokens)
+ * comes from `src/styles/`; this file styles only the export surface.
+ */
+
+.export-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  overflow-y: auto;
+  background: rgba(4, 6, 9, 0.62);
+}
+
+.export-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(560px, 100%);
+  max-height: calc(100vh - 48px);
+  padding: 18px 20px 16px;
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+}
+
+.export-dialog:focus-visible {
+  outline-offset: 3px;
+}
+
+.export-dialog__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.export-dialog__title {
+  margin-top: 2px;
+  font-size: 16px;
+  font-weight: 640;
+  letter-spacing: -0.01em;
+}
+
+.export-dialog__group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.export-dialog__legend {
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.export-dialog__options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 6px;
+}
+
+.export-dialog__option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel-2);
+  color: var(--fg);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.export-dialog__option:hover {
+  border-color: var(--line-strong);
+}
+
+.export-dialog__option:focus-within {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.export-dialog__option:has(input:checked) {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.export-dialog__option--disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.export-dialog__option input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.export-dialog__option-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.export-dialog__option-label {
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.3;
+}
+
+.export-dialog__option-hint {
+  color: var(--muted-2);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.export-dialog__option-count {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.export-dialog__count {
+  margin: 0;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.export-dialog__count-sep {
+  margin: 0 6px;
+  color: var(--muted-2);
+  font-weight: 400;
+}
+
+.export-dialog__hint {
+  margin: 0;
+  color: var(--muted-2);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.export-dialog__result,
+.export-dialog__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel-2);
+  color: var(--fg);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.export-dialog__result {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+
+.export-dialog__file {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.export-dialog__error {
+  border-color: var(--danger);
+}
+
+.export-dialog__error code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.export-dialog__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+.export-dialog__footnote {
+  margin-right: auto;
+  color: var(--muted-2);
+  font-size: 10.5px;
+  line-height: 1.4;
+}

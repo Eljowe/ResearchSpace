@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { StatusChip } from '../../components/StatusChip';
 import { PlusIcon } from '../../components/Icons';
@@ -7,6 +7,7 @@ import type { Source } from '../../lib/db/types';
 import type { CslItem, CslName } from '../../lib/csl/types';
 import { metadataComplete } from '../../lib/csl/derive';
 import type { ImportResult, SourceMetadata } from '../../services/contracts';
+import { ExportDialog } from '../export/ExportDialog';
 import ImportButton from './ImportButton';
 import MetadataForm from './MetadataForm';
 
@@ -82,11 +83,16 @@ export default function Library() {
   const [doi, setDoi] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportTrigger = useRef<HTMLButtonElement>(null);
 
   const visible = useMemo(
     () => sources.filter((source) => matchesFilter(source, filter)),
     [sources, filter],
   );
+  // Notes feed the cited-only scope; they are read fresh whenever the library
+  // refreshes because the browser repository is the same store both screens use.
+  const notes = useMemo(() => repository.listNotes(), [sources]);
 
   const selected = sources.find((source) => source.id === selectedId);
   const selectedCsl = selected === undefined ? null : cslFromSource(selected);
@@ -130,6 +136,11 @@ export default function Library() {
     );
   };
 
+  const closeExport = (): void => {
+    setExportOpen(false);
+    exportTrigger.current?.focus();
+  };
+
   const handleAddByDoi = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const value = doi.trim();
@@ -163,6 +174,14 @@ export default function Library() {
           </p>
         </div>
         <div className="page__actions">
+          <button
+            ref={exportTrigger}
+            type="button"
+            className="btn"
+            onClick={() => setExportOpen(true)}
+          >
+            Export
+          </button>
           <ImportButton onImported={handleImported} />
         </div>
       </div>
@@ -320,6 +339,15 @@ export default function Library() {
           </aside>
         </div>
       </div>
+
+      {exportOpen ? (
+        <ExportDialog
+          sources={sources}
+          notes={notes}
+          selectedIds={selectedId === null ? [] : [selectedId]}
+          onClose={closeExport}
+        />
+      ) : null}
     </div>
   );
 }
