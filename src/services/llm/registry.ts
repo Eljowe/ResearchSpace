@@ -1,3 +1,4 @@
+import { createAnthropicProvider } from './anthropic';
 import { createMockProvider } from './mock';
 import { createOpenAiCompatibleProvider } from './openai-compatible';
 import type { LlmProvider, ProviderId } from './provider';
@@ -25,8 +26,8 @@ export const providerOptions: readonly ProviderOption[] = [
   {
     id: 'anthropic',
     label: 'Anthropic',
-    available: false,
-    note: 'Wired in a later milestone; the desktop shell will hold the key.',
+    available: true,
+    note: 'Native Messages API; the key is held by the desktop shell or this session.',
   },
   {
     id: 'openai',
@@ -101,8 +102,11 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
     id: 'anthropic',
     label: 'Anthropic',
     needsKey: true,
-    defaultModel: 'claude-sonnet-4-5',
-    models: ['claude-sonnet-4-5'],
+    // Assumption: the ids below are the current Sonnet/Haiku generation as
+    // known when this transport landed; model ids cannot be verified offline.
+    // `defaultModel` is the first entry in `models`.
+    defaultModel: 'claude-sonnet-4-6',
+    models: ['claude-sonnet-4-6', 'claude-haiku-4-5'],
     docsUrl: 'https://docs.anthropic.com/en/api',
   },
   {
@@ -158,9 +162,9 @@ export interface ProviderSelection {
   provider: ProviderId;
   /** `opencode`: chat-completions root from settings; empty fails with E_VALIDATION on first call. */
   baseUrl?: string;
-  /** `opencode`: model id; empty uses `defaultModel`. */
+  /** `opencode`/`anthropic`: model id; empty uses `defaultModel`. */
   model?: string;
-  /** `opencode`: caller-supplied key. Never stored in settings or raised back up. */
+  /** `opencode`/`anthropic`: caller-supplied key. Never stored in settings or raised back up. */
   apiKey?: string;
 }
 
@@ -192,9 +196,11 @@ function createUnimplementedProvider(metadata: ProviderMetadata): LlmProvider {
 /**
  * Resolves the configured provider id to a provider instance. Mock always
  * resolves; `opencode` builds an OpenAI-compatible provider from the settings'
- * base URL and model plus the caller-supplied key. The remaining network
- * providers resolve to their placeholder until M2-05/M2-06 install the real
- * implementation, so the registry shape does not change when that lands.
+ * base URL and model plus the caller-supplied key; `anthropic` builds the
+ * native Messages provider from the settings' model plus the caller-supplied
+ * key (it has no base URL field). The remaining network providers resolve to
+ * their placeholder until M2-06 installs the real implementation, so the
+ * registry shape does not change when that lands.
  *
  * @throws {LlmProviderError} `E_VALIDATION` for an id outside `PROVIDERS`.
  */
@@ -212,6 +218,14 @@ export function activeProvider(settings: ProviderSelection): LlmProvider {
       id: metadata.id,
       label: metadata.label,
       baseUrl: settings.baseUrl ?? '',
+      model: model.length > 0 ? model : metadata.defaultModel,
+      apiKey: settings.apiKey ?? '',
+    });
+  }
+
+  if (metadata.id === 'anthropic') {
+    const model = (settings.model ?? '').trim();
+    return createAnthropicProvider({
       model: model.length > 0 ? model : metadata.defaultModel,
       apiKey: settings.apiKey ?? '',
     });

@@ -1,0 +1,25 @@
+{
+  "provider": "anthropic",
+  "model": "claude-sonnet-4-6",
+  "paper": "E01",
+  "recordedAt": "2026-11-21T00:00:00.000Z",
+  "note": "SYNTHETIC: hand-crafted from the documented Messages API shape, not a live capture. Replace with a recorded response once a key is available; no API key is stored here.",
+  "exchanges": [
+    {
+      "request": {
+        "model": "claude-sonnet-4-6",
+        "max_tokens": 4096,
+        "system": "You summarise research papers. You return STRICT JSON only, and every claim you make carries verbatim quotes copied from the supplied section text.",
+        "messages": [
+          {
+            "role": "user",
+            "content": "## id: s1\n0-10\nSynthetic source text."
+          }
+        ]
+      },
+      "status": 200,
+      "responseText": "{\n  \"id\": \"msg_synthetic_0001\",\n  \"type\": \"message\",\n  \"role\": \"assistant\",\n  \"model\": \"claude-sonnet-4-6\",\n  \"content\": [\n    {\n      \"type\": \"text\",\n      \"text\": \"{\\n  \\\"tldr\\\": \\\"Synthetic replay: the native Anthropic transport maps content[0].text and usage.\\\",\\n  \\\"sections\\\": [\\n    {\\n      \\\"sectionId\\\": \\\"s1\\\",\\n      \\\"summary\\\": \\\"A fixture section used to exercise response mapping only.\\\",\\n      \\\"claims\\\": [\\n        {\\n          \\\"id\\\": \\\"c1\\\",\\n          \\\"text\\\": \\\"The fixture exists to test the transport, not the model.\\\",\\n          \\\"kind\\\": \\\"claim\\\",\\n          \\\"quotes\\\": [\\n            {\\n              \\\"text\\\": \\\"Synthetic replay fixture for the native Anthropic transport, not a live model response.\\\",\\n              \\\"page\\\": 1\\n            }\\n          ]\\n        }\\n      ]\\n    }\\n  ],\\n  \\\"terms\\\": [\\n    {\\n      \\\"term\\\": \\\"replay fixture\\\",\\n      \\\"definition\\\": \\\"A stored response replayed through fetch.\\\"\\n    }\\n  ],\\n  \\\"openQuestions\\\": [\\n    \\\"What will a live Anthropic response look like for this prompt?\\\"\\n  ]\\n}\"\n    }\n  ],\n  \"stop_reason\": \"end_turn\",\n  \"stop_sequence\": null,\n  \"usage\": {\n    \"input_tokens\": 1200,\n    \"output_tokens\": 240\n  }\n}",
+      "text": "{\n  \"tldr\": \"Synthetic replay: the native Anthropic transport maps content[0].text and usage.\",\n  \"sections\": [\n    {\n      \"sectionId\": \"s1\",\n      \"summary\": \"A fixture section used to exercise response mapping only.\",\n      \"claims\": [\n        {\n          \"id\": \"c1\",\n          \"text\": \"The fixture exists to test the transport, not the model.\",\n          \"kind\": \"claim\",\n          \"quotes\": [\n            {\n              \"text\": \"Synthetic replay fixture for the native Anthropic transport, not a live model response.\",\n              \"page\": 1\n            }\n          ]\n        }\n      ]\n    }\n  ],\n  \"terms\": [\n    {\n      \"term\": \"replay fixture\",\n      \"definition\": \"A stored response replayed through fetch.\"\n    }\n  ],\n  \"openQuestions\": [\n    \"What will a live Anthropic response look like for this prompt?\"\n  ]\n}"
+    }
+  ]
+}

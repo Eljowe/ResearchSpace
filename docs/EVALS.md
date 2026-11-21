@@ -123,6 +123,8 @@ Unsupported claims are recorded with paper, claim id, and quote. A rate above 2%
 - `EVAL_LIVE=1 EVAL_MODEL=anthropic/... npm run eval:brief`
 - Results written to `tests/evals/runs/<date>-<model>.json` (committed) and summarised in the PR or milestone note. No paper text in the result file, only ids, quote hashes, metrics, timings, and costs.
 
+**Provider matrix.** Mock is Tier 1 only; OpenCode Go runs both tiers; the native Anthropic transport (`src/services/llm/anthropic.ts`, `/v1/messages`) is on the recorded-fixture tier now (`tests/fixtures/llm/anthropic/`) and joins the live tier once a key is available; OpenAI, Google, and Ollama remain unimplemented.
+
 Recorded outputs are never hand-edited to make a test pass. If a prompt changes, new recordings are captured for the new `PROMPT_VERSION`; old recordings stay under the old version for comparison.
 
 ## 6. Prompt versioning and regression workflow

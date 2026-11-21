@@ -253,7 +253,7 @@ describe('provider registry resolution', () => {
     });
   });
 
-  it.each(['anthropic', 'openai', 'google', 'ollama'] as const)(
+  it.each(['openai', 'google', 'ollama'] as const)(
     'resolves %s to an unimplemented placeholder that fails with E_LLM_AUTH',
     async (id) => {
       const provider = activeProvider({ provider: id });
@@ -269,6 +269,21 @@ describe('provider registry resolution', () => {
       });
     },
   );
+
+  it('resolves anthropic to the native provider and fails without a key', async () => {
+    const provider = activeProvider({
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-6',
+      apiKey: '',
+    });
+
+    expect(provider.id).toBe('anthropic');
+    expect(provider.label).toBe('Anthropic');
+    await expect(provider.complete(completionRequest)).rejects.toMatchObject({
+      code: 'E_LLM_AUTH',
+      message: expect.stringContaining('No API key'),
+    });
+  });
 
   it('rejects an unknown provider id with a typed E_VALIDATION error', () => {
     // Runtime-only input: the settings row is the authority, not the type.

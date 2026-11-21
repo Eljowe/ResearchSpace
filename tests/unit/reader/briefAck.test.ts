@@ -222,7 +222,7 @@ describe('provider labels', () => {
   const modelCases: { model: string; expected: string }[] = [
     { model: 'mock', expected: 'Mock (offline fixtures)' },
     { model: 'glm-5.3', expected: 'OpenCode Go (OpenAI-compatible)' },
-    { model: 'claude-sonnet-4-5', expected: 'Anthropic' },
+    { model: 'claude-sonnet-4-6', expected: 'Anthropic' },
     { model: 'gpt-5', expected: 'OpenAI' },
     { model: 'acme-private-model', expected: 'acme-private-model' },
     { model: '   ', expected: 'Unknown provider' },

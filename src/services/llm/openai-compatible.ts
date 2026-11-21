@@ -13,6 +13,18 @@
  */
 
 import { briefSchema, type Brief } from '../../lib/brief/schema';
+import {
+  LLM_MAX_ATTEMPTS,
+  LLM_RETRY_DELAYS_MS,
+  LLM_TIMEOUT_MS,
+  invalidBaseUrlError,
+  isHttpsUrl,
+  missingApiKeyError,
+  postJson,
+  resolveFetch,
+  upstreamError,
+  type FetchLike,
+} from './http';
 import { LlmProviderError } from './registry';
 import type {
   ChatMessage,
@@ -36,10 +48,10 @@ export const OPENAI_COMPATIBLE_TEMPERATURE = 0.2;
 /** The brief prompt needs room for the JSON; 4096 covers one paper section set. */
 export const OPENAI_COMPATIBLE_MAX_TOKENS = 4096;
 /** A single completion may not run longer than this. */
-export const OPENAI_COMPATIBLE_TIMEOUT_MS = 120_000;
+export const OPENAI_COMPATIBLE_TIMEOUT_MS = LLM_TIMEOUT_MS;
 /** 1s, 2s, 4s between attempts, matching ARCHITECTURE section 11. */
-export const OPENAI_COMPATIBLE_RETRY_DELAYS_MS: readonly number[] = [1000, 2000, 4000];
-export const OPENAI_COMPATIBLE_MAX_ATTEMPTS = 3;
+export const OPENAI_COMPATIBLE_RETRY_DELAYS_MS: readonly number[] = LLM_RETRY_DELAYS_MS;
+export const OPENAI_COMPATIBLE_MAX_ATTEMPTS = LLM_MAX_ATTEMPTS;
 
 /** Kept small: the summary path is not used by the brief pipeline. */
 const SUMMARY_CHAR_BUDGET = 24_000;
@@ -52,7 +64,7 @@ const SUMMARY_SYSTEM =
   'terms and openQuestions; every claim carries verbatim quotes copied from the supplied text.';
 
 /** Injected transport; global `fetch` when omitted. */
-export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
+export type { FetchLike };
 
 /** The JSON body posted to `{baseUrl}/chat/completions`. */
 export interface OpenAiChatRequestBody {
@@ -105,27 +117,8 @@ export function chatCompletionsUrl(baseUrl: string): string {
   return `${baseUrl.trim().replace(/\/+$/, '')}/chat/completions`;
 }
 
-/** Shortest https check for a boundary value; the settings schema is stricter. */
-export function isHttpsUrl(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed.startsWith('https://')) return false;
-  try {
-    const url = new URL(trimmed);
-    return url.protocol === 'https:' && url.host.length > 0;
-  } catch {
-    return false;
-  }
-}
-
-function upstream(message: string): LlmProviderError {
-  return new LlmProviderError('E_LLM_UPSTREAM', message);
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
+/** Re-exported so existing callers (`src/services/contracts.ts`) keep their import site. */
+export { isHttpsUrl };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -134,22 +127,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** `choices[0].message.content`, or a typed shape error with no payload text. */
 function readContent(body: unknown): string {
   if (!isRecord(body)) {
-    throw upstream('The provider response was not a JSON object (expected a chat completion).');
+    throw upstreamError(
+      'The provider response was not a JSON object (expected a chat completion).',
+    );
   }
 
   const choices = body['choices'];
   if (!Array.isArray(choices) || choices.length === 0) {
-    throw upstream('The provider response had no choices[] entry (expected choices[0]).');
+    throw upstreamError('The provider response had no choices[] entry (expected choices[0]).');
   }
 
   const first: unknown = choices[0];
   if (!isRecord(first)) {
-    throw upstream('The provider response choices[0] was not an object.');
+    throw upstreamError('The provider response choices[0] was not an object.');
   }
 
   const message = first['message'];
   if (!isRecord(message) || typeof message['content'] !== 'string') {
-    throw upstream('The provider response had no string choices[0].message.content.');
+    throw upstreamError('The provider response had no string choices[0].message.content.');
   }
 
   return message['content'];
@@ -182,43 +177,19 @@ function readUsage(body: unknown): TokenUsage | undefined {
   return { inputTokens: input ?? 0, outputTokens: output ?? 0 };
 }
 
-function retryableStatus(status: number): boolean {
-  return status === 429 || status >= 500;
-}
-
 /**
  * A provider instance. Construction is cheap and side-effect free; config
  * problems surface on the first call as typed `LlmProviderError`s.
  */
 export function createOpenAiCompatibleProvider(options: OpenAiCompatibleOptions): LlmProvider {
-  const fetchImpl: FetchLike =
-    options.fetchImpl ??
-    ((input, init) => {
-      return globalThis.fetch(input, init);
-    });
+  const fetchImpl = resolveFetch(options.fetchImpl);
   const retryDelays = options.retryDelaysMs ?? OPENAI_COMPATIBLE_RETRY_DELAYS_MS;
   const timeoutMs = options.timeoutMs ?? OPENAI_COMPATIBLE_TIMEOUT_MS;
 
   function failConfig(): LlmProviderError | null {
-    if (!isHttpsUrl(options.baseUrl)) {
-      return new LlmProviderError(
-        'E_VALIDATION',
-        'The API base URL must be an https:// URL. Set it in Settings.',
-      );
-    }
-    if (options.apiKey.trim().length === 0) {
-      return new LlmProviderError(
-        'E_LLM_AUTH',
-        `No API key is stored for ${options.label}. Add it in Settings.`,
-      );
-    }
+    if (!isHttpsUrl(options.baseUrl)) return invalidBaseUrlError();
+    if (options.apiKey.trim().length === 0) return missingApiKeyError(options.label);
     return null;
-  }
-
-  async function sleepBeforeRetry(attempt: number): Promise<void> {
-    const fallback = OPENAI_COMPATIBLE_RETRY_DELAYS_MS[OPENAI_COMPATIBLE_MAX_ATTEMPTS - 2] ?? 0;
-    const delay = retryDelays[Math.min(attempt, retryDelays.length - 1)] ?? fallback;
-    if (delay > 0) await sleep(delay);
   }
 
   async function postCompletion(request: CompletionRequest): Promise<{
@@ -240,69 +211,21 @@ export function createOpenAiCompatibleProvider(options: OpenAiCompatibleOptions)
       max_completion_tokens: OPENAI_COMPATIBLE_MAX_TOKENS,
     };
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      controller.abort();
-    }, timeoutMs);
-    const onAbort = (): void => {
-      controller.abort();
-    };
-    request.signal?.addEventListener('abort', onAbort, { once: true });
+    const { body, responseText, status } = await postJson({
+      url: chatCompletionsUrl(options.baseUrl),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${options.apiKey}`,
+      },
+      body: requestBody,
+      label: options.label,
+      fetchImpl,
+      retryDelaysMs: retryDelays,
+      timeoutMs,
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
+    });
 
-    try {
-      for (let attempt = 0; attempt < OPENAI_COMPATIBLE_MAX_ATTEMPTS; attempt += 1) {
-        if (attempt > 0) await sleepBeforeRetry(attempt - 1);
-
-        let response: Response;
-        try {
-          response = await fetchImpl(chatCompletionsUrl(options.baseUrl), {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${options.apiKey}`,
-            },
-            body: JSON.stringify(requestBody),
-            signal: controller.signal,
-          });
-        } catch {
-          // Network failure or abort: no response body to inspect, and the
-          // underlying error is never attached because it may carry the URL.
-          throw upstream('The provider request did not complete (network error or timeout).');
-        }
-
-        if (response.status === 401 || response.status === 403) {
-          throw new LlmProviderError(
-            'E_LLM_AUTH',
-            `The provider rejected the ${options.label} API key. Check the key in Settings.`,
-          );
-        }
-
-        if (retryableStatus(response.status)) {
-          if (attempt + 1 < OPENAI_COMPATIBLE_MAX_ATTEMPTS) continue;
-          throw upstream(`The provider kept returning HTTP ${response.status}; try again later.`);
-        }
-
-        if (!response.ok) {
-          throw upstream(`The provider returned HTTP ${response.status}.`);
-        }
-
-        const responseText = await response.text();
-        let body: unknown;
-        try {
-          body = JSON.parse(responseText);
-        } catch {
-          throw upstream('The provider response was not valid JSON.');
-        }
-
-        return { body, responseText, status: response.status, requestBody };
-      }
-
-      // The loop only exits above; this keeps the return type total.
-      throw upstream('The provider request failed after every retry.');
-    } finally {
-      clearTimeout(timer);
-      request.signal?.removeEventListener('abort', onAbort);
-    }
+    return { body, responseText, status, requestBody };
   }
 
   function parseBriefText(text: string): Brief {
@@ -310,7 +233,7 @@ export function createOpenAiCompatibleProvider(options: OpenAiCompatibleOptions)
     try {
       candidate = JSON.parse(text);
     } catch {
-      throw upstream('The provider response was not valid JSON.');
+      throw upstreamError('The provider response was not valid JSON.');
     }
 
     const parsed = briefSchema.safeParse(candidate);

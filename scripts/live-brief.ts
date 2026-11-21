@@ -342,4 +342,7 @@ const exitCode = await main().catch((error: unknown) => {
   );
   return 1;
 });
-process.exit(exitCode);
+// Setting the code and letting Node drain avoids the libuv teardown assertion
+// (`UV_HANDLE_CLOSING`) that `process.exit()` can trigger with loader hooks and
+// pdf.js handles still unwinding. `extractPaper` already destroys its document.
+process.exitCode = exitCode;
