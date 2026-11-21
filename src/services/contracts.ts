@@ -176,6 +176,72 @@ export const updateSourceMetadataResultSchema = z.object({
 export type UpdateSourceMetadataResult = z.infer<typeof updateSourceMetadataResultSchema>;
 
 /**
+ * Duplicate and merge contracts; mirror `DuplicateStatus`, `MergeError`, and
+ * the commands in `src-tauri/src/commands/merge.rs`.
+ *
+ * `same-hash` means the bytes are already a source; `same-doi` means a
+ * different file describes an existing paper and can be linked as its second
+ * file. `existingSourceId` is null exactly when nothing matched.
+ */
+export const DUPLICATE_KINDS = ['none', 'same-hash', 'same-doi'] as const;
+
+export const duplicateStatusPayloadSchema = z
+  .object({
+    contentHash: z.string().trim().min(1).optional(),
+    doi: z.string().trim().min(1).optional(),
+  })
+  .refine((value) => value.contentHash !== undefined || value.doi !== undefined, {
+    message: 'Provide a file hash or a DOI to check for duplicates.',
+  });
+
+export type DuplicateStatusPayload = z.infer<typeof duplicateStatusPayloadSchema>;
+
+export const duplicateStatusSchema = z
+  .object({
+    kind: z.enum(DUPLICATE_KINDS),
+    existingSourceId: z.string().min(1).nullable(),
+  })
+  .refine((status) => (status.kind === 'none') === (status.existingSourceId === null), {
+    message: 'existingSourceId is null exactly when the kind is none.',
+  });
+
+export type DuplicateStatus = z.infer<typeof duplicateStatusSchema>;
+
+/** `merge_duplicate` payload. Ids may be equal: that merge is a no-op. */
+export const mergeDuplicatePayloadSchema = z.object({
+  keepId: z.string().trim().min(1),
+  absorbId: z.string().trim().min(1),
+});
+
+export type MergeDuplicatePayload = z.infer<typeof mergeDuplicatePayloadSchema>;
+
+/** `merge_duplicate` response: the kept row wrapped in `{ source }`. */
+export const mergeDuplicateResultSchema = z.object({
+  source: sourceMetadataSchema,
+});
+
+export type MergeDuplicateResult = z.infer<typeof mergeDuplicateResultSchema>;
+
+/** `link_source_file` payload; the path rules match `import_pdf`. */
+export const linkSourceFilePayloadSchema = z.object({
+  sourceId: z.string().trim().min(1),
+  path: z.string().min(1).regex(ABSOLUTE_PATH_PATTERN),
+});
+
+export type LinkSourceFilePayload = z.infer<typeof linkSourceFilePayloadSchema>;
+
+/** `link_source_file` response; `linked` is false for an already-linked file. */
+export const linkSourceFileResultSchema = z.object({
+  sourceId: z.string().min(1),
+  linked: z.boolean(),
+});
+
+export type LinkSourceFileResult = z.infer<typeof linkSourceFileResultSchema>;
+
+/** `duplicate_status` payload. */
+export type DuplicateCheck = DuplicateStatusPayload;
+
+/**
  * Notes contracts; mirror `NoteRow` in `src-tauri/src/db/notes.rs` and the
  * argument checks in `src-tauri/src/commands/notes.rs`.
  *
@@ -511,6 +577,9 @@ export const commandResultSchemas = {
   import_pdf: importResultSchema,
   lookup_metadata: lookupMetadataResultSchema,
   update_source_metadata: updateSourceMetadataResultSchema,
+  merge_duplicate: mergeDuplicateResultSchema,
+  link_source_file: linkSourceFileResultSchema,
+  duplicate_status: duplicateStatusSchema,
   store_write: storeWriteResultSchema,
   store_read: storeReadResultSchema,
   store_delete: storeDeleteResultSchema,

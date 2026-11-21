@@ -6,6 +6,7 @@
 pub mod app;
 pub mod collections;
 pub mod import;
+pub mod merge;
 pub mod metadata;
 pub mod notes;
 pub mod secrets;
@@ -19,6 +20,9 @@ pub use collections::{
     collections_delete, collections_list, collections_move, collections_rename,
 };
 pub use import::{import_pdf, ImportResult};
+pub use merge::{
+    duplicate_status, link_source_file, merge_duplicate, LinkSourceFileResult, MergeDuplicateResult,
+};
 pub use metadata::lookup_metadata;
 pub use notes::{notes_create, notes_delete, notes_get, notes_list, notes_update};
 pub use secrets::{

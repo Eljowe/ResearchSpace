@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { StatusChip } from '../../components/StatusChip';
 import { PlusIcon } from '../../components/Icons';
 import { repository } from '../../db/memory';
@@ -9,11 +9,18 @@ import { metadataComplete } from '../../lib/csl/derive';
 import type { ImportResult, SourceMetadata } from '../../services/contracts';
 import { ExportDialog } from '../export/ExportDialog';
 import Collections, { type CollectionFilter } from './Collections';
+import { DuplicateDialog } from './DuplicateDialog';
 import ImportButton from './ImportButton';
 import MetadataForm from './MetadataForm';
 import TagEditor from './TagEditor';
-import { distinctTags, filterByTag } from './tagModel';
+import { distinctTags, filterByTag, normalizeTags } from './tagModel';
 import { filterByMembership } from './collectionsModel';
+import {
+  defaultKeepId,
+  findDuplicateGroups,
+  type DuplicateEntry,
+  type DuplicateScanRow,
+} from './mergeModel';
 
 type FilterId = 'all' | 'reading' | 'read' | 'queued' | 'pdf';
 
@@ -82,12 +89,17 @@ function cslFromSource(source: Source): CslItem {
 }
 
 export default function Library() {
+  const navigate = useNavigate();
   const [sources, setSources] = useState<Source[]>(() => repository.listSources());
   const [filter, setFilter] = useState<FilterId>('all');
   const [doi, setDoi] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [duplicate, setDuplicate] = useState<DuplicateEntry | null>(null);
+  // Rows merged into a keeper stay in the shared repository (it has no delete),
+  // so the screen hides them for this session.
+  const [mergedAway, setMergedAway] = useState<ReadonlySet<string>>(() => new Set());
   const exportTrigger = useRef<HTMLButtonElement>(null);
 
   // Tags are saved through `services/tags`; the overlay keeps the rows in step
@@ -104,13 +116,18 @@ export default function Library() {
     [tagOverlay],
   );
 
+  const liveSources = useMemo(
+    () => sources.filter((source) => !mergedAway.has(source.id)),
+    [sources, mergedAway],
+  );
+
   const visible = useMemo(() => {
-    const byStatus = sources.filter((source) => matchesFilter(source, filter));
+    const byStatus = liveSources.filter((source) => matchesFilter(source, filter));
     const inCollection = filterByMembership(byStatus, collectionFilter.sourceIds);
     return filterByTag(inCollection, tagFilter, tagsFor);
-  }, [sources, filter, collectionFilter, tagFilter, tagsFor]);
+  }, [liveSources, filter, collectionFilter, tagFilter, tagsFor]);
 
-  const availableTags = useMemo(() => distinctTags(sources, tagsFor), [sources, tagsFor]);
+  const availableTags = useMemo(() => distinctTags(liveSources, tagsFor), [liveSources, tagsFor]);
 
   // Keep an active filter on screen even when its last paper lost the tag, so
   // the row never becomes an invisible filter the user cannot clear.
@@ -131,7 +148,7 @@ export default function Library() {
   // refreshes because the browser repository is the same store both screens use.
   const notes = useMemo(() => repository.listNotes(), [sources]);
 
-  const selected = sources.find((source) => source.id === selectedId);
+  const selected = liveSources.find((source) => source.id === selectedId);
   const selectedCsl = selected === undefined ? null : cslFromSource(selected);
 
   const refresh = (message: string | null): void => {
@@ -154,9 +171,63 @@ export default function Library() {
         progress: 0,
       });
     }
-    refresh(
-      result.status === 'duplicate' ? 'That PDF is already in the library.' : 'PDF imported.',
-    );
+
+    if (result.status === 'duplicate') {
+      // The dialog offers Open and an idempotent merge into the existing row.
+      setDuplicate({ kind: 'same-hash', sourceId: result.sourceId });
+      refresh(null);
+      return;
+    }
+
+    refresh('PDF imported.');
+  };
+
+  const handleMerged = (keepId: string, absorbId: string): void => {
+    if (keepId !== absorbId) {
+      setMergedAway((previous) => {
+        const next = new Set(previous);
+        next.add(absorbId);
+        return next;
+      });
+
+      // Tags ride on the source row in the desktop build; the overlay holds
+      // them here, so fold the absorbed list into the keeper and drop its key.
+      setTagOverlay((previous) => {
+        const keepTags = previous[keepId] ?? repository.getSource(keepId)?.tags ?? [];
+        const absorbTags = previous[absorbId] ?? repository.getSource(absorbId)?.tags ?? [];
+        const next: Record<string, string[]> = {
+          ...previous,
+          [keepId]: normalizeTags([...keepTags, ...absorbTags]),
+        };
+        delete next[absorbId];
+        return next;
+      });
+
+      setSelectedId((current) => (current === absorbId ? keepId : current));
+    }
+
+    setSources(repository.listSources());
+    setNotice('Duplicate merged into the kept paper.');
+  };
+
+  const handleFindDuplicates = (): void => {
+    const rows: DuplicateScanRow[] = liveSources.map((source) => ({
+      id: source.id,
+      title: source.title,
+      doi: source.doi ?? null,
+    }));
+    const [group] = findDuplicateGroups(rows);
+    if (group === undefined) {
+      setNotice('No duplicate DOIs in the library. Papers need saved metadata to compare.');
+      return;
+    }
+
+    setDuplicate({
+      kind: 'group',
+      doi: group.doi,
+      ids: group.rows.map((row) => row.id),
+      keepId: defaultKeepId(group),
+    });
   };
 
   const handleSaved = (source: SourceMetadata): void => {
@@ -165,6 +236,7 @@ export default function Library() {
       authors: source.authors.length > 0 ? source.authors.split('; ') : [],
       year: source.year,
       venue: source.container ?? 'Unknown venue',
+      doi: source.doi,
     });
     refresh(
       source.metadataIncomplete
@@ -195,6 +267,7 @@ export default function Library() {
       kind: isArxiv ? 'arxiv' : 'doi',
       addedAt: new Date().toISOString(),
       progress: 0,
+      doi: isArxiv ? null : value,
     });
     setDoi('');
     refresh(`Queued ${value}. Metadata lookup is stubbed in the browser build.`);
@@ -207,10 +280,18 @@ export default function Library() {
           <p className="eyebrow">Library</p>
           <h1 className="page__title">Sources</h1>
           <p className="page__sub">
-            {sources.length} papers · {visible.length} shown · all data is local to this session
+            {liveSources.length} papers · {visible.length} shown · all data is local to this session
           </p>
         </div>
         <div className="page__actions">
+          <button
+            type="button"
+            className="btn"
+            onClick={handleFindDuplicates}
+            title="Scan the current list for papers that share a DOI"
+          >
+            Find duplicates
+          </button>
           <button
             ref={exportTrigger}
             type="button"
@@ -280,7 +361,10 @@ export default function Library() {
 
         <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <div className="card" style={{ flex: '0 1 230px', minWidth: 200, padding: 12 }}>
-            <Collections totalSources={sources.length} onFilterChange={handleCollectionFilter} />
+            <Collections
+              totalSources={liveSources.length}
+              onFilterChange={handleCollectionFilter}
+            />
           </div>
 
           <div style={{ flex: '1 1 560px', minWidth: 0 }}>
@@ -420,6 +504,21 @@ export default function Library() {
           notes={notes}
           selectedIds={selectedId === null ? [] : [selectedId]}
           onClose={closeExport}
+        />
+      ) : null}
+
+      {duplicate !== null ? (
+        <DuplicateDialog
+          key={duplicate.kind === 'group' ? duplicate.ids.join(':') : duplicate.sourceId}
+          entry={duplicate}
+          sources={liveSources}
+          onClose={() => setDuplicate(null)}
+          onOpen={(sourceId) => {
+            setDuplicate(null);
+            navigate(`/reader/${sourceId}`);
+          }}
+          onMerged={handleMerged}
+          onLinked={() => refresh('PDF linked to the existing paper.')}
         />
       ) : null}
     </div>

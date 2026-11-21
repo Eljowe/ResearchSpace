@@ -6,6 +6,7 @@
 
 pub mod collections;
 pub mod connection;
+pub mod merge;
 pub mod migrate;
 pub mod notes;
 pub mod settings;

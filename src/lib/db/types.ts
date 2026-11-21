@@ -19,6 +19,11 @@ export interface Source {
   pages?: number;
   /** 0..1 reading progress. */
   progress?: number;
+  /**
+   * CSL DOI when one is known; the library's duplicate scan groups on it.
+   * Optional so existing seed rows and imports stay valid before metadata.
+   */
+  doi?: string | null;
 }
 
 export interface Note {
