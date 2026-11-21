@@ -255,6 +255,151 @@ export const notesDeleteResultSchema = z.object({ id: z.string().min(1) });
 export type NotesDeleteResult = z.infer<typeof notesDeleteResultSchema>;
 
 /**
+ * Tag contracts; mirror `SourceTagsRow` in `src-tauri/src/db/tags.rs` and the
+ * argument checks in `src-tauri/src/commands/tags.rs`.
+ *
+ * Tags ride on the `sources` row (`tags_json`), so one `source_tags_set` call
+ * both writes the list and returns the updated row. The same rules are applied
+ * here and in Rust: trim each tag, drop empties, dedupe case-insensitively, and
+ * keep at most `TAG_LIMIT`.
+ */
+
+/** Hard cap on tags per source; mirrors `TAG_LIMIT` in Rust and the DDL CHECK. */
+export const TAG_LIMIT = 50;
+
+export const sourceTagsSetPayloadSchema = z.object({
+  sourceId: z.string().trim().min(1),
+  tags: z.array(z.string()).max(TAG_LIMIT),
+});
+
+export type SourceTagsSetPayload = z.infer<typeof sourceTagsSetPayloadSchema>;
+
+/** One source row's tags after a write. */
+export const sourceTagsSchema = z.object({
+  sourceId: z.string().min(1),
+  tags: z.array(z.string().min(1)).max(TAG_LIMIT),
+  updatedAt: z.string().min(1),
+});
+
+export type SourceTags = z.infer<typeof sourceTagsSchema>;
+
+/** `source_tags_set` response: the updated row wrapped in `{ source }`. */
+export const sourceTagsResultSchema = z.object({ source: sourceTagsSchema });
+
+export type SourceTagsResult = z.infer<typeof sourceTagsResultSchema>;
+
+/**
+ * Collection contracts; mirror `CollectionRow` in
+ * `src-tauri/src/db/collections.rs` and the argument checks in
+ * `src-tauri/src/commands/collections.rs`.
+ *
+ * `parentId` is null at the root. Names are unique per parent, compared
+ * case-insensitively; `itemCount` counts live papers only.
+ */
+
+/** Longest accepted collection name; mirrors `COLLECTION_NAME_MAX_LENGTH` in Rust. */
+export const COLLECTION_NAME_MAX_LENGTH = 120;
+
+const collectionNameSchema = z.string().trim().min(1).max(COLLECTION_NAME_MAX_LENGTH);
+
+export const collectionSchema = z.object({
+  id: z.string().min(1),
+  name: collectionNameSchema,
+  parentId: z.string().min(1).nullable(),
+  ord: z.number().int(),
+  itemCount: z.number().int().min(0),
+  createdAt: z.string().min(1),
+});
+
+export type CollectionRecord = z.infer<typeof collectionSchema>;
+
+/** `collections_list` response, in sibling order. */
+export const collectionsListResultSchema = z.object({
+  collections: z.array(collectionSchema),
+});
+
+export type CollectionsListResult = z.infer<typeof collectionsListResultSchema>;
+
+/** `collections_create` payload: a root when `parentId` is null. */
+export const collectionCreatePayloadSchema = z.object({
+  name: collectionNameSchema,
+  parentId: z.string().min(1).nullable(),
+});
+
+export type CollectionCreatePayload = z.infer<typeof collectionCreatePayloadSchema>;
+
+/** `collections_rename` payload. */
+export const collectionRenamePayloadSchema = z.object({
+  id: z.string().trim().min(1),
+  name: collectionNameSchema,
+});
+
+export type CollectionRenamePayload = z.infer<typeof collectionRenamePayloadSchema>;
+
+/** `collections_move` payload: the root when `parentId` is null. */
+export const collectionMovePayloadSchema = z.object({
+  id: z.string().trim().min(1),
+  parentId: z.string().min(1).nullable(),
+});
+
+export type CollectionMovePayload = z.infer<typeof collectionMovePayloadSchema>;
+
+/** `collections_delete` payload. */
+export const collectionDeletePayloadSchema = z.object({
+  id: z.string().trim().min(1),
+});
+
+export type CollectionDeletePayload = z.infer<typeof collectionDeletePayloadSchema>;
+
+/** `collections_create` / `collections_rename` / `collections_move` response. */
+export const collectionResultSchema = z.object({ collection: collectionSchema });
+
+export type CollectionResult = z.infer<typeof collectionResultSchema>;
+
+/**
+ * `collections_delete` response. `removedItems` counts the deleted
+ * collection's own memberships; child collections cascade with their own.
+ */
+export const collectionDeleteResultSchema = z.object({
+  id: z.string().min(1),
+  removedItems: z.number().int().min(0),
+});
+
+export type CollectionDeleteResult = z.infer<typeof collectionDeleteResultSchema>;
+
+/** `collection_items_add` / `collection_items_remove` payload. */
+export const collectionItemPayloadSchema = z.object({
+  collectionId: z.string().trim().min(1),
+  sourceId: z.string().trim().min(1),
+});
+
+export type CollectionItemPayload = z.infer<typeof collectionItemPayloadSchema>;
+
+/** `collection_items_list` payload. */
+export const collectionItemsListPayloadSchema = z.object({
+  collectionId: z.string().trim().min(1),
+});
+
+export type CollectionItemsListPayload = z.infer<typeof collectionItemsListPayloadSchema>;
+
+/** `collection_items_add` / `collection_items_remove` response. */
+export const collectionMembershipSchema = z.object({
+  collectionId: z.string().min(1),
+  sourceId: z.string().min(1),
+  memberCount: z.number().int().min(0),
+});
+
+export type CollectionMembership = z.infer<typeof collectionMembershipSchema>;
+
+/** `collection_items_list` response: live source ids in stored order. */
+export const collectionMembersResultSchema = z.object({
+  collectionId: z.string().min(1),
+  sourceIds: z.array(z.string().min(1)),
+});
+
+export type CollectionMembersResult = z.infer<typeof collectionMembersResultSchema>;
+
+/**
  * LLM provider ids accepted in settings; mirrors `PROVIDER_IDS` in
  * `src-tauri/src/db/settings.rs`.
  */
@@ -374,6 +519,15 @@ export const commandResultSchemas = {
   notes_create: notesCreateResultSchema,
   notes_update: notesUpdateResultSchema,
   notes_delete: notesDeleteResultSchema,
+  source_tags_set: sourceTagsResultSchema,
+  collections_list: collectionsListResultSchema,
+  collections_create: collectionResultSchema,
+  collections_rename: collectionResultSchema,
+  collections_move: collectionResultSchema,
+  collections_delete: collectionDeleteResultSchema,
+  collection_items_add: collectionMembershipSchema,
+  collection_items_remove: collectionMembershipSchema,
+  collection_items_list: collectionMembersResultSchema,
   llm_key_set: llmKeyStatusSchema,
   llm_key_status: llmKeyStatusSchema,
   llm_key_delete: llmKeyStatusSchema,

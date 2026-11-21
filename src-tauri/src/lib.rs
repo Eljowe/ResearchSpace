@@ -31,6 +31,14 @@ pub fn run() {
         // Additional plugins (keychain, updater, ...) are registered here.
         .invoke_handler(tauri::generate_handler![
             commands::app::app_info,
+            commands::collections::collection_items_add,
+            commands::collections::collection_items_list,
+            commands::collections::collection_items_remove,
+            commands::collections::collections_create,
+            commands::collections::collections_delete,
+            commands::collections::collections_list,
+            commands::collections::collections_move,
+            commands::collections::collections_rename,
             commands::import::import_pdf,
             commands::metadata::lookup_metadata,
             commands::notes::notes_create,
@@ -47,6 +55,7 @@ pub fn run() {
             commands::store::store_write,
             commands::store::store_read,
             commands::store::store_delete,
+            commands::tags::source_tags_set,
         ]);
 
     if let Err(error) = builder.run(tauri::generate_context!()) {

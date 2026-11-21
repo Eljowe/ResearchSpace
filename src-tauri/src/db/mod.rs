@@ -4,11 +4,13 @@
 //! as Tauri state; commands borrow it through `with_connection`. Connection
 //! pragmas live in `connection`, embedded migrations in `migrate`.
 
+pub mod collections;
 pub mod connection;
 pub mod migrate;
 pub mod notes;
 pub mod settings;
 pub mod sources;
+pub mod tags;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

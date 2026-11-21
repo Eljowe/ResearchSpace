@@ -4,14 +4,20 @@
 //! and maps failures to `CommandError`. Long work is enqueued as a job instead.
 
 pub mod app;
+pub mod collections;
 pub mod import;
 pub mod metadata;
 pub mod notes;
 pub mod secrets;
 pub mod sources;
 pub mod store;
+pub mod tags;
 
 pub use app::{app_info, AppInfo};
+pub use collections::{
+    collection_items_add, collection_items_list, collection_items_remove, collections_create,
+    collections_delete, collections_list, collections_move, collections_rename,
+};
 pub use import::{import_pdf, ImportResult};
 pub use metadata::lookup_metadata;
 pub use notes::{notes_create, notes_delete, notes_get, notes_list, notes_update};
@@ -20,3 +26,4 @@ pub use secrets::{
 };
 pub use sources::{update_source_metadata, UpdateSourceMetadataResult};
 pub use store::{store_delete, store_read, store_write, StoredFile};
+pub use tags::source_tags_set;

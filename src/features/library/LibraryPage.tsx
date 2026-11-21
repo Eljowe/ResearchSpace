@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { StatusChip } from '../../components/StatusChip';
 import { PlusIcon } from '../../components/Icons';
@@ -8,8 +8,12 @@ import type { CslItem, CslName } from '../../lib/csl/types';
 import { metadataComplete } from '../../lib/csl/derive';
 import type { ImportResult, SourceMetadata } from '../../services/contracts';
 import { ExportDialog } from '../export/ExportDialog';
+import Collections, { type CollectionFilter } from './Collections';
 import ImportButton from './ImportButton';
 import MetadataForm from './MetadataForm';
+import TagEditor from './TagEditor';
+import { distinctTags, filterByTag } from './tagModel';
+import { filterByMembership } from './collectionsModel';
 
 type FilterId = 'all' | 'reading' | 'read' | 'queued' | 'pdf';
 
@@ -86,10 +90,43 @@ export default function Library() {
   const [exportOpen, setExportOpen] = useState(false);
   const exportTrigger = useRef<HTMLButtonElement>(null);
 
-  const visible = useMemo(
-    () => sources.filter((source) => matchesFilter(source, filter)),
-    [sources, filter],
+  // Tags are saved through `services/tags`; the overlay keeps the rows in step
+  // with the last save without rewriting the shared in-memory repository.
+  const [tagOverlay, setTagOverlay] = useState<Record<string, string[]>>({});
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>({
+    collectionId: null,
+    sourceIds: null,
+  });
+
+  const tagsFor = useCallback(
+    (source: Source): readonly string[] => tagOverlay[source.id] ?? source.tags,
+    [tagOverlay],
   );
+
+  const visible = useMemo(() => {
+    const byStatus = sources.filter((source) => matchesFilter(source, filter));
+    const inCollection = filterByMembership(byStatus, collectionFilter.sourceIds);
+    return filterByTag(inCollection, tagFilter, tagsFor);
+  }, [sources, filter, collectionFilter, tagFilter, tagsFor]);
+
+  const availableTags = useMemo(() => distinctTags(sources, tagsFor), [sources, tagsFor]);
+
+  // Keep an active filter on screen even when its last paper lost the tag, so
+  // the row never becomes an invisible filter the user cannot clear.
+  const tagChips = useMemo(() => {
+    if (tagFilter === null || availableTags.includes(tagFilter)) return availableTags;
+    return [...availableTags, tagFilter];
+  }, [availableTags, tagFilter]);
+
+  const handleCollectionFilter = useCallback((next: CollectionFilter): void => {
+    setCollectionFilter(next);
+  }, []);
+
+  const handleTagsSaved = useCallback((sourceId: string, tags: string[]): void => {
+    setTagOverlay((previous) => ({ ...previous, [sourceId]: tags }));
+  }, []);
+
   // Notes feed the cited-only scope; they are read fresh whenever the library
   // refreshes because the browser repository is the same store both screens use.
   const notes = useMemo(() => repository.listNotes(), [sources]);
@@ -204,6 +241,28 @@ export default function Library() {
             ))}
           </div>
 
+          {availableTags.length > 0 || tagFilter !== null ? (
+            <div className="chip-row" role="group" aria-label="Filter by tag">
+              <span className="field__hint">Tags</span>
+              {tagChips.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  className={tagFilter === tag ? 'chip chip--active' : 'chip'}
+                  aria-pressed={tagFilter === tag}
+                  onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
+                >
+                  {tag}
+                </button>
+              ))}
+              {tagFilter === null ? null : (
+                <button type="button" className="chip" onClick={() => setTagFilter(null)}>
+                  Clear
+                </button>
+              )}
+            </div>
+          ) : null}
+
           <form className="doi-form" onSubmit={handleAddByDoi}>
             <input
               className="input"
@@ -220,6 +279,10 @@ export default function Library() {
         </div>
 
         <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <div className="card" style={{ flex: '0 1 230px', minWidth: 200, padding: 12 }}>
+            <Collections totalSources={sources.length} onFilterChange={handleCollectionFilter} />
+          </div>
+
           <div style={{ flex: '1 1 560px', minWidth: 0 }}>
             <div className="table-wrap">
               <table className="table">
@@ -264,11 +327,13 @@ export default function Library() {
                       </td>
                       <td>
                         <div className="tag-row">
-                          {source.tags.slice(0, 3).map((tag) => (
-                            <span className="tag" key={tag}>
-                              {tag}
-                            </span>
-                          ))}
+                          {tagsFor(source)
+                            .slice(0, 3)
+                            .map((tag) => (
+                              <span className="tag" key={tag}>
+                                {tag}
+                              </span>
+                            ))}
                         </div>
                       </td>
                       <td>
@@ -334,6 +399,15 @@ export default function Library() {
                   metadataIncomplete={!metadataComplete(selectedCsl)}
                   onSaved={handleSaved}
                 />
+
+                <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+                  <TagEditor
+                    key={`tags-${selected.id}`}
+                    sourceId={selected.id}
+                    initialTags={tagsFor(selected)}
+                    onSaved={handleTagsSaved}
+                  />
+                </div>
               </div>
             )}
           </aside>
