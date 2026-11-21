@@ -219,7 +219,7 @@ export interface LlmProvider {
 }
 ```
 
-`buildBriefPrompt(source, sections, opts)` lives in `src/services/llm/prompts.ts`, reads `prompts/brief.vN.md`, and inserts section text with explicit section ids and char ranges (ranges are shown to the model as context, never trusted on return). `PROMPT_VERSION = 'brief@1'`.
+`buildBriefPrompt(source, sections, opts)` lives in `src/services/llm/prompts.ts`, reads `prompts/brief.vN.md`, and inserts section text with explicit section ids and char ranges (ranges are shown to the model as context, never trusted on return). `PROMPT_VERSION = 'brief@2'`.
 
 Output schema (zod, in `src/lib/brief/schema.ts`):
 
