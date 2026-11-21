@@ -1,10 +1,11 @@
 /**
- * Export run service (TASKS M5-05).
+ * Export run service (TASKS M5-05, note export M3-07).
  *
  * One export is "built then saved": the pure model assembles the whole
  * document in memory, and only after that does the sink get a complete string.
  * A cancelled dialog therefore creates no file and no object URL, and a failed
- * build cannot leave a partial document behind.
+ * build cannot leave a partial document behind. A note export builds both its
+ * Markdown and its BibTeX before the first write, for the same reason.
  *
  * Browser build: `createBrowserFileStore().saveText` creates a Blob and its
  * object URL from the finished text and revokes the URL immediately.
@@ -15,6 +16,7 @@
  */
 
 import type { Note, Source } from '../lib/db/types';
+import { exportNote, noteSlug, type NoteExportSource } from '../lib/export/note';
 import {
   buildExport,
   exportFileName,
@@ -109,5 +111,62 @@ export async function runExport(
     count: built.count,
     skipped: built.skipped,
     byteSize: new TextEncoder().encode(built.text).length,
+  };
+}
+
+/** One file of a note export: the name the sink used and its UTF-8 size. */
+export interface NoteExportFile {
+  fileName: string;
+  byteSize: number;
+}
+
+export interface NoteExportRequest {
+  /** The live editor title and body, including unsaved edits. */
+  note: { title: string; body: string };
+  /** The notes screen's citation sources, passed through unchanged. */
+  sources: readonly NoteExportSource[];
+}
+
+export interface NoteExportRunResult {
+  markdown: NoteExportFile;
+  bibtex: NoteExportFile;
+  /** Sources that made it into the references list and the `.bib`. */
+  count: number;
+  /** Cited keys with no source; reported, never fatal. */
+  missingKeys: string[];
+}
+
+/**
+ * Build and save one note's Markdown and cited-only BibTeX (TASKS M3-07).
+ *
+ * Both documents are built before either is written, so a build failure leaves
+ * no file. A note that cites nothing still exports its body with an empty
+ * `.bib`; unknown keys are returned in `missingKeys` rather than thrown.
+ *
+ * @throws the sink's error (an `IpcError` from the Tauri store later).
+ */
+export async function runNoteExport(
+  request: NoteExportRequest,
+  sink: ExportFileSink = createBrowserFileStore(),
+): Promise<NoteExportRunResult> {
+  const built = exportNote(request.note, request.sources);
+  const slug = noteSlug(request.note.title);
+  const markdownName = `note-${slug}.md`;
+  const bibtexName = `note-${slug}.bib`;
+
+  await sink.saveText(markdownName, built.markdown);
+  await sink.saveText(bibtexName, built.bibtex);
+
+  return {
+    markdown: {
+      fileName: markdownName,
+      byteSize: new TextEncoder().encode(built.markdown).length,
+    },
+    bibtex: {
+      fileName: bibtexName,
+      byteSize: new TextEncoder().encode(built.bibtex).length,
+    },
+    count: built.citedKeys.length - built.missingKeys.length,
+    missingKeys: built.missingKeys,
   };
 }

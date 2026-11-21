@@ -2,9 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { z } from 'zod';
 import { firstHeading, renderMarkdown } from '../../lib/markdown';
 import { IpcError, type NoteRecord } from '../../services/contracts';
+import {
+  describeExportError,
+  runNoteExport,
+  type NoteExportRunResult,
+} from '../../services/export';
 import { updateNote } from '../../services/notes';
 import { CitationPicker } from './CitationPicker';
-import { insertCitation, unknownKeys, type CitationSource } from './citationPickerModel';
+import { insertCitation, knownKeys, unknownKeys, type CitationSource } from './citationPickerModel';
 
 /** Debounce before an edit is written; matches the UX autosave timing. */
 const AUTOSAVE_DELAY_MS = 800;
@@ -15,6 +20,14 @@ const SAVED_FLASH_MS = 1600;
 const DRAFT_PREFIX = 'researchSpace.noteDraft.';
 
 type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'failed';
+
+/** One note export at a time, from confirmation through the result strip. */
+type ExportPhase =
+  | { status: 'idle' }
+  | { status: 'confirming' }
+  | { status: 'running' }
+  | { status: 'done'; result: NoteExportRunResult }
+  | { status: 'failed'; code: string; message: string };
 
 /** The unsaved state kept in `sessionStorage`, so a crash or reload recovers it. */
 interface NoteDraft {
@@ -76,6 +89,14 @@ function statusLabel(status: SaveStatus, savedAt: string | null): string {
   }
 }
 
+/** Matches the export dialog's size units, without sharing a module. */
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kilobytes = bytes / 1024;
+  if (kilobytes < 1024) return `${kilobytes.toFixed(1)} KB`;
+  return `${(kilobytes / 1024).toFixed(1)} MB`;
+}
+
 interface NoteEditorProps {
   note: NoteRecord;
   sources: readonly CitationSource[];
@@ -104,6 +125,7 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
   const [offeredDraft, setOfferedDraft] = useState<NoteDraft | null>(null);
   const [pendingCaret, setPendingCaret] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [exportPhase, setExportPhase] = useState<ExportPhase>({ status: 'idle' });
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const caretRef = useRef(0);
@@ -120,6 +142,9 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
       : storedTitle;
   const effectiveTitle = displayTitle.trim();
   const missingCitationKeys = useMemo(() => unknownKeys(body, sources), [body, sources]);
+  const citedCount = useMemo(() => knownKeys(body).size, [body]);
+  /** Cited keys that have a source; what the confirm panel and result report. */
+  const foundCitationCount = citedCount - missingCitationKeys.length;
 
   const persist = useCallback(
     async (title: string, text: string, seq: number): Promise<void> => {
@@ -247,6 +272,20 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
     setMode('write');
   };
 
+  /**
+   * Export the live editor state, not the last autosaved note: the user pressed
+   * Export on the text they see. Both files are built before either is saved.
+   */
+  const startExport = async (): Promise<void> => {
+    setExportPhase({ status: 'running' });
+    try {
+      const result = await runNoteExport({ note: { title: effectiveTitle, body }, sources });
+      setExportPhase({ status: 'done', result });
+    } catch (caught) {
+      setExportPhase({ status: 'failed', ...describeExportError(caught) });
+    }
+  };
+
   const restoreDraft = (): void => {
     if (offeredDraft === null) return;
     setTitleInput(offeredDraft.title);
@@ -350,6 +389,15 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
           >
             Cite
           </button>
+          <button
+            type="button"
+            className="btn btn--sm"
+            onClick={() => setExportPhase({ status: 'confirming' })}
+            disabled={exportPhase.status === 'running'}
+            title="Export this note as Markdown and cited-only BibTeX"
+          >
+            Export
+          </button>
         </div>
       </div>
 
@@ -370,6 +418,74 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
           </button>
           <button type="button" className="btn btn--sm btn--ghost" onClick={discardDraft}>
             Discard
+          </button>
+        </div>
+      ) : null}
+
+      {exportPhase.status === 'confirming' ? (
+        <div className="note-editor__draft" role="region" aria-label="Confirm note export">
+          <span>
+            {foundCitationCount === 0
+              ? 'This note cites no library sources. Export the note text with an empty .bib?'
+              : `Export ${foundCitationCount} cited ${foundCitationCount === 1 ? 'source' : 'sources'} as Markdown and a cited-only BibTeX.`}
+          </span>
+          {missingCitationKeys.length > 0 ? (
+            <span>
+              {`Not in the library, so left out of the references: ${missingCitationKeys.join(', ')}.`}
+            </span>
+          ) : null}
+          <button type="button" className="btn btn--sm" onClick={() => void startExport()}>
+            Export files
+          </button>
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost"
+            onClick={() => setExportPhase({ status: 'idle' })}
+          >
+            Cancel
+          </button>
+        </div>
+      ) : null}
+
+      {exportPhase.status === 'running' ? (
+        <div className="note-editor__banner" role="status">
+          <span>Exporting Markdown and BibTeX…</span>
+        </div>
+      ) : null}
+
+      {exportPhase.status === 'done' ? (
+        <div className="note-editor__banner" role="status">
+          <span>
+            {`Exported ${exportPhase.result.count} cited ${exportPhase.result.count === 1 ? 'source' : 'sources'}.`}
+          </span>
+          <span className="mono">
+            {`${exportPhase.result.markdown.fileName} (${formatBytes(exportPhase.result.markdown.byteSize)})`}
+          </span>
+          <span className="mono">
+            {`${exportPhase.result.bibtex.fileName} (${formatBytes(exportPhase.result.bibtex.byteSize)})`}
+          </span>
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost"
+            onClick={() => setExportPhase({ status: 'idle' })}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
+      {exportPhase.status === 'failed' ? (
+        <div className="note-editor__error" role="alert">
+          <span>{`Could not export (${exportPhase.code}). ${exportPhase.message}`}</span>
+          <button type="button" className="btn btn--sm" onClick={() => void startExport()}>
+            Retry
+          </button>
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost"
+            onClick={() => setExportPhase({ status: 'idle' })}
+          >
+            Dismiss
           </button>
         </div>
       ) : null}
