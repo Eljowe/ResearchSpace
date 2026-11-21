@@ -51,6 +51,8 @@ Commands marked † arrive with the milestone shown in brackets and are not part
 
 A task is not done while any of these fail for code you touched.
 
+Dev servers are single-instance on strict port 5173: close the browser dev server (`npm run dev`) before `npm run tauri dev`; the VS Code tasks `dev browser` / `dev desktop` guard this.
+
 ## 3. Directory map
 
 ```

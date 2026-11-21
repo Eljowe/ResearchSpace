@@ -1,0 +1,92 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "researchSpace: dev browser",
+      "detail": "Browser dev server on strict port 5173 — close it before the desktop task.",
+      "type": "shell",
+      "command": "npm run dev",
+      "isBackground": true,
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": false,
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [],
+      "group": "run"
+    },
+    {
+      "label": "researchSpace: dev desktop",
+      "detail": "Desktop app (tauri dev). Guards port 5173 and puts cargo on PATH first.",
+      "type": "shell",
+      "command": "node scripts/dev-desktop.mjs",
+      "isBackground": true,
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": false,
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [],
+      "group": "run"
+    },
+    {
+      "label": "researchSpace: dev stop servers",
+      "detail": "Stop the dev server on 5173 only if it belongs to this repository.",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-NoLogo",
+        "-Command",
+        "$c = Get-NetTCPConnection -State Listen -LocalPort 5173 -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { 'No dev server on 5173.'; exit 0 }; $id = $c.OwningProcess; $p = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $id); if (-not $p) { 'Port 5173 is held by PID ' + $id + ', which is no longer running.'; exit 0 }; 'PID ' + $id + ' is ' + $p.Name + '.'; 'Command line: ' + $p.CommandLine; $repo = (Get-Location).Path; $leaf = Split-Path -Leaf $repo; $refsRepo = ($p.CommandLine -like ('*' + $repo + '*')) -or ($p.CommandLine -like ('*' + $leaf + '*') -and $p.CommandLine -like '*node_modules*'); if ($p.Name -eq 'node.exe' -and $refsRepo) { taskkill /PID $id /T /F | Out-Null; 'Killed the process tree for PID ' + $id + '.' } else { 'Left PID ' + $id + ' running: it is not a node process serving this repository (' + $repo + ').' }; exit 0"
+      ],
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": false,
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [],
+      "group": "run"
+    },
+    {
+      "label": "researchSpace: verify",
+      "detail": "Typecheck, lint and the unit suite.",
+      "type": "shell",
+      "command": "npm run typecheck && npm run lint && npm test",
+      "options": {
+        "shell": {
+          "executable": "cmd.exe",
+          "args": ["/d", "/c"]
+        }
+      },
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": false,
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "researchSpace: e2e",
+      "detail": "Playwright against its own dev server (port 5273).",
+      "type": "shell",
+      "command": "npm run test:e2e",
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": false,
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    }
+  ]
+}
