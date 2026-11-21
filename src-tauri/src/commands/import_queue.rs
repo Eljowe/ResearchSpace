@@ -324,6 +324,8 @@ impl From<UrlError> for CommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::projects;
+    use crate::db::sources_list::{self, SortOrder, SourceSort};
     use crate::error::ErrorCode;
     use crate::metadata::url::FetchedResponse;
     use crate::testing::TempDir;
@@ -470,6 +472,79 @@ trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n";
         assert_eq!(env.counts(), (1, 1));
         assert_eq!(env.stored_bytes(&source_id), PDF_BYTES);
         assert_eq!(env.source(&source_id).0, "attention");
+    }
+
+    #[test]
+    fn imports_the_aalto_pdf_url_then_lists_it_in_a_project() {
+        let env = Env::new("url-aalto-project");
+        let url = "https://aaltodoc.aalto.fi/server/api/core/bitstreams/d2aaa0f5-4d76-4342-8472-2694f68faabe/content";
+        let fetcher = ScriptedFetcher::new(
+            vec![fetched("application/pdf;charset=UTF-8", Vec::new())],
+            vec![fetched("application/pdf;charset=UTF-8", PDF_BYTES.to_vec())],
+        );
+
+        let result = import_url_into(&env.db, &env.store, url, &fetcher)
+            .expect("the Aalto URL should import as a direct PDF");
+
+        let UrlImportResult::Pdf { source_id, status } = result else {
+            panic!("expected a PDF result, got {result:?}");
+        };
+        assert_eq!(status, UrlPdfStatus::Imported);
+        assert_eq!(env.counts(), (1, 1), "one source and one stored file row");
+        assert_eq!(env.stored_bytes(&source_id), PDF_BYTES);
+        assert_eq!(env.source(&source_id).0, "content");
+
+        // A second, unrelated source proves the project filter narrows the list.
+        env.db
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO sources (id, csl_json, cite_key, title)
+                     VALUES ('src-other',
+                             '{\"id\":\"src-other\",\"type\":\"document\",\"title\":\"Other\"}',
+                             'other2020', 'Other')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .expect("the unrelated source should insert");
+
+        let project = env
+            .db
+            .with_connection(|connection| Ok(projects::create_project(connection, "Aalto")))
+            .expect("the connection should be available")
+            .expect("the project should be created");
+        let membership = env
+            .db
+            .with_connection(|connection| {
+                Ok(projects::add_project_source(
+                    connection,
+                    &project.id,
+                    &source_id,
+                ))
+            })
+            .expect("the connection should be available")
+            .expect("the imported source should join the project");
+        assert!(membership.added);
+        assert_eq!(membership.source_count, 1);
+
+        let scoped = env
+            .db
+            .with_connection(|connection| {
+                Ok(sources_list::list_sources(
+                    connection,
+                    SourceSort::Added,
+                    SortOrder::Desc,
+                    None,
+                    None,
+                    None,
+                    Some(&project.id),
+                ))
+            })
+            .expect("the connection should be available")
+            .expect("the project list should be readable");
+        assert_eq!(scoped.len(), 1, "the project list must exclude non-members");
+        assert_eq!(scoped[0].id, source_id);
+        assert_eq!(scoped[0].title, "content");
     }
 
     #[test]
