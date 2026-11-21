@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://researchspace.local/schemas/anchor-labels.json",
+  "title": "Anchor label file",
+  "description": "Hand-frozen reference ranges for one fixture paper. One file per paper at tests/fixtures/labels/<paperId>.json. Offsets are original character indices into the text produced by the pinned extractor version, recorded from the extractor output, never hand-typed. See tests/fixtures/labels/README.md and docs/EVALS.md section 2.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["paperId", "extractor", "generator", "claims"],
+  "properties": {
+    "paperId": {
+      "description": "Manifest id of the paper in tests/fixtures/manifest.json.",
+      "type": "string",
+      "pattern": "^E[0-9]{2}$"
+    },
+    "extractor": {
+      "description": "Extractor that produced the text these offsets refer to, as <name>@<version>. Labels are invalid for any other extractor version.",
+      "type": "string",
+      "pattern": "^pdfjs@[0-9]+(\\.[0-9]+)*$"
+    },
+    "generator": {
+      "description": "Script and version that generated the label file, as <path>@<version>.",
+      "type": "string",
+      "pattern": "^scripts/[A-Za-z0-9._-]+\\.ts@[0-9]+(\\.[0-9]+)*$"
+    },
+    "frozenAt": {
+      "description": "ISO-8601 UTC timestamp at which the labels were frozen for review.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "claims": {
+      "description": "Labelled quotes. Frozen once reviewed; changing a label requires a note in the PR.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "quote", "page", "expect"],
+        "properties": {
+          "id": {
+            "description": "Stable label id, <paperId>-c<nn>.",
+            "type": "string",
+            "pattern": "^E[0-9]{2}-c[0-9]{2}$"
+          },
+          "section": {
+            "description": "Section title the quote comes from, as printed in the paper.",
+            "type": "string",
+            "minLength": 1
+          },
+          "quote": {
+            "description": "Verbatim quote text as it appears in the paper, normalized by the extractor (ligatures folded, hyphenation joined), at most 25 words.",
+            "type": "string",
+            "minLength": 1
+          },
+          "page": {
+            "description": "1-based page number the quote starts on.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "charStart": {
+            "description": "Inclusive start offset in the extracted document text. Required for expect=found and expect=fuzzy; null only for expect=not-found when the intended location is unknown.",
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "charEnd": {
+            "description": "Exclusive end offset in the extracted document text. Required for expect=found and expect=fuzzy; null only for expect=not-found when the intended location is unknown.",
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "expect": {
+            "description": "What the resolver must report for this quote. found = exact match; fuzzy = match above the similarity threshold; not-found = no match (a negative example that must not resolve).",
+            "type": "string",
+            "enum": ["found", "fuzzy", "not-found"]
+          },
+          "labeler": {
+            "description": "Initials of the person who recorded the range.",
+            "type": "string",
+            "minLength": 1
+          },
+          "checked": {
+            "description": "True once a second person has verified the range, including the charEnd boundary.",
+            "type": "boolean"
+          },
+          "note": {
+            "description": "Why this label is unusual, for example a sidebar quote or a rejected replacement.",
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": { "expect": { "enum": ["found", "fuzzy"] } },
+              "required": ["expect"]
+            },
+            "then": {
+              "required": ["charStart", "charEnd"],
+              "properties": {
+                "charStart": { "type": "integer" },
+                "charEnd": { "type": "integer" }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": { "expect": { "const": "not-found" } },
+              "required": ["expect"]
+            },
+            "then": {
+              "properties": {
+                "charStart": { "type": ["integer", "null"] },
+                "charEnd": { "type": ["integer", "null"] }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

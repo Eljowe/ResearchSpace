@@ -12,3 +12,4 @@ src-tauri/gen/
 .env
 .env.*
 !.env.example
+tests/fixtures/pdfs/
