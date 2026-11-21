@@ -1,3 +1,11 @@
+/* Hallmark · v2.0.0 · built: the project · redesign: polish · genre: modern-minimal · scope: app */
+/*
+ * Critique: the shell is quiet and typographic, but micro-caps and sub-11px
+ * labels turn chrome into texture and leave the reading surfaces boxed in.
+ */
+/* Hallmark · waive 24b · .doc__page is a paper surface, not a card in scope · a hairline border would box the printed sheet */
+/* Hallmark · waive 39b · chips and .btn--sm stand 32px tall after this polish · the 56px rail and 32px buttons still share one density */
+/* Hallmark · dismissed F25 · desktop app window minimum 1100px; phone widths never render */
 /* Base + shared component styles. Tokens live in tokens.css. */
 
 *,
@@ -12,9 +20,14 @@ body,
   height: 100%;
 }
 
+html,
+body {
+  overflow-x: clip;
+}
+
 body {
   margin: 0;
-  overflow: hidden;
+  overflow-y: hidden;
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
@@ -31,6 +44,11 @@ p,
 blockquote,
 figure {
   margin: 0;
+}
+
+h1,
+h2 {
+  text-wrap: balance;
 }
 
 button,
@@ -68,7 +86,7 @@ a {
 ::-webkit-scrollbar-thumb {
   background: var(--line-strong);
   border: 2px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background-clip: padding-box;
 }
 
@@ -187,8 +205,6 @@ a {
   color: var(--muted-2);
   font-weight: 450;
   font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .topbar__search {
@@ -210,7 +226,7 @@ a {
   width: 100%;
   height: 34px;
   padding: 0 64px 0 33px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
   background: var(--bg);
   color: var(--fg);
@@ -236,7 +252,7 @@ a {
   right: 8px;
   transform: translateY(-50%);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted-2);
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -266,7 +282,7 @@ a {
 .topbar__status .dot {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: 50%;
   background: var(--success);
 }
 
@@ -341,10 +357,8 @@ a {
 
 .eyebrow {
   color: var(--muted-2);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
 }
 
 .btn {
@@ -372,6 +386,12 @@ a {
   background: var(--accent-soft);
 }
 
+/* Pressed feedback: motion plus opacity only, colours stay on tokens. */
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+  opacity: 0.92;
+}
+
 .btn--primary {
   border-color: var(--accent);
   background: var(--accent);
@@ -395,8 +415,8 @@ a {
 }
 
 .btn--sm {
-  height: 27px;
-  padding: 0 9px;
+  height: 32px;
+  padding: 0 10px;
   font-size: 11.5px;
 }
 
@@ -409,7 +429,7 @@ a {
   height: 34px;
   width: 100%;
   padding: 0 11px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
   background: var(--bg);
   font-size: 12.5px;
@@ -466,8 +486,8 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 10px;
+  height: 32px;
+  padding: 0 11px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: transparent;
@@ -479,6 +499,11 @@ a {
 .chip:hover {
   border-color: var(--line-strong);
   color: var(--fg);
+}
+
+.chip:active {
+  transform: translateY(1px);
+  opacity: 0.92;
 }
 
 .chip--active {
@@ -503,7 +528,7 @@ a {
   border-radius: 5px;
   background: var(--panel-2);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
@@ -522,7 +547,7 @@ a {
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 550;
   letter-spacing: 0.02em;
   text-transform: capitalize;
@@ -532,7 +557,7 @@ a {
 .status__dot {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: 50%;
   background: currentColor;
 }
 
@@ -561,15 +586,13 @@ a {
 .kind {
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 6px;
+  height: 20px;
+  padding: 0 7px;
   border-radius: 4px;
   background: var(--panel-2);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  font-size: 11px;
 }
 
 .kind--method {
@@ -588,15 +611,13 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: 18px;
-  padding: 0 5px;
+  height: 20px;
+  padding: 0 6px;
   border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
   border-radius: 4px;
   color: var(--success);
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -617,6 +638,23 @@ a {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Hairline-separated meta segments ("12 pp / 2019 / DOI"): one span per
+   segment, the rule falls between siblings so no trailing dash appears. */
+.meta-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+.meta-line > * + * {
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
 }
 
 .empty {
@@ -675,11 +713,9 @@ a {
   border-bottom: 1px solid var(--line);
   background: var(--panel-2);
   color: var(--muted-2);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.08em;
   text-align: left;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -722,10 +758,8 @@ a {
   display: inline-block;
   margin-top: 3px;
   color: var(--muted-2);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-family: var(--font-sans);
+  font-size: 11px;
 }
 
 .cell-num {
@@ -836,7 +870,7 @@ a {
 .brief-section__title {
   padding: 6px 8px;
   color: var(--muted-2);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -875,7 +909,7 @@ a {
   padding-top: 1px;
   color: var(--accent);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .claim__body {
@@ -908,12 +942,11 @@ a {
   max-width: 760px;
   margin: 22px auto 56px;
   padding: 44px 52px 52px;
-  border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--page-bg);
   color: var(--page-fg);
   box-shadow: var(--shadow-page);
-  font-family: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 15.5px;
   line-height: 1.72;
 }
@@ -921,10 +954,8 @@ a {
 .doc__kicker {
   color: var(--muted-2);
   font-family: var(--font-sans);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
 }
 
 .doc__title {
@@ -985,7 +1016,7 @@ a {
   border-top: 1px solid var(--line);
   color: var(--muted-2);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   text-align: center;
 }
 
@@ -1014,10 +1045,8 @@ a {
 .grounding__label {
   margin-bottom: 8px;
   color: var(--muted-2);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .grounding__quote {
@@ -1048,7 +1077,7 @@ a {
   border-radius: 5px;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .meta-pill--exact {
@@ -1094,7 +1123,7 @@ a {
   margin-top: 4px;
   color: var(--muted-2);
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 /* --------------------------------------------------------------- board M4 */
@@ -1219,16 +1248,14 @@ a {
   align-items: center;
   gap: 6px;
   color: var(--muted-2);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-family: var(--font-sans);
+  font-size: 11px;
 }
 
 .board-node__dot {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: 50%;
   background: var(--accent);
 }
 
@@ -1246,12 +1273,11 @@ a {
 }
 
 .board-node__flag {
-  padding: 0 4px;
+  padding: 0 5px;
   border-radius: 4px;
   background: var(--warning-soft);
   color: var(--warning);
-  font-size: 8.5px;
-  letter-spacing: 0.04em;
+  font-size: 11px;
 }
 
 .board-node__title {
@@ -1290,7 +1316,7 @@ a {
   border-top: 1px solid var(--line);
   color: var(--muted-2);
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 .board-node__hint {
@@ -1343,7 +1369,7 @@ a {
   border-radius: 999px;
   background: var(--panel);
   color: var(--fg);
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -1383,7 +1409,7 @@ a {
   width: 9px;
   height: 9px;
   border: 2px solid var(--panel);
-  border-radius: 999px;
+  border-radius: 50%;
   background: var(--line-strong);
 }
 
@@ -1415,7 +1441,7 @@ a {
   background: var(--panel);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -1440,7 +1466,7 @@ a {
   flex-direction: column;
   gap: 8px;
   width: 212px;
-  padding: 10px;
+  padding: 12px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
   background: var(--panel);
@@ -1453,12 +1479,11 @@ a {
   flex-direction: column;
   gap: 4px;
   color: var(--muted-2);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .board-edge__field-label {
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  color: inherit;
 }
 
 .board-edge__input {
@@ -1490,7 +1515,7 @@ a {
   border-radius: 999px;
   background: var(--panel-2);
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -1511,7 +1536,7 @@ a {
   border: 0;
   background: none;
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: 11px;
   text-decoration: underline;
   cursor: pointer;
 }
@@ -1553,6 +1578,7 @@ a {
   background: transparent;
   color: var(--fg);
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -1578,7 +1604,7 @@ a {
 .board-add__hint {
   overflow: hidden;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1728,7 +1754,7 @@ a {
   gap: 6px;
   margin-top: 4px;
   color: var(--muted-2);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .notes__editor {
@@ -1783,7 +1809,7 @@ a {
   background: var(--panel);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .citation-chip:hover {
@@ -1797,7 +1823,7 @@ a {
   width: 100%;
   min-height: 260px;
   padding: 14px 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--fg);
@@ -1850,7 +1876,7 @@ a {
   gap: 8px;
   margin-bottom: 8px;
   color: var(--muted-2);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1963,7 +1989,7 @@ a {
 .provider-option__dot {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: 50%;
   background: var(--line-strong);
 }
 
@@ -2137,7 +2163,7 @@ a {
   background: var(--panel-2);
   color: var(--muted-2);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .section-item--active .section-item__glyph {
@@ -2156,7 +2182,7 @@ a {
 .section-item__page {
   flex: 0 0 auto;
   color: var(--muted-2);
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 .reader-rail__footer {
@@ -2166,7 +2192,7 @@ a {
   padding: 8px 10px;
   border-top: 1px solid var(--line);
   color: var(--muted-2);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .reader-brief {
@@ -2230,14 +2256,14 @@ a {
   border-radius: 999px;
   background: var(--panel);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
 .reader-status__dot {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: 50%;
   background: currentColor;
 }
 
@@ -2283,9 +2309,8 @@ a {
 }
 
 .reader-pane-state__code {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 650;
-  letter-spacing: 0.06em;
 }
 
 .extract-stats {
@@ -2299,7 +2324,7 @@ a {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 9px 10px;
+  padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--panel-2);
@@ -2313,9 +2338,7 @@ a {
 
 .extract-stat__label {
   color: var(--muted-2);
-  font-size: 10px;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  font-size: 11px;
 }
 
 .reader-empty-brief {
@@ -2367,7 +2390,7 @@ a {
 .pdf-toolbar__zoom {
   min-width: 40px;
   color: var(--muted-2);
-  font-size: 10.5px;
+  font-size: 11px;
   text-align: center;
 }
 
@@ -2383,7 +2406,7 @@ a {
   max-width: min(360px, 40vw);
   overflow: hidden;
   color: var(--muted-2);
-  font-size: 10.5px;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2430,14 +2453,14 @@ a {
 .pdf-page-slot__placeholder {
   color: var(--muted-2);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .pdf-page {
   position: relative;
   overflow: hidden;
-  background: #ffffff;
-  color: #16181c;
+  background: var(--pdf-paper);
+  color: var(--pdf-ink);
   box-shadow: var(--shadow-page);
 }
 
@@ -2498,7 +2521,7 @@ a {
   border-radius: 4px;
   background: color-mix(in srgb, var(--bg) 85%, transparent);
   color: var(--muted-2);
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 /* --------------------------------------------------- reader breakpoints */
@@ -2587,7 +2610,7 @@ a {
 .brief-pane__model {
   color: var(--muted-2);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .brief-pane__tldr {
@@ -2633,7 +2656,7 @@ a {
   border: 1px solid var(--line-strong);
   border-radius: 999px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 550;
   white-space: nowrap;
 }
@@ -2654,7 +2677,7 @@ a {
   width: 6px;
   height: 6px;
   flex: 0 0 6px;
-  border-radius: 999px;
+  border-radius: 50%;
   background: currentColor;
 }
 
@@ -2665,21 +2688,21 @@ a {
   width: 13px;
   height: 13px;
   flex: 0 0 13px;
-  border-radius: 999px;
+  border-radius: 50%;
   background: var(--warning);
   color: var(--panel);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 1;
 }
 
 .coverage__percent {
   color: var(--muted-2);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .coverage__warning {
-  padding: 9px 10px;
+  padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
   border-radius: var(--radius-md);
   background: var(--warning-soft);
@@ -2705,7 +2728,7 @@ a {
   justify-content: space-between;
   gap: 8px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 /* -- claim row and grounding variants ------------------------------------- */
@@ -2722,22 +2745,20 @@ a {
   margin-left: 2px;
   color: var(--accent);
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 11px;
   cursor: help;
 }
 
 .claim-row__grounding {
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 5px;
+  height: 20px;
+  padding: 0 6px;
   border: 1px solid var(--line-strong);
   border-radius: 4px;
   color: var(--muted-2);
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -2825,7 +2846,7 @@ a {
   border-radius: 4px;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 .quote-peek__method--exact {
@@ -2851,7 +2872,7 @@ a {
 .quote-peek__page,
 .quote-peek__count {
   color: var(--muted-2);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .quote-peek__count {
@@ -2873,12 +2894,12 @@ a {
 .quote-peek__hint {
   margin-left: auto;
   color: var(--muted-2);
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 .quote-peek__status {
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 /* -- generation phases ---------------------------------------------------- */
@@ -2910,7 +2931,7 @@ a {
   width: 6px;
   height: 6px;
   flex: 0 0 6px;
-  border-radius: 999px;
+  border-radius: 50%;
   background: currentColor;
   opacity: 0.5;
 }
@@ -2973,10 +2994,8 @@ a {
 
 .brief-terms summary {
   color: var(--muted-2);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   cursor: pointer;
 }
 
@@ -3162,13 +3181,12 @@ a {
 .splash__version {
   padding: 2px 8px 3px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--panel) 72%, transparent);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.06em;
 }
 
 .splash__boot {
@@ -3184,26 +3202,30 @@ a {
 .splash__track {
   height: 4px;
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--line) 78%, transparent);
 }
 
-/* Width per phase: 15% opening, 55% migrations, 100% ready. */
+/* Phase progress by transform: 15% opening, 55% migrations, 100% ready.
+   The fill spans the fixed 208px track and scales from its left edge, so the
+   animation never touches layout. */
 .splash__fill {
-  width: 15%;
+  width: 100%;
   height: 100%;
   border-radius: inherit;
   background: linear-gradient(90deg, var(--accent), var(--accent-strong));
   box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent);
-  transition: width 300ms cubic-bezier(0.35, 0, 0.2, 1);
+  transform: scaleX(0.15);
+  transform-origin: left center;
+  transition: transform 300ms cubic-bezier(0.35, 0, 0.2, 1);
 }
 
 .splash__fill[data-phase='migrations'] {
-  width: 55%;
+  transform: scaleX(0.55);
 }
 
 .splash__fill[data-phase='ready'] {
-  width: 100%;
+  transform: scaleX(1);
 }
 
 .splash__status {
@@ -3236,7 +3258,7 @@ a {
 .splash__pulse {
   width: 7px;
   height: 7px;
-  border-radius: 999px;
+  border-radius: 50%;
   background: var(--accent);
   animation: splash-pulse 900ms ease-in-out infinite;
 }

@@ -32,7 +32,7 @@
   margin-top: 5px;
   overflow: hidden;
   color: var(--muted-2);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.45;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -109,7 +109,7 @@
 .note-editor__hint,
 .note-editor__footnote {
   color: var(--muted-2);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .note-editor__footnote {
@@ -163,6 +163,7 @@
   font-weight: 650;
   letter-spacing: -0.01em;
   line-height: 1.3;
+  text-wrap: balance;
 }
 
 .notes__preview h1 {
@@ -313,20 +314,20 @@
   align-items: baseline;
   gap: 6px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .citation-picker__key {
   margin-left: auto;
   color: var(--accent-strong);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .citation-picker__empty,
 .citation-picker__hint {
   color: var(--muted-2);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .citation-picker__locator {
@@ -360,7 +361,7 @@
 
 .citation-picker__duplicate code {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .notes__search {
@@ -412,8 +413,8 @@
 
 .note-refs__key {
   color: var(--accent-strong);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-family: var(--font-sans);
+  font-size: 11px;
 }
 
 .note-refs__locator {

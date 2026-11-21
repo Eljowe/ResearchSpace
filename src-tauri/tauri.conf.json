@@ -21,7 +21,8 @@
         "resizable": true,
         "fullscreen": false,
         "visible": false,
-        "dragDropEnabled": true
+        "dragDropEnabled": true,
+        "backgroundColor": "#0a0b0d"
       },
       {
         "label": "splash",
@@ -35,7 +36,8 @@
         "center": true,
         "visible": true,
         "focus": true,
-        "skipTaskbar": true
+        "skipTaskbar": true,
+        "backgroundColor": "#0a0b0d"
       }
     ],
     "security": {

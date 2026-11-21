@@ -4,6 +4,7 @@
 
   --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, ui-monospace, monospace;
+  --font-serif: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
 
   --radius-sm: 6px;
   --radius-md: 9px;
@@ -15,9 +16,11 @@
   --rail: #0d0f12;
   --line: #22262e;
   --line-strong: #2f353f;
+  /* Field outlines clear 3:1 against every dark surface (panel/bg/panel-2). */
+  --line-field: #616874;
   --fg: #e9edf2;
   --muted: #929ba8;
-  --muted-2: #6c7583;
+  --muted-2: #7d8795;
   --accent: #7aa2f7;
   --accent-strong: #a6c0ff;
   --accent-fg: #08111f;
@@ -30,6 +33,11 @@
   --danger: #e28282;
   --page-bg: #12151a;
   --page-fg: #dfe4ea;
+  /* PDF paper keeps its own light surface in both themes, like a print sheet. */
+  --pdf-paper: #ffffff;
+  --pdf-ink: #16181c;
+  /* Scrim under overlay surfaces (splash boot layer). */
+  --backdrop: rgba(4, 6, 9, 0.62);
   --highlight: rgba(122, 162, 247, 0.2);
   --highlight-line: rgba(122, 162, 247, 0.6);
   --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.32);
@@ -47,9 +55,11 @@
   --rail: #eceee9;
   --line: #dfdfd9;
   --line-strong: #cbcdc5;
+  /* #7b838f measures 3.50:1 on --bg, 3.34:1 on --panel-2 (WCAG sRGB). */
+  --line-field: #7b838f;
   --fg: #16181c;
   --muted: #5c6470;
-  --muted-2: #7d8591;
+  --muted-2: #656d7a;
   --accent: #2f5fd0;
   --accent-strong: #1d4ab4;
   --accent-fg: #ffffff;
@@ -68,4 +78,5 @@
   --shadow-page: 0 16px 40px rgba(20, 24, 30, 0.1);
   --grid-line: rgba(20, 24, 30, 0.06);
   --grid-dot: rgba(20, 24, 30, 0.12);
+  --backdrop: rgba(22, 26, 32, 0.38);
 }
