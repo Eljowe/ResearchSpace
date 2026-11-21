@@ -9,6 +9,8 @@ import {
   providerLabelForId,
   providerLabelForModel,
   readAck,
+  shortProviderLabel,
+  topbarStatusLabel,
   writeAck,
   type AckStorage,
 } from '../../../src/features/reader/briefAckModel';
@@ -236,6 +238,105 @@ describe('provider labels', () => {
     expect(effectiveModelLabel('opencode', ' deepseek-4.1-flash ')).toBe('deepseek-4.1-flash');
     expect(effectiveModelLabel('opencode', '')).toBe('gpt-6-luna');
     expect(effectiveModelLabel('mock', '')).toBe('mock');
+  });
+});
+
+describe('topbar status label', () => {
+  const shortCases: { provider: ProviderId; expected: string }[] = [
+    { provider: 'mock', expected: 'Mock' },
+    { provider: 'opencode', expected: 'OpenCode Go' },
+    { provider: 'anthropic', expected: 'Anthropic' },
+    { provider: 'openai', expected: 'OpenAI' },
+    { provider: 'google', expected: 'Google' },
+    { provider: 'ollama', expected: 'Ollama' },
+  ];
+
+  it.each(shortCases)('shortens $provider to "$expected"', ({ provider, expected }) => {
+    expect(shortProviderLabel(provider)).toBe(expected);
+  });
+
+  const cases: {
+    label: string;
+    provider: ProviderId;
+    model: string;
+    text: string;
+    offline: boolean;
+  }[] = [
+    {
+      label: 'keeps the offline mock string',
+      provider: 'mock',
+      model: '',
+      text: 'Offline · Mock provider',
+      offline: true,
+    },
+    {
+      label: 'uses the provider default model when none is configured',
+      provider: 'opencode',
+      model: '',
+      text: 'OpenCode Go · gpt-6-luna',
+      offline: false,
+    },
+    {
+      label: 'names a configured custom model',
+      provider: 'opencode',
+      model: 'deepseek-4.1-flash',
+      text: 'OpenCode Go · deepseek-4.1-flash',
+      offline: false,
+    },
+    {
+      label: 'trims a configured model',
+      provider: 'opencode',
+      model: '  kimi-k2  ',
+      text: 'OpenCode Go · kimi-k2',
+      offline: false,
+    },
+    {
+      label: 'labels Anthropic with its default model',
+      provider: 'anthropic',
+      model: '',
+      text: 'Anthropic · claude-sonnet-4-6',
+      offline: false,
+    },
+    {
+      label: 'labels OpenAI with its default model',
+      provider: 'openai',
+      model: '',
+      text: 'OpenAI · gpt-5',
+      offline: false,
+    },
+    {
+      label: 'labels Google with its default model',
+      provider: 'google',
+      model: '',
+      text: 'Google · gemini-2.5-flash',
+      offline: false,
+    },
+    {
+      label: 'labels Ollama with its default model',
+      provider: 'ollama',
+      model: '',
+      text: 'Ollama · llama3.1:8b',
+      offline: false,
+    },
+    {
+      label: 'names the configured Anthropic model',
+      provider: 'anthropic',
+      model: 'claude-opus-4-6',
+      text: 'Anthropic · claude-opus-4-6',
+      offline: false,
+    },
+  ];
+
+  it.each(cases)('$label', ({ provider, model, text, offline }) => {
+    expect(topbarStatusLabel(provider, model)).toEqual({ text, offline });
+  });
+
+  it('marks only the mock provider offline', () => {
+    expect(topbarStatusLabel('mock', 'gpt-6-luna').offline).toBe(true);
+    for (const { provider } of shortCases) {
+      if (provider === 'mock') continue;
+      expect(topbarStatusLabel(provider, '').offline).toBe(false);
+    }
   });
 });
 

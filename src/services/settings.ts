@@ -37,6 +37,30 @@ export const DEFAULT_LLM_SETTINGS: Readonly<LlmSettings> = Object.freeze({
 let browserSettings: LlmSettings = { ...DEFAULT_LLM_SETTINGS };
 const browserKeys = new Map<ProviderId, string>();
 
+type LlmSettingsListener = (settings: LlmSettings) => void;
+const llmSettingsListeners = new Set<LlmSettingsListener>();
+
+/**
+ * Notifies on every successful save so the topbar chip can follow Settings
+ * without a reload. Listeners receive a copy and cannot break the save.
+ */
+export function subscribeLlmSettings(listener: LlmSettingsListener): () => void {
+  llmSettingsListeners.add(listener);
+  return () => {
+    llmSettingsListeners.delete(listener);
+  };
+}
+
+function notifyLlmSettings(settings: LlmSettings): void {
+  for (const listener of [...llmSettingsListeners]) {
+    try {
+      listener({ ...settings });
+    } catch {
+      // A subscriber is a display concern; the save has already succeeded.
+    }
+  }
+}
+
 /** Resets the browser fallback state; tests call this between cases. */
 export function resetBrowserLlmSettings(): void {
   browserSettings = { ...DEFAULT_LLM_SETTINGS };
@@ -86,10 +110,13 @@ export async function saveLlmSettings(input: LlmSettingsSetPayload): Promise<Llm
   );
 
   if (isTauriRuntime()) {
-    return invoke<LlmSettings>('llm_settings_set', payload);
+    const saved = await invoke<LlmSettings>('llm_settings_set', payload);
+    notifyLlmSettings(saved);
+    return saved;
   }
 
   browserSettings = { ...DEFAULT_LLM_SETTINGS, ...payload, promptVersion: PROMPT_VERSION };
+  notifyLlmSettings(browserSettings);
   return { ...browserSettings };
 }
 

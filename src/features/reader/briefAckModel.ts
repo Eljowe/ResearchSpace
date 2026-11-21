@@ -127,6 +127,45 @@ export function effectiveModelLabel(providerId: ProviderId, model: string): stri
   return PROVIDERS.find((metadata) => metadata.id === providerId)?.defaultModel ?? providerId;
 }
 
+/**
+ * Compact provider name for the topbar chip, which has no room for the
+ * registry label's parenthetical ("OpenCode Go (OpenAI-compatible)").
+ */
+export function shortProviderLabel(providerId: ProviderId): string {
+  switch (providerId) {
+    case 'opencode':
+      return 'OpenCode Go';
+    case 'anthropic':
+      return 'Anthropic';
+    case 'openai':
+      return 'OpenAI';
+    case 'google':
+      return 'Google';
+    case 'ollama':
+      return 'Ollama';
+    case 'mock':
+      return 'Mock';
+  }
+}
+
+/**
+ * The topbar provider chip. Mock is the only provider that makes no network
+ * call, so only it is labelled "Offline"; every other provider shows its short
+ * name and effective model. `offline` drives the dot's state, not its colour.
+ */
+export function topbarStatusLabel(
+  providerId: ProviderId,
+  model: string,
+): { text: string; offline: boolean } {
+  if (providerId === 'mock') {
+    return { text: 'Offline · Mock provider', offline: true };
+  }
+  return {
+    text: `${shortProviderLabel(providerId)} · ${effectiveModelLabel(providerId, model)}`,
+    offline: false,
+  };
+}
+
 function groupDigits(value: number): string {
   const safe = Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
   return String(safe).replace(/\B(?=(\d{3})+(?!\d))/g, ',');

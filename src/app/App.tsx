@@ -15,6 +15,13 @@ import { AppRoutes } from './router';
 import SplashPage from '../features/splash/SplashPage';
 import { ProjectChip } from '../features/projects/ProjectSwitcher';
 import { announceAppReady } from '../services/appReady';
+import { getLlmSettings, subscribeLlmSettings } from '../services/settings';
+import type { LlmSettings } from '../services/contracts';
+import {
+  effectiveModelLabel,
+  providerLabelForId,
+  topbarStatusLabel,
+} from '../features/reader/briefAckModel';
 
 type Theme = 'dark' | 'light';
 
@@ -47,9 +54,25 @@ function readTheme(): Theme {
 function Shell() {
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [query, setQuery] = useState('');
+  const [llmSettings, setLlmSettings] = useState<LlmSettings | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
+
+  useEffect(() => {
+    let active = true;
+    const apply = (settings: LlmSettings): void => {
+      if (active) setLlmSettings(settings);
+    };
+    getLlmSettings().then(apply, () => {
+      // An unreadable setting keeps the chip on the mock default it started with.
+    });
+    const unsubscribe = subscribeLlmSettings(apply);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -88,6 +111,14 @@ function Shell() {
     const trimmed = query.trim();
     navigate(trimmed.length > 0 ? `/search?q=${encodeURIComponent(trimmed)}` : '/search');
   };
+
+  const providerId = llmSettings?.provider ?? 'mock';
+  const model = llmSettings?.model ?? '';
+  const status = topbarStatusLabel(providerId, model);
+  const statusTitle = `${providerLabelForId(providerId)} · ${effectiveModelLabel(
+    providerId,
+    model,
+  )}`;
 
   return (
     <div className="app">
@@ -153,9 +184,9 @@ function Shell() {
 
           <div className="topbar__right">
             <ProjectChip />
-            <span className="topbar__status" title="No network calls are made in this build">
+            <span className="topbar__status" title={statusTitle}>
               <span className="dot" aria-hidden="true" />
-              Offline · Mock provider
+              {status.text}
             </span>
           </div>
         </header>
