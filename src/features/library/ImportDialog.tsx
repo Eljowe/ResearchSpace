@@ -31,15 +31,16 @@ import {
   isWarned,
   parsePathList,
   parseUrlList,
+  projectFilingProblem,
   queueSummaryText,
   statusLabel,
   warningLabel,
 } from './importQueueModel';
 import { pickPdfPaths } from '../../services/filePicker';
+import { readBrowserFiles } from '../../services/import';
 import { isTauriRuntime } from '../../services/ipc';
 import { createImportQueue, type ImportQueue } from '../../services/importQueue';
 import { addProjectSource } from '../../services/projects';
-import type { PickedFile } from '../../services/store';
 import { visibleProjects } from '../projects/ProjectSwitcher';
 import { refreshProjects, useProjects } from '../projects/projectStore';
 import { listenForPdfDrops } from './pdfDrop';
@@ -58,6 +59,12 @@ export interface ImportDialogProps {
   onOpen?: (sourceId: string) => void;
   /** Target project preselected in the picker; null means "All projects". */
   defaultProjectId?: string | null;
+  /**
+   * A follow-up that failed after a successful import, such as filing the paper
+   * into its project. The page shows it, because the dialog may already be
+   * closed by the time the import settles.
+   */
+  onProblem?: (message: string) => void;
   onClose: () => void;
 }
 
@@ -207,13 +214,16 @@ export default function ImportDialog({
   onDuplicate,
   onOpen,
   defaultProjectId = null,
+  onProblem,
   onClose,
 }: ImportDialogProps) {
   const isDesktop = isTauriRuntime();
   const projects = useProjects();
   const projectOptions = visibleProjects(projects);
   const [targetProjectId, setTargetProjectId] = useState(defaultProjectId ?? '');
-  const targetProjectRef = useRef(defaultProjectId);
+  // Read only when a batch is queued; each job keeps the value it was queued
+  // with, so changing the picker while work is in flight cannot refile it.
+  const targetProjectRef = useRef<string | null>(defaultProjectId);
   targetProjectRef.current = targetProjectId === '' ? null : targetProjectId;
   const baseId = useId();
   const titleId = `import-title-${baseId}`;
@@ -226,28 +236,48 @@ export default function ImportDialog({
   const initialFilesRef = useRef<readonly File[]>(initialFiles ?? []);
   const initialPathsRef = useRef<readonly string[]>(initialPaths ?? []);
 
-  // The dialog outlives a render; the callback ref keeps the latest handler.
-  // Membership is filed after the page has accepted the import, so a browser
-  // placeholder source exists by the time the project store reads it.
-  const finishedRef = useRef<(job: ImportJob) => void>(() => undefined);
-  finishedRef.current = (job) => {
-    onFinished?.(job);
-    const projectId = targetProjectRef.current;
-    if (projectId === null || job.sourceId === undefined) return;
-    void addProjectSource(projectId, job.sourceId)
-      .then(() => refreshProjects())
-      .catch(() => undefined);
-  };
-
-  const [queue] = useState<ImportQueue>(() =>
-    createImportQueue({ onFinished: (job) => finishedRef.current?.(job) }),
-  );
   const [jobs, setJobs] = useState<readonly ImportJob[]>([]);
   const [tab, setTab] = useState<Tab>('files');
   const [pathText, setPathText] = useState('');
   const [urlText, setUrlText] = useState('');
   const [issues, setIssues] = useState<readonly string[]>([]);
   const [dragging, setDragging] = useState(false);
+
+  // A membership failure is not an import failure, so it must never undo the
+  // paper. It is shown in the dialog while it is open (the page notice sits
+  // behind the modal) and always handed to the page, which keeps it after the
+  // dialog has closed.
+  const reportProblem = (message: string): void => {
+    onProblem?.(message);
+    setIssues((previous) => (previous.includes(message) ? previous : [...previous, message]));
+  };
+
+  // The dialog outlives a render; the callback ref keeps the latest handler.
+  // Membership is filed after the page has accepted the import, so a browser
+  // placeholder source exists by the time the project store reads it.
+  const finishedRef = useRef<(job: ImportJob) => void>(() => undefined);
+  finishedRef.current = (job) => {
+    onFinished?.(job);
+    const projectId = job.targetProjectId;
+    if (projectId === undefined || job.sourceId === undefined) return;
+    const projectName =
+      projects.projects.find((project) => project.id === projectId)?.name ?? 'the project';
+    void addProjectSource(projectId, job.sourceId)
+      .then(() => refreshProjects())
+      .catch((error: unknown) => {
+        // The import itself succeeded, so it must not be undone: only the
+        // membership failed, and the page reports it with the next step.
+        reportProblem(projectFilingProblem(job.name, projectName, errorLike(error).code));
+      });
+  };
+
+  // One queue for the mounted dialog. It must not be created per effect run:
+  // StrictMode mounts an effect, runs its cleanup, then mounts it again, and a
+  // queue created in a `useState` initializer but disposed by the first cleanup
+  // stayed disposed for good, so `add` silently dropped every file and URL.
+  const [queue] = useState<ImportQueue>(() =>
+    createImportQueue({ onFinished: (job) => finishedRef.current?.(job) }),
+  );
 
   useEffect(() => {
     setJobs([...queue.snapshot()]);
@@ -258,32 +288,38 @@ export default function ImportDialog({
     dialogRef.current?.focus();
   }, []);
 
+  // Disposal is deferred by a microtask: StrictMode's replay runs this cleanup
+  // and the setup again inside the same task, so the re-mounted component
+  // cancels the pending dispose. A real unmount (the ✕/Esc path or a route
+  // change while the dialog is open) lets it run; `dispose` only stops
+  // scheduling, so the in-flight import still finishes and reports.
+  const mountedRef = useRef(false);
   useEffect(() => {
-    return () => queue.dispose();
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      queueMicrotask(() => {
+        if (!mountedRef.current) queue.dispose();
+      });
+    };
   }, [queue]);
 
   const addFiles = useCallback(
     async (files: readonly File[]): Promise<void> => {
-      const pdfs = files.filter(
-        (file) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name),
-      );
-      setIssues(
-        files.length === pdfs.length
-          ? []
-          : ['Only PDF files can be imported; others were skipped.'],
-      );
-
-      const picked: PickedFile[] = [];
-      for (const file of pdfs) {
-        picked.push({
-          name: file.name,
-          size: file.size,
-          mimeType: file.type,
-          bytes: new Uint8Array(await file.arrayBuffer()),
-          lastModified: file.lastModified,
-        });
+      // Capture the picker at the user's action, before the bytes are read, so
+      // a switch made while reading cannot change where this batch lands.
+      const projectId = targetProjectRef.current;
+      const batch = await readBrowserFiles(files);
+      const nextIssues: string[] = [];
+      if (batch.skipped > 0) {
+        nextIssues.push('Only PDF files can be imported; others were skipped.');
       }
-      if (picked.length > 0) queue.addBrowserFiles(picked);
+      for (const name of batch.unreadable) {
+        nextIssues.push(`Could not read ${name}. Choose it again.`);
+      }
+      setIssues(nextIssues);
+
+      if (batch.picked.length > 0) queue.addBrowserFiles(batch.picked, projectId);
     },
     [queue],
   );
@@ -292,14 +328,29 @@ export default function ImportDialog({
   // the same `addPaths` route as a drop or the path field. Browser mode uses its
   // hidden file input instead, because it needs `File` objects.
   const browseDesktop = useCallback(async (): Promise<void> => {
-    const paths = await pickPdfPaths();
-    if (paths.length > 0) queue.addPaths(paths);
+    try {
+      const paths = await pickPdfPaths();
+      if (paths.length > 0) queue.addPaths(paths, targetProjectRef.current);
+    } catch {
+      // A dismissed picker resolves `[]`; a plugin or permission failure throws.
+      // Never spell out the caught error: it can carry the user's paths.
+      setIssues(['The file picker could not open — drag PDFs here or paste their paths instead.']);
+    }
   }, [queue]);
 
+  // The batch the Library page dropped before opening the dialog is claimed
+  // once per mounted component. StrictMode replays this effect, and the queue
+  // is the same instance, so an unguarded run would queue and import every
+  // dropped file twice.
+  const initialBatchClaimedRef = useRef(false);
   useEffect(() => {
+    if (initialBatchClaimedRef.current) return;
+    initialBatchClaimedRef.current = true;
+
     const paths = initialPathsRef.current;
     const files = initialFilesRef.current;
-    if (paths.length > 0) queue.addPaths(paths);
+    const projectId = targetProjectRef.current;
+    if (paths.length > 0) queue.addPaths(paths, projectId);
     if (files.length > 0) void addFiles(files);
   }, [queue, addFiles]);
 
@@ -318,7 +369,7 @@ export default function ImportDialog({
           setDragging(false);
           if (outcome.paths.length > 0) {
             setIssues([]);
-            queue.addPaths(outcome.paths);
+            queue.addPaths(outcome.paths, targetProjectRef.current);
           } else if (outcome.skipped > 0) {
             setIssues([skippedDropText(outcome.skipped)]);
           }
@@ -389,7 +440,7 @@ export default function ImportDialog({
     const { paths, invalid } = parsePathList(pathText);
     setIssues(invalid.length === 0 ? [] : invalid.map((line) => `Not an absolute path: ${line}`));
     if (paths.length > 0) {
-      queue.addPaths(paths);
+      queue.addPaths(paths, targetProjectRef.current);
       setPathText('');
     }
   };
@@ -399,7 +450,7 @@ export default function ImportDialog({
     const { urls, invalid } = parseUrlList(urlText);
     setIssues(invalid.length === 0 ? [] : invalid.map((line) => `Not an https:// URL: ${line}`));
     if (urls.length > 0) {
-      queue.addUrls(urls);
+      queue.addUrls(urls, targetProjectRef.current);
       setUrlText('');
     }
   };

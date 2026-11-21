@@ -15,7 +15,48 @@ import {
   createBrowserFileStore,
   type ByteStore,
   type FileStore,
+  type PickedFile,
 } from './store';
+
+/** One picked batch: the PDFs the queue can take, plus what it had to skip. */
+export interface BrowserFileBatch {
+  picked: PickedFile[];
+  /** Files that were not PDFs, by MIME type or `.pdf` extension. */
+  skipped: number;
+  /** Names (never paths or content) of PDFs whose bytes could not be read. */
+  unreadable: string[];
+}
+
+/**
+ * Reads browser `File` objects for the import queue.
+ *
+ * A picker or a drop can hand over anything, and `arrayBuffer()` can reject (a
+ * permission loss, a file removed while reading). Reading files one by one
+ * keeps one bad file from discarding the rest of the batch, and returns names
+ * only, so nothing that could hold a path or paper text reaches a log or an
+ * error surface.
+ */
+export async function readBrowserFiles(files: readonly File[]): Promise<BrowserFileBatch> {
+  const pdfs = files.filter((file) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name));
+  const picked: PickedFile[] = [];
+  const unreadable: string[] = [];
+
+  for (const file of pdfs) {
+    try {
+      picked.push({
+        name: file.name,
+        size: file.size,
+        mimeType: file.type,
+        bytes: new Uint8Array(await file.arrayBuffer()),
+        lastModified: file.lastModified,
+      });
+    } catch {
+      unreadable.push(file.name);
+    }
+  }
+
+  return { picked, skipped: files.length - pdfs.length, unreadable };
+}
 
 /** Seams for the browser fallback; tests replace them with fakes. */
 export interface BrowserImportDeps {

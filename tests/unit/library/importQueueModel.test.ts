@@ -10,6 +10,7 @@ import {
   parsePathList,
   parseUrlList,
   planQueue,
+  projectFilingProblem,
   queueSummary,
   reduceQueue,
   queueSummaryText,
@@ -65,6 +66,27 @@ describe('planQueue', () => {
 
     expect(jobs[0]?.name).toBe('Attention Is All You Need');
     expect(jobs[1]?.name).toBe('b.pdf');
+  });
+
+  it('numbers ids from the counter so a second add cannot collide', () => {
+    const first = planQueue([{ pathOrUrl: 'C:\\papers\\same.pdf' }]);
+    const second = planQueue([{ pathOrUrl: 'C:\\papers\\same.pdf' }], first.length);
+
+    expect(first[0]?.id).toMatch(/^q0-/);
+    expect(second[0]?.id).toMatch(/^q1-/);
+    expect(second[0]?.id).not.toBe(first[0]?.id);
+  });
+
+  it('keeps the target project on each job', () => {
+    const jobs = planQueue([
+      { pathOrUrl: 'C:\\papers\\a.pdf', targetProjectId: 'project-a' },
+      { pathOrUrl: 'C:\\papers\\b.pdf', targetProjectId: null },
+      { pathOrUrl: 'C:\\papers\\c.pdf' },
+    ]);
+
+    expect(jobs[0]?.targetProjectId).toBe('project-a');
+    expect(jobs[1]?.targetProjectId).toBeUndefined();
+    expect(jobs[2]?.targetProjectId).toBeUndefined();
   });
 });
 
@@ -128,6 +150,22 @@ describe('reduceQueue transitions', () => {
     expect(retried[0]?.errorCode).toBeUndefined();
     expect(retried[0]?.sourceId).toBeUndefined();
     expect(retried[0] === undefined ? true : canRetry(retried[0])).toBe(false);
+  });
+
+  it('keeps the captured target project through every transition', () => {
+    let jobs: ImportJob[] = [job('a', 'queued', { targetProjectId: 'project-a' })];
+
+    jobs = reduceQueue(jobs, { type: 'start', jobId: 'a' });
+    expect(jobs[0]?.targetProjectId).toBe('project-a');
+    jobs = reduceQueue(jobs, { type: 'failed', jobId: 'a', errorCode: 'E_IO' });
+    expect(jobs[0]?.targetProjectId).toBe('project-a');
+    jobs = reduceQueue(jobs, { type: 'retry', jobId: 'a' });
+    expect(jobs[0]?.targetProjectId).toBe('project-a');
+
+    jobs = reduceQueue(jobs, { type: 'start', jobId: 'a' });
+    jobs = reduceQueue(jobs, { type: 'imported', jobId: 'a', sourceId: 'src-1' });
+    expect(jobs[0]?.targetProjectId).toBe('project-a');
+    expect(jobs[0]?.sourceId).toBe('src-1');
   });
 
   it('ignores retry and outcome events for the wrong status', () => {
@@ -302,6 +340,12 @@ describe('queue helpers', () => {
     expect(failureLabel('E_PDF_CORRUPT')).toBe('Not a readable PDF');
     expect(failureLabel('E_SOMETHING_NEW')).toBe('E_SOMETHING_NEW');
     expect(failureLabel(undefined)).toBe('Import failed');
+  });
+
+  it('turns a project filing failure into a notice that keeps the import', () => {
+    expect(projectFilingProblem('attention.pdf', 'Thesis', 'E_VALIDATION')).toBe(
+      'attention.pdf imported, but it could not be added to Thesis (E_VALIDATION). Add it to the project from the library.',
+    );
   });
 
   it('recognises only https URLs as URL jobs', () => {

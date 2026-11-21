@@ -327,6 +327,10 @@ export default function Library() {
     tagOverlay,
     readingOverlay,
     activeProjectId,
+    // Project membership lands after the source row does (the import dialog
+    // files it once the page has accepted the paper), so the scoped query has
+    // to run again when the member set changes or the new paper never appears.
+    projects.activeMembers,
   ]);
 
   useEffect(() => {
@@ -939,6 +943,7 @@ export default function Library() {
           initialFiles={droppedFiles}
           defaultProjectId={activeProjectId}
           onFinished={handleImportFinished}
+          onProblem={(message) => setNotice(message)}
           onDuplicate={(sourceId) => setDuplicate({ kind: 'same-hash', sourceId })}
           onOpen={(sourceId) => {
             closeImport();

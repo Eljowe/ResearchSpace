@@ -67,12 +67,12 @@ export interface ImportQueue {
   /** Current rows; the same array the listeners receive. */
   snapshot(): readonly ImportJob[];
   subscribe(listener: (jobs: readonly ImportJob[]) => void): () => void;
-  /** Queues absolute PDF paths (desktop). */
-  addPaths(paths: readonly string[]): void;
-  /** Queues https URLs. */
-  addUrls(urls: readonly string[]): void;
-  /** Queues already-picked browser files. */
-  addBrowserFiles(files: readonly PickedFile[]): void;
+  /** Queues absolute PDF paths (desktop), filing them into `targetProjectId`. */
+  addPaths(paths: readonly string[], targetProjectId?: string | null): void;
+  /** Queues https URLs, filing them into `targetProjectId`. */
+  addUrls(urls: readonly string[], targetProjectId?: string | null): void;
+  /** Queues already-picked browser files, filing them into `targetProjectId`. */
+  addBrowserFiles(files: readonly PickedFile[], targetProjectId?: string | null): void;
   /** Re-queues a failed job. */
   retry(jobId: string): void;
   /** Drops queued jobs; the in-flight job is allowed to finish. */
@@ -134,6 +134,10 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
       importPdfInBrowser({ fileStore: fixedFileStore(file), byteStore: browserBytes }));
 
   let jobs: ImportJob[] = [];
+  // Monotonic across the queue's life, not `jobs.length`: cancel removes queued
+  // rows, so a later add would otherwise reuse an id index that a row (or a
+  // listener's captured key) already used.
+  let plannedTotal = 0;
   const files = new Map<string, PickedFile>();
   const byteStore = createByteStore();
   const listeners = new Set<(jobs: readonly ImportJob[]) => void>();
@@ -167,9 +171,20 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
     notify();
   };
 
-  /** Keeps picked bytes only for the in-flight job; everything else is done. */
+  /**
+   * Drops picked bytes once a row can no longer run. A working or queued row
+   * still needs them, and so does a failed one: Retry re-runs it, and without
+   * its bytes the queue would fall back to the desktop path with the file name
+   * as a path. Everything else is settled and can release its memory.
+   */
   const forgetSettledFiles = (): void => {
-    const live = new Set(jobs.filter((job) => job.status === 'working').map((job) => job.id));
+    const live = new Set(
+      jobs
+        .filter(
+          (job) => job.status === 'queued' || job.status === 'working' || job.status === 'failed',
+        )
+        .map((job) => job.id),
+    );
     for (const id of [...files.keys()]) {
       if (!live.has(id)) files.delete(id);
     }
@@ -230,7 +245,8 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
   const add = (inputs: readonly QueueInput[], picked: readonly PickedFile[] = []): void => {
     if (disposed) return;
 
-    const planned = planQueue(inputs);
+    const planned = planQueue(inputs, plannedTotal);
+    plannedTotal += planned.length;
     planned.forEach((job, index) => {
       const file = picked[index];
       if (file !== undefined) files.set(job.id, file);
@@ -253,17 +269,22 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
       };
     },
 
-    addPaths(paths) {
-      add(paths.map((path) => ({ pathOrUrl: path })));
+    addPaths(paths, targetProjectId = null) {
+      add(paths.map((path) => ({ pathOrUrl: path, targetProjectId })));
     },
 
-    addUrls(urls) {
-      add(urls.map((url) => ({ pathOrUrl: url })));
+    addUrls(urls, targetProjectId = null) {
+      add(urls.map((url) => ({ pathOrUrl: url, targetProjectId })));
     },
 
-    addBrowserFiles(picked) {
+    addBrowserFiles(picked, targetProjectId = null) {
       add(
-        picked.map((file) => ({ pathOrUrl: file.name, name: file.name, bytes: file.size })),
+        picked.map((file) => ({
+          pathOrUrl: file.name,
+          name: file.name,
+          bytes: file.size,
+          targetProjectId,
+        })),
         picked,
       );
     },

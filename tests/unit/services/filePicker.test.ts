@@ -53,11 +53,24 @@ describe('pickPdfPaths', () => {
     await expect(pickPdfPaths()).resolves.toEqual([]);
   });
 
-  it('resolves an empty list instead of throwing when the dialog fails', async () => {
+  it('reports a picker that cannot open instead of looking like a cancel', async () => {
     isTauriRuntimeMock.mockReturnValue(true);
-    openMock.mockRejectedValue(new Error('plugin unavailable'));
+    openMock.mockRejectedValue(new Error('permission denied for C:\\Users\\me\\papers'));
 
-    await expect(pickPdfPaths()).resolves.toEqual([]);
+    await expect(pickPdfPaths()).rejects.toMatchObject({
+      name: 'IpcError',
+      code: 'E_IO',
+      message: 'The file picker could not open.',
+    });
+  });
+
+  it('reduces a plugin failure to its code, never the plugin text', async () => {
+    isTauriRuntimeMock.mockReturnValue(true);
+    openMock.mockRejectedValue(new Error('C:\\Users\\me\\papers\\attention.pdf is locked'));
+
+    await expect(pickPdfPaths()).rejects.toMatchObject({
+      details: { cause: 'E_INTERNAL' },
+    });
   });
 
   it('drops values that are not paths', async () => {

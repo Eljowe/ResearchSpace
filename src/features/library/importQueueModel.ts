@@ -44,6 +44,12 @@ export interface ImportJob {
   errorCode?: string;
   /** Set when the import succeeded but deserves the warning chip. */
   warning?: ImportWarning;
+  /**
+   * The project chosen when this job was queued. Captured on the job instead of
+   * being read from the picker when work finishes, so changing "Import into"
+   * while earlier rows are queued cannot file them into the wrong project.
+   */
+  targetProjectId?: string;
 }
 
 /** One thing to queue: a path and/or a label and size. */
@@ -51,6 +57,8 @@ export interface QueueInput {
   pathOrUrl: string;
   name?: string;
   bytes?: number;
+  /** The project to file this job into once it imports; omit for no project. */
+  targetProjectId?: string | null;
 }
 
 /** A transition the runner reports back. */
@@ -115,8 +123,13 @@ export function displayName(pathOrUrl: string): string {
 /**
  * Turns inputs into queued jobs. Blank inputs are dropped; ids are
  * deterministic, so a re-plan of the same list compares equal.
+ *
+ * `startAt` is the first id index to use. The queue keeps a monotonic counter
+ * so a later `add` cannot reuse `q0-…` from an earlier one, even after a cancel
+ * removed rows: duplicate ids would collide as React keys and make an outcome
+ * event apply to the wrong row.
  */
-export function planQueue(inputs: readonly QueueInput[]): ImportJob[] {
+export function planQueue(inputs: readonly QueueInput[], startAt = 0): ImportJob[] {
   const jobs: ImportJob[] = [];
 
   for (const input of inputs) {
@@ -125,13 +138,16 @@ export function planQueue(inputs: readonly QueueInput[]): ImportJob[] {
 
     const supplied = input.name?.trim();
     const job: ImportJob = {
-      id: `q${jobs.length}-${fnv1a(value)}`,
+      id: `q${startAt + jobs.length}-${fnv1a(value)}`,
       name: supplied !== undefined && supplied.length > 0 ? supplied : displayName(value),
       pathOrUrl: value,
       status: 'queued',
     };
     if (input.bytes !== undefined) {
       job.bytes = input.bytes;
+    }
+    if (input.targetProjectId !== undefined && input.targetProjectId !== null) {
+      job.targetProjectId = input.targetProjectId;
     }
     jobs.push(job);
   }
@@ -148,6 +164,9 @@ function baseOf(job: ImportJob, status: ImportJobStatus): ImportJob {
   };
   if (job.bytes !== undefined) {
     next.bytes = job.bytes;
+  }
+  if (job.targetProjectId !== undefined) {
+    next.targetProjectId = job.targetProjectId;
   }
   return next;
 }
@@ -316,6 +335,19 @@ const FAILURE_LABELS: Readonly<Record<string, string>> = {
 export function failureLabel(errorCode: string | undefined): string {
   if (errorCode === undefined) return 'Import failed';
   return FAILURE_LABELS[errorCode] ?? errorCode;
+}
+
+/**
+ * The page notice when a paper imported but could not join the chosen project.
+ * The import is kept; the notice names the next step rather than the error
+ * message, which can carry a path or upstream text.
+ */
+export function projectFilingProblem(
+  jobName: string,
+  projectName: string,
+  errorCode: string,
+): string {
+  return `${jobName} imported, but it could not be added to ${projectName} (${errorCode}). Add it to the project from the library.`;
 }
 
 /** True when a successful job carries the scanned-PDF warning chip. */
