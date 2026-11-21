@@ -5,11 +5,14 @@
  * dispatched to `ipcRegistry`, so `npm run dev` and browser tests work without
  * Rust. Every response is parsed against the command's zod schema, and every
  * failure reaches callers as a typed `IpcError`.
+ *
+ * Both backends are imported on demand. The browser registry pulls in the whole
+ * browser-mode service tree, so loading it eagerly would make the desktop boot
+ * fetch modules it never uses.
  */
 
 import type { AppInfo } from './contracts';
 import { IpcError, parseCommandResult, resultSchemaFor, toCommandError } from './contracts';
-import { dispatchCommand } from './ipcRegistry';
 
 declare global {
   interface Window {
@@ -38,7 +41,7 @@ export async function invoke<T>(command: string, payload?: unknown): Promise<T> 
   try {
     raw = isTauriRuntime()
       ? await invokeTauriCommand(command, payload)
-      : await dispatchCommand(command, payload);
+      : await (await import('./ipcRegistry')).dispatchCommand(command, payload);
   } catch (error) {
     throw toCommandError(error);
   }
