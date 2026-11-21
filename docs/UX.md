@@ -18,11 +18,11 @@
 | Notes list | `/notes` | All notes, search, create |
 | Note editor | `/notes/:noteId` | Markdown editing, citations, backlinks |
 | Board | `/board` | Spatial arrangement of papers and notes |
-| Search | `/search?q=` | Global search across papers and notes |
+| Search | `/search?q=` | Search across papers and notes |
 | Settings | `/settings/:tab?` | Providers, models, storage, privacy, appearance |
 | Import dialog | overlay on Library | Drop zone, DOI/arXiv input, queue |
 
-The shell is constant: title bar with app mark, primary nav (Library, Board, Notes), a search field, and a settings button. The search field opens the command palette with `Ctrl+K`.
+The shell is constant: title bar with app mark, primary nav (Library, Board, Notes), a search field, the project chip, and a settings button. The search field opens the command palette with `Ctrl+K`.
 
 ## 3. Library
 
@@ -49,6 +49,18 @@ The shell is constant: title bar with app mark, primary nav (Library, Board, Not
 - Selected row shows a right-side inspector when the window is >= 1280 px; below that, the inspector is a drawer. Inspector: metadata, abstract, tags, collections, reading status, actions (Open, Generate brief, Export citation, Delete).
 - Sorting: Added, Title, Year, Last read. Filters combine: status, tag, collection, has PDF, metadata incomplete.
 - Bulk actions on selection: add to collection, tag, set status, export, delete.
+
+### 3.1 Project switcher
+
+Projects scope the library, notes, board and search without splitting the data; a paper can be in several projects. v1 runs as one implicit library; this is the v2 design (PLAN section 8, TASKS M7).
+
+- Placement: a project select at the top of the library rail, above COLLECTIONS, and the same control as a global chip in the top bar that shows the active project on every screen. Both open one menu: the live project list, "All projects", and "Manage projects" (create, rename, archive).
+- Default and scope: "All projects" is the initial state and shows everything. Choosing a project scopes the library list (member papers only), the collections tree (that project's collections plus the unfiled ones), the notes list, the board canvas and search.
+- Persistence: the active project id is stored in settings as `projects.activeId` and restored on launch; an archived or missing project falls back to "All projects" with a one-line notice.
+- Keyboard: the chip is a button with `aria-haspopup="listbox"`; arrow keys move in the menu, `Enter` selects, `Esc` closes and returns focus. The rail select is a native `<select>` in the tab order (nav, then project, then collections). Both announce the change in a live region ("Project: Thesis, 34 papers").
+- Search: results are scoped to the active project; the results header carries an "All projects" toggle that widens the same query without switching the active project.
+- Briefs: unaffected. A brief hangs off a source and its content hash, so switching projects never regenerates or re-prices one; the same brief shows in every project the paper belongs to.
+- Empty state: "This project has no papers yet - import or add from the library." Two actions: Import (opens the dialog with this project preselected) and Add from library (opens a picker over all papers).
 
 ## 4. Import
 

@@ -331,6 +331,46 @@ Settings hold preferences, provider selection, model ids, budget caps, and key *
 
 `llm.baseUrl` holds the OpenAI-compatible chat-completions root (empty or `https://`); the `opencode` provider fails with `E_VALIDATION` until it is set to a non-empty https URL.
 
+### Planned (v2, projects)
+
+NOT YET APPLIED. This is the design for a future `NNNN_projects.sql` (M7-01); `0001_init.sql` stays unchanged and the change is forward-only. Existing rows get `project_id = NULL`, so a v1 library upgrades as "All projects" with nothing to move.
+
+```sql
+-- The switcher list. Archiving sets archived_at; the row, its memberships and
+-- its scoped notes stay.
+CREATE TABLE projects (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  archived_at TEXT
+);
+CREATE INDEX ix_projects_live ON projects(archived_at) WHERE archived_at IS NULL;
+
+-- Membership. A paper may sit in several projects and is never copied.
+CREATE TABLE project_sources (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  source_id  TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  added_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (project_id, source_id)
+);
+CREATE INDEX ix_project_sources_source ON project_sources(source_id);
+
+-- Scoping columns; NULL means visible in every project.
+ALTER TABLE notes       ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL;
+ALTER TABLE collections ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL;
+ALTER TABLE board_nodes ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL;
+CREATE INDEX ix_notes_project ON notes(project_id) WHERE project_id IS NOT NULL;
+CREATE INDEX ix_collections_project ON collections(project_id) WHERE project_id IS NOT NULL;
+CREATE INDEX ix_board_nodes_project ON board_nodes(project_id) WHERE project_id IS NOT NULL;
+```
+
+- `notes.project_id`: a note belongs to the project it was written for, because a thesis-chapter note is not grant material; NULL keeps quick-capture notes and pre-projects notes visible everywhere.
+- `collections.project_id`: a collection is a reading list for one project, so it scopes with it; the built-in All papers / Starred / Read later rows stay NULL so they appear in every project.
+- `board_nodes.project_id`: a board is one project's argument map, so nodes and their edges scope with it; a node with NULL appears on every board and is the migration state of the existing board.
+
+`ON DELETE SET NULL` on the scoping columns is deliberate: deleting a project must never delete notes or board layout, it only files them back under All projects. Membership rows do cascade, but archiving is the normal off-switch and keeps them. SQLite accepts these `ALTER TABLE ... ADD COLUMN` forms because the default is NULL.
+
 ## 3. Full-text search
 ```sql
 CREATE VIRTUAL TABLE source_fts USING fts5(

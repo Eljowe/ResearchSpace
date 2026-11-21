@@ -82,9 +82,17 @@ Durations assume one developer driving agents, 5 productive days per week. They 
 | M5 | References and export | 6 | Same 13-paper library (E01-E10 gate, E11-E13 extra) exports in APA, Chicago, IEEE, Vancouver, BibTeX, RIS; cited-only export excludes uncited sources; duplicate keys resolved; missing metadata warned |
 | M6 | Hardening and beta | 10 | Signed installer on a clean Windows VM; backup/restore round-trips a 300-paper library; scanned PDF detected with guidance; 200 MB / 1000-page PDF usable; keyboard-only pass on Library, Reader, Notes; error-state audit closed; splash window shows within 500 ms and hands over without a flash |
 
-Total: about 58 working days, roughly 12 weeks. M0.5 can overlap the last two days of M0 only if M0-06/M0-07 are done.
+Total: about 58 working days, roughly 12 weeks. M0.5 can overlap the last two days of M0 only if M0-06/M0-07 are done. v2 adds projects (M7); they are designed but not scheduled, see section 8.
 
-## 8. Why this order
+## 8. Projects (v2 - designed)
+
+v1 is one library. v2 adds projects as views over that same library, not as separate stores: papers, notes, collections and board nodes stay in one database, and a project is the set of member papers plus the notes, collections and board layouts scoped to it. A project switcher in the rail picks the active project, and the library list, collections, notes, board and search then show only that project's content, with "All projects" as the default view that shows everything. A paper can belong to several projects, so a method paper can sit in both a thesis chapter and a grant without being imported twice. Briefs are unaffected: a brief hangs off a source and its content hash, not a project, so switching projects never regenerates or re-prices one.
+
+Rejected alternative: isolated data directories, one database and `sources/` tree per project. It gives hard isolation for free, but it copies shared papers, makes cross-project search impossible, and turns "use this paper in both" into export/import. For academic work, where the same paper feeds a chapter, a talk and a grant, shared papers and cross-project search matter more than hard separation.
+
+Dependencies: the schema additions in DATA-MODEL section 2 - `projects`, the `project_sources` join, and nullable `project_id` on `notes`, `collections` and `board_nodes`, where NULL means visible in every project. Notes and board nodes are already their own tables, so scoping them is one column plus a filter; the library list and search need an `EXISTS` against `project_sources` and gain a `projectId` filter that composes with the existing status, tag and collection filters.
+
+## 9. Why this order
 
 - **Anchoring first.** It is the riskiest assumption: that PDF text extraction plus fuzzy matching is reliable enough across publishers. Discovering this in week 8 would invalidate the brief UI. The spike runs on real papers before any feature depends on it.
 - **Library before reader.** A reader with no library cannot be demonstrated; a library with no reader is already useful for triage and export. It also forces the import, metadata, and storage contracts early.
@@ -93,7 +101,7 @@ Total: about 58 working days, roughly 12 weeks. M0.5 can overlap the last two da
 - **Export before hardening.** Export exposes metadata gaps (missing authors, years, pages), which then feed the hardening milestone instead of being discovered at beta.
 - **Hardening last.** Signing, updater, backups, and performance work need a stable schema and a real installer to test against.
 
-## 9. Team and tooling assumptions
+## 10. Team and tooling assumptions
 
 - One developer plus AI agents; tasks sized for a single agent session with a reviewable diff.
 - Windows 11 development machine with WebView2, Node 22, Rust stable, and Visual Studio Build Tools for the Tauri linker.
@@ -101,7 +109,7 @@ Total: about 58 working days, roughly 12 weeks. M0.5 can overlap the last two da
 - LLM costs during development are capped by a monthly budget set in settings; the mock provider is the default in tests and browser mode.
 - The fixture set is committed as metadata plus hashes; PDFs are fetched by script, never committed.
 
-## 10. Main risks
+## 11. Main risks
 
 | Risk | Mitigation |
 |---|---|

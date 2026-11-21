@@ -114,6 +114,17 @@ Runs on the fixture set in `tests/fixtures/manifest.json` (13 papers; see M0.5-0
 
 Note: Tauri 2 two-window pattern - a frameless always-on-top splash window shown at setup, the main window hidden until the frontend emits `app:ready` after the DB check.
 
+## M7: Projects (v2)
+
+| ID | Title | Files touched | Acceptance check | Depends on |
+|---|---|---|---|---|
+| M7-01 | Projects schema and CRUD commands | `src-tauri/migrations/NNNN_projects.sql`, `src-tauri/src/db/projects.rs`, `src-tauri/src/commands/projects.rs`, `src/db/projects.ts` | Migration applies to a v1 fixture DB and rolls back on simulated failure; create/rename/archive/list round-trip over IPC; `Thesis` rejected when `thesis` exists, on create and on rename; archived project leaves the list but its row and memberships survive a reopen; deleting a source removes its membership rows | M0-02 |
+| M7-02 | Project filter for library list and search | `src-tauri/src/db/sources_list.rs`, `src-tauri/src/db/search.rs`, `src-tauri/src/commands/{sources,search}.rs` | `sources_list` and `search_all` take an optional project id matched through `project_sources`; it composes with status, tag and collection in any combination and returns the same rows as applying the filters separately; unset id returns everything, unknown id returns empty without an error; 2,000-paper fixture stays < 200 ms per call | M7-01, M1-06, M1-07 |
+| M7-03 | Project scoping for notes, collections and board | `src-tauri/src/db/{notes,collections,board}.rs`, `src/db/types.ts` | Notes, collections and board-node list queries accept an optional project id; rows with NULL `project_id` appear under every project; set and clear round-trip; a v1 DB upgrades with all existing rows NULL | M7-01 |
+| M7-04 | Project switcher UI | `src/features/library/ProjectSelect.tsx`, `src/app/ProjectChip.tsx`, `src/features/library/LibraryPage.tsx`, `tests/e2e/projects.spec.ts` | Rail select and top-bar chip show the same active project; switching re-scopes library, notes, board and search without a reload; "All projects" is the default; the active id persists across restart through settings; Tab reaches both controls, arrows move in the menu, `Esc` returns focus; the empty state matches UX 3.1 | M7-02, M7-03 |
+| M7-05 | Add to project affordances | `src/features/library/{Inspector,ImportDialog}.tsx`, `src/features/library/api.ts` | Inspector action and library row action add a paper to a project without removing it from others; the import dialog defaults to the active project and imports into it; adding twice is a no-op reported as "Already in project", never a duplicate membership | M7-04 |
+| M7-06 | Project isolation e2e | `tests/e2e/projects.spec.ts` | Create "Thesis", import two papers into it, create "Grant" and switch: library lists neither paper, board is empty, search for their titles returns no hits; switching back restores both; "All projects" shows both papers | M7-05 |
+
 ## Status
 
-No task in this list is complete until its acceptance check is recorded in a commit or PR. Start at M0-01 in dependency order. M0.5-05 is a user review gate; do not begin M1 before the go/no-go is recorded.
+No task in this list is complete until its acceptance check is recorded in a commit or PR. Start at M0-01 in dependency order. M0.5-05 is a user review gate; do not begin M1 before the go/no-go is recorded. M7 (projects) is designed, not started: it is a v2 milestone and waits until M6 is closed.
