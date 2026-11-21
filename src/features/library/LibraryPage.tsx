@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
@@ -31,6 +32,7 @@ import { ExportDialog } from '../export/ExportDialog';
 import Collections, { type CollectionFilter } from './Collections';
 import { DuplicateDialog } from './DuplicateDialog';
 import ImportButton from './ImportButton';
+import ImportDialog from './ImportDialog';
 import MetadataForm from './MetadataForm';
 import PaperRow, { ReadingStatusControl } from './PaperRow';
 import TagEditor from './TagEditor';
@@ -53,6 +55,7 @@ import {
   type DuplicateEntry,
   type DuplicateScanRow,
 } from './mergeModel';
+import { failureLabel, type ImportJob } from './importQueueModel';
 import { distinctTags, normalizeTags } from './tagModel';
 
 type FilterId = 'all' | ReadingStatus;
@@ -178,6 +181,12 @@ export default function Library() {
   const [mergedAway, setMergedAway] = useState<ReadonlySet<string>>(() => new Set());
   const exportTrigger = useRef<HTMLButtonElement>(null);
 
+  // The import dialog owns the queue; the page only opens it and refreshes.
+  const [importOpen, setImportOpen] = useState(false);
+  const [droppedPaths, setDroppedPaths] = useState<readonly string[]>([]);
+  const [droppedFiles, setDroppedFiles] = useState<readonly File[]>([]);
+  const importTrigger = useRef<HTMLButtonElement>(null);
+
   // Tags are saved through `services/tags`; the overlay keeps the rows in step
   // with the last save without rewriting the shared in-memory repository.
   const [tagOverlay, setTagOverlay] = useState<Record<string, string[]>>({});
@@ -204,6 +213,22 @@ export default function Library() {
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(600);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const openImport = useCallback(
+    (paths: readonly string[] = [], files: readonly File[] = []): void => {
+      setDroppedPaths([...paths]);
+      setDroppedFiles([...files]);
+      setImportOpen(true);
+    },
+    [],
+  );
+
+  const closeImport = useCallback((): void => {
+    setImportOpen(false);
+    setDroppedPaths([]);
+    setDroppedFiles([]);
+    importTrigger.current?.focus();
+  }, []);
 
   const tagsFor = useCallback(
     (source: Source): readonly string[] => tagOverlay[source.id] ?? source.tags,
@@ -301,6 +326,33 @@ export default function Library() {
     return () => window.removeEventListener('resize', measure);
   }, []);
 
+  // Dropping PDFs anywhere on Library opens the dialog with those files. In
+  // Tauri the OS owns drag and drop, so the webview reports real paths; the
+  // dialog takes over the subscription while it is open.
+  useEffect(() => {
+    if (!isDesktop || importOpen) return undefined;
+
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+
+    void import('@tauri-apps/api/webview')
+      .then(async ({ getCurrentWebview }) => {
+        const off = await getCurrentWebview().onDragDropEvent((event) => {
+          if (event.payload.type !== 'drop') return;
+          const paths = event.payload.paths.filter((path) => /\.pdf$/i.test(path));
+          if (paths.length > 0) openImport(paths);
+        });
+        if (cancelled) off();
+        else unlisten = off;
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [isDesktop, importOpen, openImport]);
+
   useEffect(() => {
     setStatusNotice(null);
   }, [selectedId]);
@@ -384,6 +436,35 @@ export default function Library() {
 
     refresh('PDF imported.');
   };
+
+  // The queue reports one finished job at a time; duplicates keep going through
+  // the same DuplicateDialog flow the single-file import used.
+  const handleImportFinished = (job: ImportJob): void => {
+    if (job.sourceId !== undefined) {
+      handleImported({
+        status: job.status === 'duplicate' ? 'duplicate' : 'imported',
+        sourceId: job.sourceId,
+      });
+      return;
+    }
+    setNotice(`${job.name}: ${failureLabel(job.errorCode)}.`);
+  };
+
+  // A plain browser has no OS drag event, so an HTML5 drop on the page opens
+  // the dialog with the picked files. The dialog stops its own drops bubbling.
+  const pageDropProps = isDesktop
+    ? {}
+    : {
+        onDragOver: (event: DragEvent<HTMLDivElement>) => {
+          if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+        },
+        onDrop: (event: DragEvent<HTMLDivElement>) => {
+          const files = Array.from(event.dataTransfer.files);
+          if (files.length === 0) return;
+          event.preventDefault();
+          openImport([], files);
+        },
+      };
 
   const handleMerged = (keepId: string, absorbId: string): void => {
     if (keepId !== absorbId) {
@@ -541,7 +622,7 @@ export default function Library() {
   };
 
   return (
-    <div className="page">
+    <div className="page" {...pageDropProps}>
       <div className="page__head">
         <div className="page__head-main">
           <p className="eyebrow">Library</p>
@@ -567,7 +648,7 @@ export default function Library() {
           >
             Export
           </button>
-          <ImportButton onImported={handleImported} />
+          <ImportButton onOpen={() => openImport()} triggerRef={importTrigger} />
         </div>
       </div>
 
@@ -796,6 +877,20 @@ export default function Library() {
           notes={notes}
           selectedIds={selectedId === null ? [] : [selectedId]}
           onClose={closeExport}
+        />
+      ) : null}
+
+      {importOpen ? (
+        <ImportDialog
+          initialPaths={droppedPaths}
+          initialFiles={droppedFiles}
+          onFinished={handleImportFinished}
+          onDuplicate={(sourceId) => setDuplicate({ kind: 'same-hash', sourceId })}
+          onOpen={(sourceId) => {
+            closeImport();
+            navigate(`/reader/${sourceId}`);
+          }}
+          onClose={closeImport}
         />
       ) : null}
 

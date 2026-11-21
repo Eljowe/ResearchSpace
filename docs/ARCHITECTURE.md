@@ -307,7 +307,7 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_NOT_FOUND` | Command or target does not exist; includes an unknown IPC command in browser mode | No | Check the target; a bug if the command should exist |
 | `E_INTERNAL` | Unparseable payload or invariant break; never exposes content | No | Bug; logged locally |
 
-Each error has `{ code, message, details?, retryable }`. The command layer implemented today emits only `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, `E_INTERNAL`, and `E_METADATA_UPSTREAM` (`src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
+Each error has `{ code, message, details?, retryable }`. The command layer implemented today emits only `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, `E_INTERNAL`, `E_METADATA_UPSTREAM`, and `E_PDF_CORRUPT` (URL import rejects a response that is not a readable PDF; `src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
 
 ## 12. Disk layout
 

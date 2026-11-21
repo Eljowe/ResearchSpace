@@ -1,0 +1,285 @@
+import { describe, expect, it } from 'vitest';
+import {
+  canRetry,
+  displayName,
+  failureLabel,
+  hasPending,
+  isUrl,
+  nextJob,
+  parsePathList,
+  parseUrlList,
+  planQueue,
+  queueSummary,
+  reduceQueue,
+  queueSummaryText,
+  statusLabel,
+  type ImportJob,
+  type ImportJobStatus,
+} from '../../../src/features/library/importQueueModel';
+
+function job(id: string, status: ImportJobStatus, extra: Partial<ImportJob> = {}): ImportJob {
+  return { id, name: id, pathOrUrl: `C:\\papers\\${id}.pdf`, status, ...extra };
+}
+
+function statuses(jobs: readonly ImportJob[]): string[] {
+  return jobs.map((entry) => `${entry.id}:${entry.status}`);
+}
+
+describe('planQueue', () => {
+  it('builds queued jobs with deterministic ids', () => {
+    const inputs = [
+      { pathOrUrl: 'C:\\papers\\attention.pdf', bytes: 1024 },
+      { pathOrUrl: 'https://example.test/files/resnet.pdf' },
+    ];
+
+    const first = planQueue(inputs);
+    const second = planQueue(inputs);
+
+    expect(first).toEqual(second);
+    expect(first.map((entry) => entry.status)).toEqual(['queued', 'queued']);
+    expect(first[0]?.name).toBe('attention.pdf');
+    expect(first[0]?.bytes).toBe(1024);
+    expect(first[1]?.name).toBe('resnet.pdf');
+    expect(first[0]?.id).not.toBe(first[1]?.id);
+  });
+
+  it('drops blank values and keeps duplicate values distinct by position', () => {
+    const jobs = planQueue([
+      { pathOrUrl: '  ' },
+      { pathOrUrl: 'C:\\papers\\same.pdf' },
+      { pathOrUrl: 'C:\\papers\\same.pdf' },
+    ]);
+
+    expect(jobs).toHaveLength(2);
+    expect(jobs[0]?.id).not.toBe(jobs[1]?.id);
+  });
+
+  it('prefers a supplied name and falls back for an empty one', () => {
+    const jobs = planQueue([
+      { pathOrUrl: 'C:\\papers\\a.pdf', name: 'Attention Is All You Need' },
+      { pathOrUrl: 'C:\\papers\\b.pdf', name: '   ' },
+    ]);
+
+    expect(jobs[0]?.name).toBe('Attention Is All You Need');
+    expect(jobs[1]?.name).toBe('b.pdf');
+  });
+});
+
+describe('displayName', () => {
+  it.each([
+    ['a Windows path', 'C:\\Papers\\Attention.pdf', 'Attention.pdf'],
+    ['a POSIX path', '/home/me/papers/resnet.pdf', 'resnet.pdf'],
+    ['a trailing separator', 'C:\\Papers\\', 'Papers'],
+    ['a URL', 'https://example.test/files/attention.pdf?x=1#top', 'attention.pdf'],
+    ['a URL with no path', 'https://example.test', 'example.test'],
+    ['blank', '   ', 'Untitled'],
+  ])('names %s', (_label, input, expected) => {
+    expect(displayName(input)).toBe(expected);
+  });
+});
+
+describe('reduceQueue transitions', () => {
+  it('starts one job at a time and ignores a second start', () => {
+    const jobs = [job('a', 'queued'), job('b', 'queued')];
+
+    const started = reduceQueue(jobs, { type: 'start', jobId: 'a' });
+    expect(statuses(started)).toEqual(['a:working', 'b:queued']);
+
+    const second = reduceQueue(started, { type: 'start', jobId: 'b' });
+    expect(statuses(second)).toEqual(['a:working', 'b:queued']);
+  });
+
+  it('records an outcome only for the working job and clears a prior error', () => {
+    const jobs = [job('a', 'working'), job('b', 'queued')];
+
+    const imported = reduceQueue(jobs, { type: 'imported', jobId: 'a', sourceId: 'src-1' });
+    expect(imported[0]).toMatchObject({ status: 'imported', sourceId: 'src-1' });
+
+    const ignored = reduceQueue(imported, { type: 'duplicate', jobId: 'b', sourceId: 'src-2' });
+    expect(ignored[1]?.status).toBe('queued');
+  });
+
+  it('keeps each terminal status separate', () => {
+    let jobs: ImportJob[] = [job('a', 'queued'), job('b', 'queued'), job('c', 'queued')];
+
+    jobs = reduceQueue(jobs, { type: 'start', jobId: 'a' });
+    jobs = reduceQueue(jobs, { type: 'duplicate', jobId: 'a', sourceId: 'src-1' });
+    jobs = reduceQueue(jobs, { type: 'start', jobId: 'b' });
+    jobs = reduceQueue(jobs, { type: 'linked', jobId: 'b', sourceId: 'src-2' });
+    jobs = reduceQueue(jobs, { type: 'start', jobId: 'c' });
+    jobs = reduceQueue(jobs, { type: 'failed', jobId: 'c', errorCode: 'E_PDF_CORRUPT' });
+
+    expect(statuses(jobs)).toEqual(['a:duplicate', 'b:linked', 'c:failed']);
+    expect(jobs[2]?.errorCode).toBe('E_PDF_CORRUPT');
+  });
+
+  it('retries a failure back to queued and clears the error', () => {
+    const failed = [
+      job('a', 'failed', { errorCode: 'E_IO' }),
+      job('b', 'imported', { sourceId: 'x' }),
+    ];
+
+    const retried = reduceQueue(failed, { type: 'retry', jobId: 'a' });
+
+    expect(statuses(retried)).toEqual(['a:queued', 'b:imported']);
+    expect(retried[0]?.errorCode).toBeUndefined();
+    expect(retried[0]?.sourceId).toBeUndefined();
+    expect(retried[0] === undefined ? true : canRetry(retried[0])).toBe(false);
+  });
+
+  it('ignores retry and outcome events for the wrong status', () => {
+    const jobs = [job('a', 'queued'), job('b', 'imported', { sourceId: 'x' })];
+
+    expect(statuses(reduceQueue(jobs, { type: 'retry', jobId: 'b' }))).toEqual([
+      'a:queued',
+      'b:imported',
+    ]);
+    expect(statuses(reduceQueue(jobs, { type: 'failed', jobId: 'a', errorCode: 'E_IO' }))).toEqual([
+      'a:queued',
+      'b:imported',
+    ]);
+  });
+});
+
+describe('cancel semantics', () => {
+  it('drops queued rows, keeps completed rows, and lets the in-flight job finish', () => {
+    const jobs = [
+      job('done', 'imported', { sourceId: 'src-1' }),
+      job('working', 'working'),
+      job('next', 'queued'),
+      job('after', 'queued'),
+      job('broken', 'failed', { errorCode: 'E_IO' }),
+    ];
+
+    const cancelled = reduceQueue(jobs, { type: 'cancel' });
+
+    expect(statuses(cancelled)).toEqual(['done:imported', 'working:working', 'broken:failed']);
+    expect(cancelled.some((entry) => entry.status === 'queued')).toBe(false);
+
+    const finished = reduceQueue(cancelled, {
+      type: 'imported',
+      jobId: 'working',
+      sourceId: 'src-2',
+    });
+    expect(statuses(finished)).toEqual(['done:imported', 'working:imported', 'broken:failed']);
+    expect(finished[1]?.sourceId).toBe('src-2');
+  });
+
+  it('cancelling before anything starts leaves an empty queue', () => {
+    const cancelled = reduceQueue([job('a', 'queued'), job('b', 'queued')], { type: 'cancel' });
+    expect(cancelled).toEqual([]);
+    expect(hasPending(cancelled)).toBe(false);
+  });
+
+  it('never leaves two working rows across a cancel and a retry', () => {
+    let jobs = [job('a', 'working'), job('b', 'failed', { errorCode: 'E_IO' }), job('c', 'queued')];
+    jobs = reduceQueue(jobs, { type: 'cancel' });
+    jobs = reduceQueue(jobs, { type: 'retry', jobId: 'b' });
+
+    expect(jobs.filter((entry) => entry.status === 'working')).toHaveLength(1);
+    // The retried job waits until the in-flight one settles.
+    expect(statuses(reduceQueue(jobs, { type: 'start', jobId: 'b' }))).toEqual([
+      'a:working',
+      'b:queued',
+    ]);
+  });
+});
+
+describe('queueSummary', () => {
+  it('counts each status and the finished total', () => {
+    const jobs = [
+      job('a', 'imported'),
+      job('b', 'imported'),
+      job('c', 'imported'),
+      job('d', 'duplicate'),
+      job('e', 'failed'),
+      job('f', 'working'),
+      job('g', 'queued'),
+    ];
+
+    expect(queueSummary(jobs)).toEqual({
+      total: 7,
+      queued: 1,
+      working: 1,
+      imported: 3,
+      duplicate: 1,
+      linked: 0,
+      failed: 1,
+      finished: 5,
+    });
+    expect(queueSummaryText(jobs)).toBe(
+      '3 imported · 1 duplicate · 1 failed · 1 importing · 1 queued',
+    );
+  });
+
+  it('is empty for an empty queue', () => {
+    expect(queueSummary([])).toEqual({
+      total: 0,
+      queued: 0,
+      working: 0,
+      imported: 0,
+      duplicate: 0,
+      linked: 0,
+      failed: 0,
+      finished: 0,
+    });
+    expect(queueSummaryText([])).toBe('');
+  });
+
+  it('pluralises duplicates', () => {
+    const jobs = [job('a', 'duplicate'), job('b', 'duplicate')];
+    expect(queueSummaryText(jobs)).toBe('2 duplicates');
+  });
+});
+
+describe('queue helpers', () => {
+  it('finds the next queued job and reports pending work', () => {
+    const jobs = [job('a', 'imported'), job('b', 'queued'), job('c', 'queued')];
+    expect(nextJob(jobs)?.id).toBe('b');
+    expect(nextJob([job('a', 'imported')])).toBeUndefined();
+    expect(hasPending(jobs)).toBe(true);
+    expect(hasPending([job('a', 'failed')])).toBe(false);
+  });
+
+  it('labels statuses and failures for the row chips', () => {
+    expect(statusLabel('working')).toBe('Importing…');
+    expect(statusLabel('duplicate')).toBe('Duplicate');
+    expect(failureLabel('E_PDF_CORRUPT')).toBe('Not a readable PDF');
+    expect(failureLabel('E_SOMETHING_NEW')).toBe('E_SOMETHING_NEW');
+    expect(failureLabel(undefined)).toBe('Import failed');
+  });
+
+  it('recognises only https URLs as URL jobs', () => {
+    expect(isUrl('https://example.test/a.pdf')).toBe(true);
+    expect(isUrl('HTTPS://EXAMPLE.TEST/a.pdf')).toBe(true);
+    expect(isUrl('http://example.test/a.pdf')).toBe(false);
+    expect(isUrl('C:\\papers\\a.pdf')).toBe(false);
+  });
+});
+
+describe('field parsing', () => {
+  it('splits the path field into absolute paths and invalid lines', () => {
+    const parsed = parsePathList(
+      [
+        'C:\\papers\\a.pdf',
+        '',
+        '  ',
+        'papers/b.pdf',
+        '/home/me/c.pdf',
+        'https://x.test/d.pdf',
+      ].join('\n'),
+    );
+
+    expect(parsed.paths).toEqual(['C:\\papers\\a.pdf', '/home/me/c.pdf']);
+    expect(parsed.invalid).toEqual(['papers/b.pdf', 'https://x.test/d.pdf']);
+  });
+
+  it('splits the URL field on whitespace and commas', () => {
+    const parsed = parseUrlList(
+      'https://a.test/1.pdf, https://b.test/2.pdf\nhttp://c.test/3.pdf nope',
+    );
+
+    expect(parsed.urls).toEqual(['https://a.test/1.pdf', 'https://b.test/2.pdf']);
+    expect(parsed.invalid).toEqual(['http://c.test/3.pdf', 'nope']);
+  });
+});

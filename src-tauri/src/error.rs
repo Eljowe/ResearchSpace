@@ -30,6 +30,9 @@ pub enum ErrorCode {
     /// A metadata provider failed after retries or returned an unusable body.
     #[serde(rename = "E_METADATA_UPSTREAM")]
     MetadataUpstream,
+    /// Downloaded bytes are not a readable PDF, or the PDF is corrupt.
+    #[serde(rename = "E_PDF_CORRUPT")]
+    PdfCorrupt,
 }
 
 impl ErrorCode {
@@ -40,6 +43,7 @@ impl ErrorCode {
             Self::NotFound => "E_NOT_FOUND",
             Self::Internal => "E_INTERNAL",
             Self::MetadataUpstream => "E_METADATA_UPSTREAM",
+            Self::PdfCorrupt => "E_PDF_CORRUPT",
         }
     }
 }
@@ -72,6 +76,10 @@ impl CommandError {
 
     pub fn metadata_upstream(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::MetadataUpstream, message)
+    }
+
+    pub fn pdf_corrupt(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::PdfCorrupt, message)
     }
 
     fn new(code: ErrorCode, message: impl Into<String>) -> Self {

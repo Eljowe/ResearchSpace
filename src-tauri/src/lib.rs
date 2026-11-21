@@ -40,6 +40,7 @@ pub fn run() {
             commands::collections::collections_move,
             commands::collections::collections_rename,
             commands::import::import_pdf,
+            commands::import_queue::import_url,
             commands::merge::duplicate_status,
             commands::merge::link_source_file,
             commands::merge::merge_duplicate,

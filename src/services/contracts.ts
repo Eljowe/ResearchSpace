@@ -20,6 +20,7 @@ export const COMMAND_ERROR_CODES = [
   'E_NOT_FOUND',
   'E_INTERNAL',
   'E_METADATA_UPSTREAM',
+  'E_PDF_CORRUPT',
 ] as const;
 
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number];
@@ -98,6 +99,54 @@ export const importResultSchema = z.discriminatedUnion('status', [
 ]);
 
 export type ImportResult = z.infer<typeof importResultSchema>;
+
+/**
+ * URL import contracts; mirror `UrlImportResult` in
+ * `src-tauri/src/commands/import_queue.rs` and the resolver in
+ * `src-tauri/src/metadata/url.rs`.
+ *
+ * `pdf` means the bytes went through the normal import pipeline; `status` says
+ * whether they were new or already stored. `metadata-only` is a landing page
+ * with citation tags but no PDF: a source row exists with no file. `duplicate`
+ * is a landing-page DOI the library already holds; nothing was inserted.
+ */
+export const importUrlPayloadSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2048)
+    .refine((value) => isHttpsUrl(value), {
+      message: 'Enter an https:// URL.',
+    }),
+});
+
+export type ImportUrlPayload = z.infer<typeof importUrlPayloadSchema>;
+
+export const URL_PDF_STATUSES = ['imported', 'duplicate'] as const;
+
+export const urlPdfStatusSchema = z.enum(URL_PDF_STATUSES);
+
+export type UrlPdfStatus = z.infer<typeof urlPdfStatusSchema>;
+
+export const urlImportResultSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('pdf'),
+    sourceId: z.string().min(1),
+    status: urlPdfStatusSchema,
+  }),
+  z.object({
+    kind: z.literal('metadata-only'),
+    sourceId: z.string().min(1),
+    csl: cslItemSchema,
+  }),
+  z.object({
+    kind: z.literal('duplicate'),
+    sourceId: z.string().min(1),
+  }),
+]);
+
+export type UrlImportResult = z.infer<typeof urlImportResultSchema>;
 
 /**
  * `lookup_metadata` payload; mirrors the `doi`/`arxiv_id` arguments in
@@ -686,6 +735,7 @@ export type LlmKeyProviderPayload = z.infer<typeof llmKeyProviderPayloadSchema>;
 export const commandResultSchemas = {
   app_info: appInfoSchema,
   import_pdf: importResultSchema,
+  import_url: urlImportResultSchema,
   lookup_metadata: lookupMetadataResultSchema,
   update_source_metadata: updateSourceMetadataResultSchema,
   sources_list: sourceListResultSchema,

@@ -12,6 +12,7 @@ pub mod arxiv;
 pub mod client;
 pub mod convert;
 pub mod crossref;
+pub mod url;
 
 use serde::Serialize;
 use thiserror::Error;

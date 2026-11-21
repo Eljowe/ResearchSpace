@@ -6,6 +6,7 @@
 pub mod app;
 pub mod collections;
 pub mod import;
+pub mod import_queue;
 pub mod merge;
 pub mod metadata;
 pub mod notes;
@@ -21,6 +22,7 @@ pub use collections::{
     collections_delete, collections_list, collections_move, collections_rename,
 };
 pub use import::{import_pdf, ImportResult};
+pub use import_queue::{import_url, UrlImportResult, UrlPdfStatus};
 pub use merge::{
     duplicate_status, link_source_file, merge_duplicate, LinkSourceFileResult, MergeDuplicateResult,
 };
