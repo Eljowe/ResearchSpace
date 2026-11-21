@@ -15,3 +15,7 @@ src-tauri/gen/
 tests/fixtures/pdfs/
 
 test-results/
+
+# Hallmark audit artifacts and OpenChamber session files
+.hallmark/
+.openchamber/
