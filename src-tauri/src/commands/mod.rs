@@ -6,6 +6,7 @@
 pub mod annotations;
 pub mod app;
 pub mod backup;
+pub mod briefs;
 pub mod collections;
 pub mod diagnostics;
 pub mod import;
@@ -26,6 +27,9 @@ pub use annotations::{
 };
 pub use app::{app_info, AppInfo};
 pub use backup::{backup_create, backup_list, backup_restore};
+pub use briefs::{
+    brief_get, brief_save, briefs_list, BriefGetResult, BriefResult, BriefsListResult,
+};
 pub use collections::{
     collection_items_add, collection_items_list, collection_items_remove, collections_create,
     collections_delete, collections_list, collections_move, collections_rename,

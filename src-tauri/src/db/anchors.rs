@@ -57,6 +57,8 @@ pub struct NewAnchor<'a> {
     pub section_id: Option<&'a str>,
     pub owner_kind: &'a str,
     pub owner_id: &'a str,
+    /// Index of the quote inside its claim. Annotations always use 0.
+    pub quote_index: i64,
     pub quote: &'a str,
     pub prefix: &'a str,
     pub suffix: &'a str,
@@ -139,7 +141,7 @@ pub fn insert_anchor(
               rects_json, prefix, suffix, char_start, char_end, method, confidence,
               created_at, updated_at)
          VALUES
-             (:id, :source_id, :section_id, :owner_kind, :owner_id, 0, :quote, :page,
+             (:id, :source_id, :section_id, :owner_kind, :owner_id, :quote_index, :quote, :page,
               :rects_json, :prefix, :suffix, :char_start, :char_end, :method, :confidence,
               :created_at, :updated_at)",
         named_params! {
@@ -148,6 +150,7 @@ pub fn insert_anchor(
             ":section_id": anchor.section_id,
             ":owner_kind": anchor.owner_kind,
             ":owner_id": anchor.owner_id,
+            ":quote_index": anchor.quote_index,
             ":quote": anchor.quote,
             ":page": anchor.page,
             ":rects_json": rects,
@@ -176,6 +179,19 @@ pub fn get_anchor(connection: &Connection, id: &str) -> Result<Option<AnchorRow>
         )
         .optional()?;
     Ok(row)
+}
+
+/// Deletes every brief-claim anchor of one source.
+///
+/// A brief save replaces the source's brief-owned anchors in its own
+/// transaction, so a stale quote can never survive a regeneration. Anchors
+/// owned by annotations or note references are untouched.
+pub fn delete_brief_anchors(connection: &Connection, source_id: &str) -> Result<usize, DbError> {
+    let removed = connection.execute(
+        "DELETE FROM anchors WHERE source_id = :source_id AND owner_kind = 'brief_claim'",
+        named_params! { ":source_id": source_id },
+    )?;
+    Ok(removed)
 }
 
 /// Deletes one anchor and reports whether a row was removed.
@@ -237,6 +253,7 @@ mod tests {
             section_id: None,
             owner_kind: "annotation",
             owner_id: "ann-1",
+            quote_index: 0,
             quote: "Routing is stable.",
             prefix: "we show that ",
             suffix: " across seeds",

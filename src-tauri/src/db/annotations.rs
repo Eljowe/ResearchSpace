@@ -194,6 +194,7 @@ pub fn create_annotation(
             section_id: None,
             owner_kind: "annotation",
             owner_id: &id,
+            quote_index: 0,
             quote: input.quote,
             prefix: input.prefix,
             suffix: input.suffix,

@@ -7,6 +7,7 @@
 pub mod anchors;
 pub mod annotations;
 pub mod backlinks;
+pub mod briefs;
 pub mod collections;
 pub mod connection;
 pub mod merge;

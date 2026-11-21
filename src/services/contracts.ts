@@ -7,6 +7,7 @@
  */
 
 import { z } from 'zod';
+import { briefSchema } from '../lib/brief/schema';
 import { cslItemSchema } from '../lib/csl/schema';
 import { isHttpsUrl } from './llm/openai-compatible';
 
@@ -971,6 +972,138 @@ export const collectionMembersResultSchema = z.object({
 export type CollectionMembersResult = z.infer<typeof collectionMembersResultSchema>;
 
 /**
+ * Brief persistence contracts (TASKS M2-08/M2-09); mirror `BriefRecord`,
+ * `ClaimAnchorRow` and the commands in `src-tauri/src/{db,commands}/briefs.rs`.
+ *
+ * `briefJson` is the serialised `Brief` body; Rust validates it as JSON and
+ * stores it with the coverage and attempt counts in the `warnings_json` wrapper
+ * documented in `db/briefs.rs` (the DDL has no `brief_json` column yet).
+ * `brief_get` returns the latest stored brief, or the one matching the full
+ * cache triple when `contentHash`, `promptVersion` and `model` are all given.
+ */
+
+/** Longest accepted serialised brief body; mirrors `BRIEF_JSON_MAX_LENGTH` in Rust. */
+export const BRIEF_JSON_MAX_LENGTH = 5_000_000;
+
+export const briefUsageSchema = z.object({
+  inputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+});
+
+export type BriefUsageRecord = z.infer<typeof briefUsageSchema>;
+
+export const coverageStatsSchema = z
+  .object({
+    resolvedClaims: z.number().int().min(0),
+    totalClaims: z.number().int().min(0),
+    coverage: z.number().finite().min(0).max(1),
+    exactQuotes: z.number().int().min(0),
+    fuzzyQuotes: z.number().int().min(0),
+    orphanQuotes: z.number().int().min(0),
+  })
+  .refine((stats) => stats.resolvedClaims <= stats.totalClaims, {
+    message: 'Resolved claims cannot exceed the total claim count.',
+    path: ['resolvedClaims'],
+  });
+
+export type CoverageStatsRecord = z.infer<typeof coverageStatsSchema>;
+
+/** One stored brief-claim anchor; mirrors `ClaimAnchorRow` in Rust. */
+export const briefAnchorSchema = z.object({
+  claimId: z.string().min(1),
+  sectionId: z.string(),
+  quoteIndex: z.number().int().min(0),
+  quote: z.string().min(1).max(ANNOTATION_QUOTE_MAX_LENGTH),
+  page: z.number().int().min(1).nullable(),
+  rects: z.array(anchorRectSchema).max(ANCHOR_RECTS_MAX),
+  prefix: z.string(),
+  suffix: z.string(),
+  charStart: z.number().int().min(0).nullable(),
+  charEnd: z.number().int().min(0).nullable(),
+  method: anchorMethodSchema,
+  confidence: z.number().finite().min(0).max(1),
+});
+
+export type BriefAnchorRecord = z.infer<typeof briefAnchorSchema>;
+
+/** One stored brief; mirrors `BriefRecord` in `src-tauri/src/db/briefs.rs`. */
+export const briefRecordSchema = z.object({
+  id: z.string().min(1),
+  sourceId: z.string().min(1),
+  contentHash: z.string().min(1),
+  promptVersion: z.string().min(1),
+  model: z.string().min(1),
+  brief: briefSchema,
+  anchors: z.array(briefAnchorSchema),
+  coverage: coverageStatsSchema,
+  usage: briefUsageSchema,
+  attempts: z.number().int().min(1),
+  createdAt: z.string().min(1),
+});
+
+export type BriefRecordData = z.infer<typeof briefRecordSchema>;
+
+const briefCacheKeyShape = {
+  contentHash: z.string().min(1),
+  promptVersion: z.string().min(1),
+  model: z.string().min(1),
+} as const;
+
+/** `brief_save` payload. */
+export const briefSavePayloadSchema = z.object({
+  sourceId: z.string().trim().min(1),
+  ...briefCacheKeyShape,
+  briefJson: z.string().trim().min(1).max(BRIEF_JSON_MAX_LENGTH),
+  anchors: z.array(briefAnchorSchema).max(10_000),
+  coverage: coverageStatsSchema,
+  usage: briefUsageSchema,
+  attempts: z.number().int().min(1),
+  createdAt: z.string().min(1),
+});
+
+export type BriefSavePayload = z.infer<typeof briefSavePayloadSchema>;
+
+/** `brief_get` payload: a full cache triple, or no key for the latest brief. */
+export const briefGetPayloadSchema = z
+  .object({
+    sourceId: z.string().trim().min(1),
+    contentHash: z.string().min(1).optional(),
+    promptVersion: z.string().min(1).optional(),
+    model: z.string().min(1).optional(),
+  })
+  .refine(
+    (value) => {
+      const fields = [value.contentHash, value.promptVersion, value.model];
+      return fields.every((field) => field !== undefined) || fields.every((f) => f === undefined);
+    },
+    { message: 'A cache lookup needs contentHash, promptVersion and model together.' },
+  );
+
+export type BriefGetPayload = z.infer<typeof briefGetPayloadSchema>;
+
+/** `briefs_list` payload; no source id means every stored brief. */
+export const briefsListPayloadSchema = z.object({
+  sourceId: z.string().trim().min(1).optional(),
+});
+
+export type BriefsListPayload = z.infer<typeof briefsListPayloadSchema>;
+
+/** `brief_save` response. */
+export const briefResultSchema = z.object({ brief: briefRecordSchema });
+
+export type BriefResult = z.infer<typeof briefResultSchema>;
+
+/** `brief_get` response; `null` when nothing matches. */
+export const briefGetResultSchema = z.object({ brief: briefRecordSchema.nullable() });
+
+export type BriefGetResult = z.infer<typeof briefGetResultSchema>;
+
+/** `briefs_list` response, newest first. */
+export const briefsListResultSchema = z.object({ briefs: z.array(briefRecordSchema) });
+
+export type BriefsListResult = z.infer<typeof briefsListResultSchema>;
+
+/**
  * LLM provider ids accepted in settings; mirrors `PROVIDER_IDS` in
  * `src-tauri/src/db/settings.rs`.
  */
@@ -1119,6 +1252,9 @@ export const commandResultSchemas = {
   collection_items_add: collectionMembershipSchema,
   collection_items_remove: collectionMembershipSchema,
   collection_items_list: collectionMembersResultSchema,
+  brief_save: briefResultSchema,
+  brief_get: briefGetResultSchema,
+  briefs_list: briefsListResultSchema,
   llm_key_set: llmKeyStatusSchema,
   llm_key_status: llmKeyStatusSchema,
   llm_key_delete: llmKeyStatusSchema,

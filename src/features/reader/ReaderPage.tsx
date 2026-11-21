@@ -19,6 +19,7 @@ import { anchorsForClaim } from '../../lib/brief/coverage';
 import { detectSections, type SectionNode } from '../../lib/text/sections';
 import { truncateWords } from '../../lib/text/sentences';
 import {
+  briefContentHash,
   buildPromptSections,
   generateGroundedBrief,
   regenerateBriefSection,
@@ -26,6 +27,7 @@ import {
   type BriefPipelineError,
   type GroundedBriefReady,
 } from '../../services/brief/generate';
+import { createBriefStore } from '../../services/brief/persistence';
 import { buildMockBrief, createMockProvider } from '../../services/llm/mock';
 import type { Claim, LlmProvider } from '../../services/llm/provider';
 import type { BriefPromptSection } from '../../services/llm/prompts';
@@ -522,6 +524,11 @@ export default function ReaderPage() {
   }
   const briefProvider = briefProviderRef.current;
 
+  // One store per reader session; the runtime decides between SQLite and the
+  // in-memory repository. Reopening a paper in the desktop build loads its
+  // stored brief back after extraction.
+  const briefStore = useMemo(() => createBriefStore(), []);
+
   /**
    * Provider metadata for the indicator and the first-generate privacy gate.
    * Generation still uses the document mock above; a configured network
@@ -647,6 +654,7 @@ export default function ReaderPage() {
       // A brief belongs to the document it was grounded in: drop it together
       // with any jump and pulse state as soon as another PDF is chosen.
       briefRunRef.current += 1;
+      const run = briefRunRef.current;
       savedJumpRef.current = null;
       setBriefState({ status: 'empty' });
       setActiveClaimId(null);
@@ -702,6 +710,37 @@ export default function ReaderPage() {
         setReadingStatus('unread');
         readingStatusRef.current = 'unread';
         writeReadingStatus(statusKey, 'unread');
+
+        // Restore a previously stored brief for this source. The content hash
+        // keeps a brief from another version of the same file off the pane.
+        if (extraction !== null && docIndex !== null && briefSections.length > 0) {
+          try {
+            const stored = await briefStore.load(sourceId ?? file.name);
+            if (stored !== null && briefRunRef.current === run) {
+              const contentHash = await briefContentHash(docIndex.norm, briefSections);
+              if (briefRunRef.current === run && stored.contentHash === contentHash) {
+                const restored: GroundedBriefReady = {
+                  status: 'ready',
+                  contentHash: stored.contentHash,
+                  promptVersion: stored.promptVersion,
+                  model: stored.model,
+                  brief: stored.brief,
+                  anchors: stored.anchors,
+                  coverage: stored.coverage,
+                  usage: stored.usage,
+                  attempts: stored.attempts,
+                  createdAt: stored.createdAt,
+                  cached: true,
+                  regeneratedSectionId: null,
+                };
+                setBriefState({ status: 'ready', result: restored });
+                setActiveClaimId(restored.brief.sections[0]?.claims[0]?.id ?? null);
+              }
+            }
+          } catch {
+            // A store failure leaves the empty pane; generation still works.
+          }
+        }
       } catch (error) {
         setPdfState({
           status: 'error',
@@ -710,7 +749,7 @@ export default function ReaderPage() {
         });
       }
     },
-    [statusKey],
+    [briefStore, sourceId, statusKey],
   );
 
   const activeDoc = pdfState.status === 'ready' ? pdfState.doc : null;

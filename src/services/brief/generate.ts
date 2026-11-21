@@ -26,7 +26,7 @@ import type { ClaimAnchor, CoverageStats } from '../../lib/brief/coverage';
 import { computeCoverage } from '../../lib/brief/coverage';
 import type { Brief, BriefSection } from '../../lib/brief/schema';
 import type { BriefValidationError } from '../../lib/brief/validate';
-import type { Repository } from '../../lib/db/types';
+import type { BriefRecord, Repository } from '../../lib/db/types';
 import type { SectionNode } from '../../lib/text/sections';
 import { repository as memoryRepository } from '../../db/memory';
 import { generateBrief, type BriefGenerationCode, type BriefUsage } from '../llm/brief';
@@ -34,9 +34,10 @@ import type { LlmProvider } from '../llm/provider';
 import { PROMPT_VERSION, type BriefPromptSection, type BriefPromptSource } from '../llm/prompts';
 import { LlmProviderError, type LlmErrorCode } from '../llm/registry';
 import { anchorBrief } from './anchor';
+import { createBriefStore, createBrowserBriefStore, type BriefStore } from './persistence';
 
-/** The seam this pipeline needs; the shared repository satisfies it. */
-export type BriefRepository = Pick<Repository, 'getSource' | 'getBrief' | 'saveBrief'>;
+/** Source metadata lookup; a caller-supplied repository satisfies it. */
+export type BriefRepository = Pick<Repository, 'getSource'>;
 
 /** Progress phases shown by the brief pane while generation runs. */
 export type BriefGenerationPhase = 'prompt' | 'model' | 'grounding';
@@ -90,7 +91,14 @@ export interface GenerateGroundedBriefInput {
   /** Source metadata; looked up from the repository when omitted. */
   source?: BriefPromptSource;
   model?: string;
-  repository?: BriefRepository;
+  /**
+   * Source metadata lookup. When given without a `store`, persistence uses the
+   * browser store over this repository, which is what the pipeline tests and
+   * the browser build need.
+   */
+  repository?: Repository;
+  /** Persistence/cache seam; defaults to the runtime store. */
+  store?: BriefStore;
   signal?: AbortSignal;
   onPhase?: (phase: BriefGenerationPhase) => void;
   now?: () => string;
@@ -104,7 +112,8 @@ export interface RegenerateSectionInput {
   provider: LlmProvider;
   sourceId: string;
   source?: BriefPromptSource;
-  repository?: BriefRepository;
+  repository?: Repository;
+  store?: BriefStore;
   signal?: AbortSignal;
   onPhase?: (phase: BriefGenerationPhase) => void;
   now?: () => string;
@@ -219,6 +228,32 @@ function emptyUsage(): BriefUsage {
 }
 
 /**
+ * The persistence seam for one run. A caller that still passes the shared
+ * repository (the browser pipeline test) gets the browser store over it; a
+ * caller with neither gets the store the runtime selects.
+ */
+function resolveStore(input: GenerateGroundedBriefInput | RegenerateSectionInput): BriefStore {
+  if (input.store !== undefined) return input.store;
+  if (input.repository !== undefined) return createBrowserBriefStore(input.repository);
+  return createBriefStore();
+}
+
+/**
+ * Persist without failing the pipeline. A locally opened PDF in the desktop
+ * shell has no `sources` row, so the brief row's foreign key rejects the save;
+ * the generated brief must still render. The error is logged, never shown with
+ * paper text in it.
+ */
+async function persistBrief(store: BriefStore, record: BriefRecord): Promise<BriefRecord> {
+  try {
+    return await store.save(record);
+  } catch (error) {
+    console.error('The brief could not be persisted.', error);
+    return record;
+  }
+}
+
+/**
  * Run one prompt -> model -> anchor pass. `useCache` is false for section
  * regeneration, which must reach the provider even though the parent record
  * already occupies the cache key.
@@ -228,6 +263,7 @@ async function runPipeline(
   options: { useCache: boolean },
 ): Promise<GroundedBriefResult> {
   const repo = input.repository ?? memoryRepository;
+  const store = resolveStore(input);
   const source = resolveSource(input.sourceId, repo, input.source);
   const promptVersion = PROMPT_VERSION;
   const model = input.model ?? input.provider.id;
@@ -238,8 +274,8 @@ async function runPipeline(
   const identity: BriefCacheIdentity = { contentHash, promptVersion, model };
 
   if (options.useCache) {
-    const cached = repo.getBrief(input.sourceId, identity);
-    if (cached !== undefined) {
+    const cached = await store.load(input.sourceId, identity);
+    if (cached !== null) {
       return makeReady(cached, identity, true, null);
     }
   }
@@ -281,7 +317,7 @@ async function runPipeline(
   const anchors = anchorBrief(input.docIndex, generation.value.brief);
   const coverage = computeCoverage(generation.value.brief, anchors);
 
-  const stored = repo.saveBrief({
+  const stored = await persistBrief(store, {
     id: '',
     sourceId: input.sourceId,
     contentHash,
@@ -318,6 +354,7 @@ export async function regenerateBriefSection(
   input: RegenerateSectionInput,
 ): Promise<GroundedBriefResult> {
   const repo = input.repository ?? memoryRepository;
+  const store = resolveStore(input);
   const source = resolveSource(input.sourceId, repo, input.source);
   const identity: BriefCacheIdentity = {
     contentHash: input.existing.contentHash,
@@ -386,7 +423,7 @@ export async function regenerateBriefSection(
   const coverage = computeCoverage(mergedBrief, mergedAnchors);
   const usage = addUsage(input.existing.usage, generation.value.usage);
 
-  const stored = repo.saveBrief({
+  const stored = await persistBrief(store, {
     id: '',
     sourceId: input.sourceId,
     ...identity,
