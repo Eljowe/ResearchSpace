@@ -7,10 +7,17 @@ const PORT = 5273;
  * Browser-mode e2e (TASKS M2-12): the Vite dev server with the mocked Tauri IPC.
  * One Chromium project; the web server is always started fresh so a stale server
  * never answers for this run.
+ *
+ * Every spec shares that one dev server, so they run one file at a time in a
+ * deterministic order: concurrent workers race the cold, lazily-chunked reader
+ * (pdf.js) and produce load-dependent flakes. The 60 s global timeout covers the
+ * heavy reader/import specs; the per-test `test.setTimeout` calls stay as they are.
  */
 export default defineConfig({
   testDir: 'tests/e2e',
   fullyParallel: false,
+  workers: 1,
+  timeout: 60_000,
   retries: 0,
   reporter: 'list',
   use: {
