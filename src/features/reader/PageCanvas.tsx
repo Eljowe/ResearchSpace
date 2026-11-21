@@ -21,6 +21,8 @@ export interface PageCanvasProps {
   height: number;
   /** Anchor rects belonging to this page. */
   rects: readonly AnchorRect[];
+  /** Increments to replay the highlight pulse on the anchor rects. */
+  pulseKey?: number | undefined;
   onMeasured?: (pageNumber: number, dims: PageSize) => void;
 }
 
@@ -44,6 +46,7 @@ export function PageCanvas({
   width,
   height,
   rects,
+  pulseKey,
   onMeasured,
 }: PageCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -129,7 +132,7 @@ export function PageCanvas({
         </div>
       ) : null}
 
-      <AnchorOverlay rects={rects} scale={scale} />
+      <AnchorOverlay rects={rects} scale={scale} pulseKey={pulseKey} />
 
       {renderError !== null ? (
         <div className="pdf-page__error" role="alert">

@@ -37,7 +37,10 @@ export interface PdfViewerProps {
   doc: PdfDocument;
   /** Page sizes in PDF points, indexed from page 1. Extraction supplies these. */
   pageSizes?: readonly PageSize[];
-  anchor?: AnchorMatch | null;
+  /** Rects to highlight; a claim anchor only needs its rectangles here. */
+  anchor?: Pick<AnchorMatch, 'rects'> | null;
+  /** Increments to replay the highlight pulse on the target rects. */
+  pulseKey?: number | undefined;
   /** Deep-link page (`?page=4`); wins over scroll memory. */
   initialPage?: number;
   /** localStorage key for scroll memory, e.g. `reader.scroll.<sourceId>`. */
@@ -47,10 +50,26 @@ export interface PdfViewerProps {
   onPageChange?: (page: number) => void;
 }
 
+/** Scroll geometry a claim jump needs, in the scroll container's coordinates. */
+export interface JumpMetrics {
+  /** Page top inside the scroll content, in CSS pixels (already scaled). */
+  pageTop: number;
+  /** Current zoom: CSS pixels per PDF point. */
+  scale: number;
+  /** Height of the scroll viewport in CSS pixels. */
+  viewportHeight: number;
+}
+
 export interface PdfViewerHandle {
   scrollToLocation(target: { page: number; yFraction?: number }): void;
   fitWidth(): void;
   fitPage(): void;
+  /** Current scroll offset, in CSS pixels. */
+  getScrollTop(): number;
+  /** Scroll to an absolute offset, easing unless the user asked for reduced motion. */
+  setScrollTop(top: number): void;
+  /** Geometry `jumpScrollTarget` needs for one page. */
+  getJumpMetrics(page: number): JumpMetrics;
 }
 
 interface PendingInitial {
@@ -101,13 +120,13 @@ function writeMemory(key: string, memory: ReaderScrollMemory): void {
  * recalculated from the same pure viewport functions used by the unit tests.
  */
 export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer(
-  { doc, pageSizes, anchor, initialPage, memoryKey, status, onOpenFile, onPageChange },
+  { doc, pageSizes, anchor, pulseKey, initialPage, memoryKey, status, onOpenFile, onPageChange },
   ref,
 ) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const scaleRef = useRef(1);
-  const [scrollTop, setScrollTop] = useState(0);
+  const [scrollTop, updateScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [measuredSizes, setMeasuredSizes] = useState<Record<number, PageSize>>({});
 
@@ -265,11 +284,45 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     [doc.numPages],
   );
 
-  useImperativeHandle(ref, () => ({ scrollToLocation, fitWidth, fitPage }), [
-    fitPage,
-    fitWidth,
-    scrollToLocation,
-  ]);
+  const getScrollTop = useCallback((): number => {
+    return scrollRef.current?.scrollTop ?? 0;
+  }, []);
+
+  const scrollToOffset = useCallback(
+    (top: number) => {
+      const element = scrollRef.current;
+      if (element === null) return;
+
+      const next = Math.max(0, Number.isFinite(top) ? top : 0);
+      element.scrollTo({ top: next, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+      updateScrollTop(next);
+      scheduleMemorySave();
+    },
+    [scheduleMemorySave],
+  );
+
+  const getJumpMetrics = useCallback((page: number): JumpMetrics => {
+    const element = scrollRef.current;
+    const pageNumber = Number.isFinite(page) ? Math.max(1, Math.floor(page)) : 1;
+    return {
+      pageTop: topForPage(pageNumber, pageTopsRef.current),
+      scale: scaleRef.current,
+      viewportHeight: element?.clientHeight ?? 0,
+    };
+  }, []);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      scrollToLocation,
+      fitWidth,
+      fitPage,
+      getScrollTop,
+      setScrollTop: scrollToOffset,
+      getJumpMetrics,
+    }),
+    [fitPage, fitWidth, getJumpMetrics, getScrollTop, scrollToLocation, scrollToOffset],
+  );
 
   const handleMeasured = useCallback((pageNumber: number, dims: PageSize) => {
     const activeScale = scaleRef.current > 0 ? scaleRef.current : 1;
@@ -332,7 +385,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
     pendingInitial.current = null;
     element.scrollTop = Math.max(pending.scrollTop, topForPage(pending.page, pageTops));
-    setScrollTop(element.scrollTop);
+    updateScrollTop(element.scrollTop);
   }, [pageTops, scale]);
 
   useEffect(() => {
@@ -352,7 +405,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const handleScroll = (): void => {
     const element = scrollRef.current;
     if (element === null) return;
-    setScrollTop(element.scrollTop);
+    updateScrollTop(element.scrollTop);
     scheduleMemorySave();
   };
 
@@ -439,6 +492,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
                     width={width}
                     height={height}
                     rects={rectsByPage.get(pageNumber) ?? []}
+                    pulseKey={pulseKey}
                     onMeasured={handleMeasured}
                   />
                 ) : (

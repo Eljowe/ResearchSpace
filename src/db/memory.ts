@@ -1,10 +1,19 @@
-import type { Annotation, Note, Repository, Source } from '../lib/db/types';
+import type {
+  Annotation,
+  BriefCacheKey,
+  BriefRecord,
+  Note,
+  Repository,
+  Source,
+} from '../lib/db/types';
+import type { ClaimAnchor } from '../lib/brief/coverage';
 import { seedAnnotationData, seedLibrary, seedNoteData } from './seed';
 
 export interface MemorySeed {
   sources?: Source[];
   notes?: Note[];
   annotations?: Annotation[];
+  briefs?: BriefRecord[];
 }
 
 function cloneSource(source: Source): Source {
@@ -22,6 +31,28 @@ function cloneAnnotation(annotation: Annotation): Annotation {
   };
 }
 
+/** Deep copy so callers can never mutate a stored brief or its anchors. */
+function cloneBriefRecord(record: BriefRecord): BriefRecord {
+  return structuredClone(record);
+}
+
+/**
+ * Deterministic primary key: the cache key itself. A rerun for the same
+ * `(sourceId, contentHash, promptVersion, model)` overwrites one row, which is
+ * what the SQLite `ux_briefs_cache` unique index enforces too.
+ */
+export function briefRecordId(sourceId: string, key: BriefCacheKey): string {
+  return [sourceId, key.contentHash, key.promptVersion, key.model].join('::');
+}
+
+function sameCacheKey(record: BriefRecord, key: BriefCacheKey): boolean {
+  return (
+    record.contentHash === key.contentHash &&
+    record.promptVersion === key.promptVersion &&
+    record.model === key.model
+  );
+}
+
 /**
  * Synchronous in-memory repository. Seed defaults to the shared library
  * fixtures so every route sees the same six sources and two notes.
@@ -30,6 +61,7 @@ export function createMemoryRepository(seed: MemorySeed = {}): Repository {
   const sources: Source[] = (seed.sources ?? seedLibrary).map(cloneSource);
   const notes: Note[] = (seed.notes ?? seedNoteData).map(cloneNote);
   const annotations: Annotation[] = (seed.annotations ?? seedAnnotationData).map(cloneAnnotation);
+  const briefs: BriefRecord[] = (seed.briefs ?? []).map(cloneBriefRecord);
 
   const findSource = (id: string): Source | undefined => sources.find((source) => source.id === id);
   const findNote = (id: string): Note | undefined => notes.find((note) => note.id === id);
@@ -104,6 +136,40 @@ export function createMemoryRepository(seed: MemorySeed = {}): Repository {
       if (index === -1) return false;
       annotations.splice(index, 1);
       return true;
+    },
+
+    listBriefs(sourceId: string): BriefRecord[] {
+      return briefs
+        .filter((record) => record.sourceId === sourceId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map(cloneBriefRecord);
+    },
+
+    getBrief(sourceId: string, key: BriefCacheKey): BriefRecord | undefined {
+      const record = briefs.find(
+        (candidate) => candidate.sourceId === sourceId && sameCacheKey(candidate, key),
+      );
+      return record === undefined ? undefined : cloneBriefRecord(record);
+    },
+
+    saveBrief(record: BriefRecord): BriefRecord {
+      const stored: BriefRecord = {
+        ...cloneBriefRecord(record),
+        id: briefRecordId(record.sourceId, record),
+      };
+      const index = briefs.findIndex(
+        (candidate) => candidate.sourceId === stored.sourceId && sameCacheKey(candidate, stored),
+      );
+      if (index === -1) briefs.push(stored);
+      else briefs[index] = stored;
+      return cloneBriefRecord(stored);
+    },
+
+    listAnchors(sourceId: string): ClaimAnchor[] {
+      return briefs
+        .filter((record) => record.sourceId === sourceId)
+        .flatMap((record) => record.anchors)
+        .map((anchor) => structuredClone(anchor));
     },
   };
 }

@@ -14,11 +14,21 @@ import { repository } from '../../db/memory';
 import { sampleArticle, sampleArticleText } from '../../db/seed';
 import { buildDocIndex } from '../../lib/anchor/docIndex';
 import { resolveQuote } from '../../lib/anchor/resolve';
-import type { AnchorMatch } from '../../lib/anchor/types';
+import type { AnchorMatch, DocIndex } from '../../lib/anchor/types';
+import { anchorsForClaim } from '../../lib/brief/coverage';
 import { detectSections, type SectionNode } from '../../lib/text/sections';
 import { truncateWords } from '../../lib/text/sentences';
-import { buildMockBrief } from '../../services/llm/mock';
-import type { Claim } from '../../services/llm/provider';
+import {
+  buildPromptSections,
+  generateGroundedBrief,
+  regenerateBriefSection,
+  type BriefGenerationPhase,
+  type BriefPipelineError,
+  type GroundedBriefReady,
+} from '../../services/brief/generate';
+import { buildMockBrief, createMockProvider } from '../../services/llm/mock';
+import type { Claim, LlmProvider } from '../../services/llm/provider';
+import type { BriefPromptSection } from '../../services/llm/prompts';
 import { extractPaper } from '../../services/pdf/extract';
 import {
   loadPdfJsHandle,
@@ -29,6 +39,9 @@ import {
 import type { ExtractionResult } from '../../services/pdf/schema';
 import { PdfToolbar } from './PdfToolbar';
 import { PdfViewer, type PdfViewerHandle } from './PdfViewer';
+import { BriefPane, type BriefPaneState } from './BriefPane';
+import { generateDisabledReason } from './briefPaneModel';
+import { announcementFor, jumpScrollTarget } from './jumpTarget';
 import {
   BRIEF_WIDTH,
   RAIL_WIDTH,
@@ -70,8 +83,18 @@ type PdfState =
       extraction: ExtractionResult | null;
       extractionError: string | null;
       sections: SectionNode[];
+      /** Null when extraction failed; brief generation needs it to anchor. */
+      docIndex: DocIndex | null;
+      /** Top-level, non-reference sections offered to the brief prompt. */
+      briefSections: BriefPromptSection[];
     }
   | { status: 'error'; code: string; message: string };
+
+type BriefState =
+  | { status: 'empty' }
+  | { status: 'generating'; phase: BriefGenerationPhase }
+  | { status: 'ready'; result: GroundedBriefReady }
+  | { status: 'failed'; error: BriefPipelineError };
 
 const STUB = buildStubDocument();
 const SENTENCE_BY_KEY = new Map(
@@ -84,6 +107,11 @@ const STUB_SECTIONS = detectSections({
   segments: STUB.index.segments,
 });
 const STUB_RAIL = buildRailSections(STUB_SECTIONS);
+const STUB_GENERATE_REASON = generateDisabledReason({
+  hasPdf: false,
+  hasExtraction: false,
+  sectionCount: 0,
+});
 
 const pageParamSchema = z.coerce.number().int().positive();
 
@@ -137,6 +165,27 @@ export default function ReaderPage() {
   const [pdfPage, setPdfPage] = useState(1);
   const viewerRef = useRef<PdfViewerHandle>(null);
   const stubScrollRef = useRef<HTMLDivElement>(null);
+
+  /* ------------------------------------------------------------ brief state */
+
+  const [briefState, setBriefState] = useState<BriefState>({ status: 'empty' });
+  const [activeClaimId, setActiveClaimId] = useState<string | null>(null);
+  const [regeneratingSectionId, setRegeneratingSectionId] = useState<string | null>(null);
+  const [pulseKey, setPulseKey] = useState(0);
+  const [announcement, setAnnouncement] = useState('');
+  /** Scroll offset and claim to return to when Esc cancels a jump. */
+  const savedJumpRef = useRef<{ scrollTop: number; claimId: string } | null>(null);
+  /** Ignore a late pipeline result once a newer run or PDF replaced it. */
+  const briefRunRef = useRef(0);
+
+  const briefProviderRef = useRef<LlmProvider | null>(null);
+  if (briefProviderRef.current === null) {
+    // One provider per reader session: the document-mode mock rotates its
+    // sentence picks by completion count, which is what makes a section
+    // regeneration return different claims from the same text.
+    briefProviderRef.current = createMockProvider({ mode: 'document' });
+  }
+  const briefProvider = briefProviderRef.current;
 
   const [paneWidths, setPaneWidths] = useState(readPaneWidths);
   const [briefOpen, setBriefOpen] = useState(false);
@@ -217,6 +266,15 @@ export default function ReaderPage() {
   const handleOpenFile = useCallback(
     async (file: File) => {
       setPdfState({ status: 'loading', phase: 'opening' });
+      // A brief belongs to the document it was grounded in: drop it together
+      // with any jump and pulse state as soon as another PDF is chosen.
+      briefRunRef.current += 1;
+      savedJumpRef.current = null;
+      setBriefState({ status: 'empty' });
+      setActiveClaimId(null);
+      setRegeneratingSectionId(null);
+      setPulseKey(0);
+      setAnnouncement('');
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
         // pdf.js may transfer the buffer to its worker while opening; keep a
@@ -229,6 +287,8 @@ export default function ReaderPage() {
         let extraction: ExtractionResult | null = null;
         let extractionError: string | null = null;
         let sections: SectionNode[] = [];
+        let docIndex: DocIndex | null = null;
+        let briefSections: BriefPromptSection[] = [];
 
         try {
           const pdfjs = await loadPdfJsHandle();
@@ -243,6 +303,8 @@ export default function ReaderPage() {
             norm: index.norm,
             segments: index.segments,
           });
+          docIndex = index;
+          briefSections = buildPromptSections(extraction.docText, sections);
         } catch (error) {
           extractionError = messageOf(error);
         }
@@ -254,6 +316,8 @@ export default function ReaderPage() {
           extraction,
           extractionError,
           sections,
+          docIndex,
+          briefSections,
         });
         setPdfEpoch((epoch) => epoch + 1);
         setPdfPage(1);
@@ -301,6 +365,162 @@ export default function ReaderPage() {
     const items = pdfState.extraction.layout.items.length;
     return `${pages} pages · ${items} items · ${pdfState.sections.length} sections detected`;
   }, [pdfState]);
+
+  /* ----------------------------------------------------- brief generation */
+
+  const briefClaims = useMemo(() => {
+    if (briefState.status !== 'ready') return [];
+    return briefState.result.brief.sections.flatMap((section) => section.claims);
+  }, [briefState]);
+
+  const briefPaneState = useMemo<BriefPaneState>(() => {
+    if (briefState.status !== 'empty') return briefState;
+    const ready = pdfState.status === 'ready' ? pdfState : null;
+    return {
+      status: 'empty',
+      disabledReason: generateDisabledReason({
+        hasPdf: ready !== null,
+        hasExtraction: ready !== null && ready.docIndex !== null,
+        sectionCount: ready?.briefSections.length ?? 0,
+      }),
+    };
+  }, [briefState, pdfState]);
+
+  /** First quote of the active claim; the shipped jump simplification. */
+  const activeAnchor = useMemo(() => {
+    if (briefState.status !== 'ready' || activeClaimId === null) return null;
+    const [first] = anchorsForClaim(briefState.result.anchors, activeClaimId);
+    return first ?? null;
+  }, [activeClaimId, briefState]);
+
+  const highlightAnchor = useMemo(() => {
+    if (activeAnchor === null || activeAnchor.rects.length === 0) return null;
+    return { rects: activeAnchor.rects };
+  }, [activeAnchor]);
+
+  const handleGenerateBrief = useCallback(async () => {
+    if (pdfState.status !== 'ready' || pdfState.docIndex === null) return;
+    const { docIndex, fileName, briefSections } = pdfState;
+
+    const run = briefRunRef.current + 1;
+    briefRunRef.current = run;
+    savedJumpRef.current = null;
+    setActiveClaimId(null);
+    setBriefState({ status: 'generating', phase: 'prompt' });
+
+    const result = await generateGroundedBrief({
+      sourceId: sourceId ?? fileName,
+      source: { title: fileName },
+      docIndex,
+      sections: briefSections,
+      provider: briefProvider,
+      onPhase: (phase) => {
+        if (briefRunRef.current === run) setBriefState({ status: 'generating', phase });
+      },
+    });
+
+    if (briefRunRef.current !== run) return;
+    if (result.status === 'failed') {
+      setBriefState({ status: 'failed', error: result.error });
+      return;
+    }
+
+    setBriefState({ status: 'ready', result });
+    setActiveClaimId(result.brief.sections[0]?.claims[0]?.id ?? null);
+  }, [briefProvider, pdfState, sourceId]);
+
+  const handleRegenerateSection = useCallback(
+    async (sectionId: string) => {
+      if (briefState.status !== 'ready') return;
+      if (pdfState.status !== 'ready' || pdfState.docIndex === null) return;
+      const section = pdfState.briefSections.find((candidate) => candidate.id === sectionId);
+      if (section === undefined) return;
+
+      const { docIndex, fileName } = pdfState;
+      const existing = briefState.result;
+      const run = briefRunRef.current + 1;
+      briefRunRef.current = run;
+      setRegeneratingSectionId(sectionId);
+
+      const result = await regenerateBriefSection({
+        existing,
+        section,
+        docIndex,
+        provider: briefProvider,
+        sourceId: sourceId ?? fileName,
+        source: { title: fileName },
+      });
+
+      if (briefRunRef.current !== run) return;
+      setRegeneratingSectionId(null);
+
+      if (result.status === 'failed') {
+        setBriefState({ status: 'failed', error: result.error });
+        return;
+      }
+
+      setBriefState({ status: 'ready', result });
+      const claimIds = new Set(
+        result.brief.sections.flatMap((next) => next.claims.map((claim) => claim.id)),
+      );
+      setActiveClaimId((previous) =>
+        previous !== null && claimIds.has(previous)
+          ? previous
+          : (result.brief.sections[0]?.claims[0]?.id ?? null),
+      );
+    },
+    [briefProvider, briefState, pdfState, sourceId],
+  );
+
+  /**
+   * Claim click: highlight it, centre its first quote and pulse the rects.
+   * The previous offset is saved so Esc can undo the jump.
+   */
+  const handleClaimActivate = useCallback(
+    (claimId: string) => {
+      setActiveClaimId(claimId);
+      if (briefState.status !== 'ready') return;
+
+      const index = briefClaims.findIndex((claim) => claim.id === claimId);
+      if (index === -1) return;
+
+      const viewer = viewerRef.current;
+      if (viewer === null) return;
+
+      const [anchor] = anchorsForClaim(briefState.result.anchors, claimId);
+      const rect = anchor?.rects[0];
+      if (anchor === undefined || anchor.page === null || rect === undefined) {
+        savedJumpRef.current = null;
+        setAnnouncement(announcementFor(index, { page: null }));
+        return;
+      }
+
+      const metrics = viewer.getJumpMetrics(anchor.page);
+      savedJumpRef.current = { scrollTop: viewer.getScrollTop(), claimId };
+      viewer.setScrollTop(
+        jumpScrollTarget({
+          rectTopOnPage: rect.y,
+          pageTop: metrics.pageTop,
+          scale: metrics.scale,
+          viewportHeight: metrics.viewportHeight,
+        }),
+      );
+      setPulseKey((key) => key + 1);
+      setAnnouncement(announcementFor(index, { page: anchor.page }));
+    },
+    [briefClaims, briefState],
+  );
+
+  /** Esc after a jump: back to the old offset and focus on the claim row. */
+  const restoreJump = useCallback((): boolean => {
+    const saved = savedJumpRef.current;
+    if (saved === null) return false;
+    savedJumpRef.current = null;
+    viewerRef.current?.setScrollTop(saved.scrollTop);
+    document.querySelector<HTMLElement>(`[data-claim-id="${saved.claimId}"]`)?.focus();
+    setAnnouncement('Returned to your previous reading position.');
+    return true;
+  }, []);
 
   /* -------------------------------------------------------- reading status */
 
@@ -483,10 +703,16 @@ export default function ReaderPage() {
         return;
       }
 
-      if (event.key === 'Escape' && briefOpen) {
-        event.preventDefault();
-        setBriefOpen(false);
-        return;
+      if (event.key === 'Escape') {
+        if (restoreJump()) {
+          event.preventDefault();
+          return;
+        }
+        if (briefOpen) {
+          event.preventDefault();
+          setBriefOpen(false);
+          return;
+        }
       }
 
       if (pdfState.status === 'ready') return;
@@ -524,7 +750,7 @@ export default function ReaderPage() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeId, briefOpen, entries, pdfState.status]);
+  }, [activeId, briefOpen, entries, pdfState.status, restoreJump]);
 
   const handleDocumentKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -571,6 +797,10 @@ export default function ReaderPage() {
         >
           Brief
         </button>
+      </div>
+
+      <div className="sr-only" role="status" aria-live="polite">
+        {announcement}
       </div>
 
       <div className="reader__body" style={readerStyle}>
@@ -726,7 +956,51 @@ export default function ReaderPage() {
                     ))}
                   </div>
                 </div>
+
+                <div className="brief-empty">
+                  <h2 className="reader-empty-brief__title">No brief for this demo</h2>
+                  <p className="grounding__hint">
+                    The stub page keeps its offline demo brief. Open a PDF to generate a grounded
+                    brief from its detected sections.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    disabled
+                    title={STUB_GENERATE_REASON ?? undefined}
+                  >
+                    Generate brief
+                  </button>
+                  <p className="field__hint">{STUB_GENERATE_REASON}</p>
+                </div>
               </div>
+            </>
+          ) : pdfState.status === 'ready' ? (
+            <>
+              <div className="brief-status">
+                <div className="brief-status__row">
+                  <ReadingStatusChip status={readingStatus} onChange={handleManualStatus} />
+                  <span className="brief__count">
+                    {pdfState.extraction?.layout.pageCount ?? pdfState.doc.numPages} pages ·{' '}
+                    {pdfState.sections.length} sections
+                  </span>
+                </div>
+                {pdfState.extractionError !== null ? (
+                  <p className="reader-pane-state--error field__hint brief-status__error">
+                    Text extraction failed: {pdfState.extractionError}
+                  </p>
+                ) : null}
+              </div>
+
+              <BriefPane
+                state={briefPaneState}
+                modelLabel="mock · document mode"
+                activeClaimId={activeClaimId}
+                regeneratingSectionId={regeneratingSectionId}
+                onGenerate={() => void handleGenerateBrief()}
+                onClaimActivate={handleClaimActivate}
+                onRegenerateSection={(sectionId) => void handleRegenerateSection(sectionId)}
+              />
             </>
           ) : (
             <>
@@ -736,8 +1010,8 @@ export default function ReaderPage() {
                   <ReadingStatusChip status={readingStatus} onChange={handleManualStatus} />
                 </div>
                 <p className="tldr">
-                  {pdfState.status === 'ready'
-                    ? 'No brief yet. Extraction is complete; brief generation lands with M2-08.'
+                  {pdfState.status === 'error'
+                    ? 'The document could not be opened. Choose another file to try again.'
                     : 'Preparing the document for reading.'}
                 </p>
               </div>
@@ -761,54 +1035,6 @@ export default function ReaderPage() {
                     </p>
                   </div>
                 ) : null}
-
-                {pdfState.status === 'ready' ? (
-                  <>
-                    <div className="extract-stats">
-                      <div className="extract-stat">
-                        <span className="extract-stat__value mono">
-                          {pdfState.extraction?.layout.pageCount ?? pdfState.doc.numPages}
-                        </span>
-                        <span className="extract-stat__label">pages</span>
-                      </div>
-                      <div className="extract-stat">
-                        <span className="extract-stat__value mono">
-                          {pdfState.extraction?.layout.items.length ?? '—'}
-                        </span>
-                        <span className="extract-stat__label">text items</span>
-                      </div>
-                      <div className="extract-stat">
-                        <span className="extract-stat__value mono">{pdfState.sections.length}</span>
-                        <span className="extract-stat__label">sections</span>
-                      </div>
-                    </div>
-
-                    {pdfState.extractionError !== null ? (
-                      <p className="reader-pane-state--error field__hint">
-                        Text extraction failed: {pdfState.extractionError}
-                      </p>
-                    ) : null}
-
-                    <div className="reader-empty-brief">
-                      <h2 className="reader-empty-brief__title">No brief yet</h2>
-                      <p className="grounding__hint">
-                        The PDF is rendered and its text extracted. Brief generation arrives with
-                        task M2-08; until then the document pane is the whole reading surface.
-                      </p>
-                      <button
-                        type="button"
-                        className="btn btn--primary"
-                        disabled
-                        title="Brief generation arrives with task M2-08"
-                      >
-                        Generate brief
-                      </button>
-                      <p className="field__hint">
-                        Disabled: the brief pipeline (M2-08) is not implemented yet.
-                      </p>
-                    </div>
-                  </>
-                ) : null}
               </div>
             </>
           )}
@@ -831,6 +1057,8 @@ export default function ReaderPage() {
               ref={viewerRef}
               doc={pdfState.doc}
               pageSizes={pageSizes}
+              anchor={highlightAnchor}
+              pulseKey={pulseKey > 0 ? pulseKey : undefined}
               initialPage={initialPage}
               memoryKey={`researchSpace.reader.scroll.${sourceId ?? pdfState.fileName}`}
               status={statusText}
