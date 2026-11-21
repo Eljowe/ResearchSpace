@@ -8,6 +8,7 @@ pub mod commands;
 pub mod db;
 pub mod error;
 pub mod ingest;
+pub mod metadata;
 pub mod store;
 
 #[cfg(test)]
@@ -30,6 +31,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app::app_info,
             commands::import::import_pdf,
+            commands::metadata::lookup_metadata,
             commands::store::store_write,
             commands::store::store_read,
             commands::store::store_delete,

@@ -3,7 +3,7 @@ name = "researchspace"
 version = "0.1.0"
 description = "Desktop-first reading and sense-making workspace for academic papers."
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.85"
 
 [lib]
 # The binary entry point calls `researchspace_lib::run()`.
@@ -16,6 +16,10 @@ tauri-build = { version = "2.7.6", features = [] }
 [dependencies]
 # `bundled` compiles SQLite with FTS5 and JSON1, so no system SQLite is required.
 rusqlite = { version = "0.43", features = ["bundled"] }
+# Metadata lookup. The default TLS feature is rustls in reqwest 0.13; no
+# native-tls/OpenSSL build is needed on Windows. `blocking` is used from a
+# Tauri blocking-pool task, never from the UI thread.
+reqwest = { version = "0.13", features = ["blocking"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"

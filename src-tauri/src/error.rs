@@ -27,6 +27,9 @@ pub enum ErrorCode {
     /// Anything unexpected; a bug, logged locally.
     #[serde(rename = "E_INTERNAL")]
     Internal,
+    /// A metadata provider failed after retries or returned an unusable body.
+    #[serde(rename = "E_METADATA_UPSTREAM")]
+    MetadataUpstream,
 }
 
 impl ErrorCode {
@@ -36,6 +39,7 @@ impl ErrorCode {
             Self::Io => "E_IO",
             Self::NotFound => "E_NOT_FOUND",
             Self::Internal => "E_INTERNAL",
+            Self::MetadataUpstream => "E_METADATA_UPSTREAM",
         }
     }
 }
@@ -64,6 +68,10 @@ impl CommandError {
 
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::Internal, message)
+    }
+
+    pub fn metadata_upstream(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::MetadataUpstream, message)
     }
 
     fn new(code: ErrorCode, message: impl Into<String>) -> Self {

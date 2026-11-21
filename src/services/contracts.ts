@@ -12,7 +12,13 @@ import { z } from 'zod';
  * Error codes mirror `ErrorCode` in `src-tauri/src/error.rs` and the taxonomy
  * in `docs/ARCHITECTURE.md` section 11.
  */
-export const COMMAND_ERROR_CODES = ['E_VALIDATION', 'E_IO', 'E_NOT_FOUND', 'E_INTERNAL'] as const;
+export const COMMAND_ERROR_CODES = [
+  'E_VALIDATION',
+  'E_IO',
+  'E_NOT_FOUND',
+  'E_INTERNAL',
+  'E_METADATA_UPSTREAM',
+] as const;
 
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number];
 
@@ -91,10 +97,47 @@ export const importResultSchema = z.discriminatedUnion('status', [
 
 export type ImportResult = z.infer<typeof importResultSchema>;
 
+/**
+ * `lookup_metadata` payload; mirrors the `doi`/`arxiv_id` arguments in
+ * `src-tauri/src/commands/metadata.rs`. Exactly one non-empty identifier is
+ * required. Empty strings are treated as absent, as they are in Rust.
+ */
+export const lookupMetadataPayloadSchema = z
+  .object({
+    doi: z.string().optional(),
+    arxivId: z.string().optional(),
+  })
+  .refine(
+    (value) =>
+      Number(value.doi !== undefined && value.doi.trim() !== '') +
+        Number(value.arxivId !== undefined && value.arxivId.trim() !== '') ===
+      1,
+    { message: 'Provide exactly one of doi or arxivId.' },
+  );
+
+export type LookupMetadataPayload = z.infer<typeof lookupMetadataPayloadSchema>;
+
+/**
+ * `lookup_metadata` response; mirrors `MetadataLookup` in
+ * `src-tauri/src/metadata/mod.rs`. `csl` keeps the full CSL-JSON record, with
+ * the three fields every metadata source must supply enforced here.
+ */
+export const lookupMetadataResultSchema = z.object({
+  csl: z.looseObject({
+    id: z.string().min(1),
+    type: z.string().min(1),
+    title: z.string().min(1),
+  }),
+  source: z.enum(['crossref', 'arxiv']),
+});
+
+export type LookupMetadataResult = z.infer<typeof lookupMetadataResultSchema>;
+
 /** Result schemas keyed by command name. Every registered command needs one. */
 export const commandResultSchemas = {
   app_info: appInfoSchema,
   import_pdf: importResultSchema,
+  lookup_metadata: lookupMetadataResultSchema,
   store_write: storeWriteResultSchema,
   store_read: storeReadResultSchema,
   store_delete: storeDeleteResultSchema,

@@ -7,3 +7,6 @@ README.md
 TASKS.md
 AGENTS.md
 package-lock.json
+
+# Recorded metadata fixtures keep the recorder's deterministic layout.
+tests/fixtures/http/*.json

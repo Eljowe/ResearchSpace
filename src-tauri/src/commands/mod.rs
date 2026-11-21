@@ -5,8 +5,10 @@
 
 pub mod app;
 pub mod import;
+pub mod metadata;
 pub mod store;
 
 pub use app::{app_info, AppInfo};
 pub use import::{import_pdf, ImportResult};
+pub use metadata::lookup_metadata;
 pub use store::{store_delete, store_read, store_write, StoredFile};

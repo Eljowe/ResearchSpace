@@ -294,6 +294,7 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_PDF_TIMEOUT` | Extraction > 5 min | 1 | Try again, or split file |
 | `E_METADATA_NOT_FOUND` | No DOI/Crossref/arXiv hit | Yes (later) | Add details manually |
 | `E_METADATA_RATE_LIMIT` | 429 from Crossref/arXiv | Yes, backoff | Automatic |
+| `E_METADATA_UPSTREAM` | Crossref/arXiv fetch failure, retry exhaustion, or unusable body after internal retries (3 attempts, 1 s/2 s); v1 collapses the planned `E_METADATA_NOT_FOUND` and `E_METADATA_RATE_LIMIT` into this code | Yes, internally | Try again later or add details manually |
 | `E_LLM_AUTH` | Missing/invalid key | No | Open provider settings |
 | `E_LLM_RATE_LIMIT` | Provider 429 | Yes, jittered backoff | Automatic |
 | `E_LLM_TIMEOUT` | No response in 120 s | 1 | Try again |
@@ -306,7 +307,7 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_NOT_FOUND` | Command or target does not exist; includes an unknown IPC command in browser mode | No | Check the target; a bug if the command should exist |
 | `E_INTERNAL` | Unparseable payload or invariant break; never exposes content | No | Bug; logged locally |
 
-Each error has `{ code, message, details?, retryable }`. The command layer implemented today emits only `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, and `E_INTERNAL` (`src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
+Each error has `{ code, message, details?, retryable }`. The command layer implemented today emits only `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, `E_INTERNAL`, and `E_METADATA_UPSTREAM` (`src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
 
 ## 12. Disk layout
 
