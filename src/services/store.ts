@@ -205,4 +205,3 @@ export function createTauriByteStore(): ByteStore {
 export function createByteStore(): ByteStore {
   return isTauriRuntime() ? createTauriByteStore() : createBrowserByteStore();
 }
-
