@@ -1,0 +1,20 @@
+[package]
+name = "researchspace"
+version = "0.1.0"
+description = "Desktop-first reading and sense-making workspace for academic papers."
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+# The binary entry point calls `researchspace_lib::run()`.
+name = "researchspace_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.6", features = [] }
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tauri = { version = "2.12.7", features = [] }
+thiserror = "2"

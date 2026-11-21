@@ -1,0 +1,8 @@
+//! Command handlers exposed to the renderer.
+//!
+//! A handler validates its arguments, calls a module below the command layer,
+//! and maps failures to `CommandError`. Long work is enqueued as a job instead.
+
+pub mod app;
+
+pub use app::{app_info, AppInfo};
