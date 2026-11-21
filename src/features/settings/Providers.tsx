@@ -1,0 +1,419 @@
+import { useCallback, useEffect, useState, type JSX } from 'react';
+import { KeyIcon } from '../../components/Icons';
+import { IpcError } from '../../services/contracts';
+import { PROVIDERS } from '../../services/llm/registry';
+import type { ProviderId } from '../../services/llm/provider';
+import { isTauriRuntime } from '../../services/ipc';
+import {
+  deleteKey,
+  getKeyStatus,
+  getLlmSettings,
+  saveKey,
+  saveLlmSettings,
+} from '../../services/settings';
+import type { LlmKeyStatus } from '../../services/contracts';
+
+interface ErrorInfo {
+  code: string;
+  message: string;
+}
+
+function describeError(error: unknown): ErrorInfo {
+  if (error instanceof IpcError) return { code: error.code, message: error.message };
+  if (error instanceof Error) return { code: 'E_INTERNAL', message: error.message };
+  return { code: 'E_INTERNAL', message: 'The request failed for an unknown reason.' };
+}
+
+function ErrorNotice({ error, onRetry }: { error: ErrorInfo; onRetry: () => void }): JSX.Element {
+  return (
+    <div
+      role="alert"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        marginTop: 12,
+        padding: '9px 12px',
+        border: '1px solid color-mix(in srgb, var(--danger) 40%, transparent)',
+        borderRadius: 'var(--radius-md)',
+        background: 'color-mix(in srgb, var(--danger) 10%, transparent)',
+      }}
+    >
+      <p style={{ fontSize: 11.5, lineHeight: 1.45 }}>
+        <strong className="mono">{error.code}</strong> {error.message}
+      </p>
+      <button type="button" className="btn btn--sm" onClick={onRetry}>
+        Retry
+      </button>
+    </div>
+  );
+}
+
+const NO_KEY_STATUS: LlmKeyStatus = { present: false, lastFour: null };
+
+/**
+ * Provider selection, model, budget, and API-key management.
+ *
+ * The screen writes through `services/settings.ts`: SQLite and the OS keychain
+ * in the desktop shell, in-memory fallbacks in a browser. Keys are write-only
+ * from the UI's point of view; status reports presence and the last four
+ * characters only.
+ */
+export default function Providers(): JSX.Element {
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<ErrorInfo | null>(null);
+
+  const [provider, setProvider] = useState<ProviderId>('mock');
+  const [model, setModel] = useState('');
+  const [budget, setBudget] = useState('0');
+
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState<ErrorInfo | null>(null);
+
+  const [keyStatus, setKeyStatus] = useState<LlmKeyStatus>(NO_KEY_STATUS);
+  const [keyInput, setKeyInput] = useState('');
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyNotice, setKeyNotice] = useState<string | null>(null);
+  const [keyError, setKeyError] = useState<ErrorInfo | null>(null);
+
+  const browserMode = !isTauriRuntime();
+  const selected = PROVIDERS.find((metadata) => metadata.id === provider);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const settings = await getLlmSettings();
+      setProvider(settings.provider);
+      setModel(settings.model);
+      setBudget(String(settings.monthlyBudgetUsd));
+      setLoading(false);
+    } catch (error) {
+      setLoadError(describeError(error));
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const refreshKeyStatus = useCallback(async (id: ProviderId) => {
+    setKeyError(null);
+    try {
+      setKeyStatus(await getKeyStatus(id));
+    } catch (error) {
+      setKeyError(describeError(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (loading) return;
+    const metadata = PROVIDERS.find((candidate) => candidate.id === provider);
+    if (metadata === undefined || !metadata.needsKey) {
+      setKeyStatus(NO_KEY_STATUS);
+      setKeyError(null);
+      return;
+    }
+    void refreshKeyStatus(provider);
+  }, [loading, provider, refreshKeyStatus]);
+
+  function selectProvider(id: ProviderId): void {
+    setProvider(id);
+    setSaved(false);
+    setSaveError(null);
+    setKeyInput('');
+    setKeyNotice(null);
+
+    const metadata = PROVIDERS.find((candidate) => candidate.id === id);
+    if (metadata !== undefined && model.trim().length === 0) {
+      setModel(metadata.defaultModel);
+    }
+  }
+
+  async function handleSave(): Promise<void> {
+    const budgetValue = budget.trim().length === 0 ? 0 : Number(budget);
+    if (!Number.isFinite(budgetValue) || budgetValue < 0) {
+      setSaveError({
+        code: 'E_VALIDATION',
+        message: 'Enter a monthly budget of 0 or more.',
+      });
+      setSaved(false);
+      return;
+    }
+
+    setSaving(true);
+    setSaved(false);
+    setSaveError(null);
+    try {
+      const stored = await saveLlmSettings({
+        provider,
+        model: model.trim(),
+        monthlyBudgetUsd: budgetValue,
+      });
+      setProvider(stored.provider);
+      setModel(stored.model);
+      setBudget(String(stored.monthlyBudgetUsd));
+      setSaved(true);
+    } catch (error) {
+      setSaveError(describeError(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleKeySave(): Promise<void> {
+    if (keyInput.length === 0) {
+      setKeyError({ code: 'E_VALIDATION', message: 'Enter an API key first.' });
+      return;
+    }
+
+    setKeyBusy(true);
+    setKeyError(null);
+    setKeyNotice(null);
+    try {
+      const status = await saveKey(provider, keyInput);
+      setKeyStatus(status);
+      setKeyInput('');
+      setKeyNotice(
+        browserMode ? 'Key saved in memory for this session.' : 'Key saved to the OS keychain.',
+      );
+    } catch (error) {
+      setKeyError(describeError(error));
+    } finally {
+      setKeyBusy(false);
+    }
+  }
+
+  async function handleKeyDelete(): Promise<void> {
+    setKeyBusy(true);
+    setKeyError(null);
+    setKeyNotice(null);
+    try {
+      setKeyStatus(await deleteKey(provider));
+      setKeyInput('');
+      setKeyNotice('Key removed.');
+    } catch (error) {
+      setKeyError(describeError(error));
+    } finally {
+      setKeyBusy(false);
+    }
+  }
+
+  const keyStatusText = keyStatus.present
+    ? `Key saved - ends ${keyStatus.lastFour ?? ''}`
+    : 'No key stored for this provider.';
+
+  return (
+    <div className="settings">
+      {loading ? (
+        <section className="card settings__card" aria-busy="true">
+          <p className="key-meta" role="status">
+            Loading settings…
+          </p>
+        </section>
+      ) : null}
+
+      {loadError !== null ? (
+        <section className="card settings__card">
+          <h2 className="settings__card-title">LLM settings</h2>
+          <ErrorNotice error={loadError} onRetry={() => void load()} />
+        </section>
+      ) : null}
+
+      {!loading && loadError === null ? (
+        <>
+          <section className="card settings__card" aria-labelledby="provider-heading">
+            <h2 className="settings__card-title" id="provider-heading">
+              LLM provider
+            </h2>
+            <p className="settings__card-sub">
+              The draft brief is generated by the selected provider. Grounding is checked locally
+              either way.
+            </p>
+
+            <div className="provider-grid" role="radiogroup" aria-label="LLM provider">
+              {PROVIDERS.map((metadata) => {
+                const active = metadata.id === provider;
+                return (
+                  <button
+                    key={metadata.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={
+                      active ? 'provider-option provider-option--active' : 'provider-option'
+                    }
+                    onClick={() => selectProvider(metadata.id)}
+                  >
+                    <span className="provider-option__name">
+                      <span className="provider-option__dot" aria-hidden="true" />
+                      {metadata.label}
+                      {metadata.needsKey ? null : (
+                        <span className="tag" style={{ height: 16, fontSize: 9 }}>
+                          no key
+                        </span>
+                      )}
+                    </span>
+                    <span className="provider-option__note">{metadata.defaultModel}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {selected !== undefined && selected.docsUrl.length > 0 ? (
+              <p className="key-meta">
+                <a href={selected.docsUrl} target="_blank" rel="noreferrer">
+                  {selected.label} API documentation
+                </a>
+              </p>
+            ) : null}
+
+            <div className="form-row" style={{ marginTop: 12, alignItems: 'flex-end', gap: 12 }}>
+              <div className="field" style={{ flex: 1 }}>
+                <label className="field__label" htmlFor="llm-model">
+                  Model
+                </label>
+                <input
+                  id="llm-model"
+                  className="input"
+                  type="text"
+                  value={model}
+                  placeholder={selected?.defaultModel ?? ''}
+                  spellCheck={false}
+                  onChange={(event) => {
+                    setModel(event.target.value);
+                    setSaved(false);
+                  }}
+                />
+                <span className="field__hint">
+                  Empty uses the provider default. Model ids are provider-specific.
+                </span>
+              </div>
+
+              <div className="field" style={{ width: 160 }}>
+                <label className="field__label" htmlFor="llm-budget">
+                  Monthly budget (USD)
+                </label>
+                <input
+                  id="llm-budget"
+                  className="input"
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  inputMode="decimal"
+                  value={budget}
+                  onChange={(event) => {
+                    setBudget(event.target.value);
+                    setSaved(false);
+                  }}
+                />
+                <span className="field__hint">0 means no limit tracked.</span>
+              </div>
+            </div>
+
+            <div className="form-row" style={{ marginTop: 12 }}>
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                onClick={() => void handleSave()}
+                disabled={saving}
+              >
+                {saving ? 'Saving…' : 'Save'}
+              </button>
+              {saved ? (
+                <span className="key-meta" role="status" style={{ marginTop: 0 }}>
+                  Saved
+                </span>
+              ) : null}
+            </div>
+
+            {saveError !== null ? (
+              <ErrorNotice error={saveError} onRetry={() => void handleSave()} />
+            ) : null}
+          </section>
+
+          {selected?.needsKey === true ? (
+            <section className="card settings__card" aria-labelledby="key-heading">
+              <h2 className="settings__card-title" id="key-heading">
+                API key
+              </h2>
+              <p className="settings__card-sub">{keyStatusText}</p>
+
+              <div className="key-row">
+                <span style={{ alignSelf: 'center', color: 'var(--muted-2)' }} aria-hidden="true">
+                  <KeyIcon size={16} />
+                </span>
+                <label className="field__label" htmlFor="provider-key" style={{ display: 'none' }}>
+                  {selected.label} API key
+                </label>
+                <input
+                  id="provider-key"
+                  className="input"
+                  type="password"
+                  value={keyInput}
+                  onChange={(event) => {
+                    setKeyInput(event.target.value);
+                    setKeyNotice(null);
+                  }}
+                  placeholder={`${selected.label} API key`}
+                  aria-label={`${selected.label} API key`}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => void handleKeySave()}
+                  disabled={keyBusy || keyInput.length === 0}
+                >
+                  Save key
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => void handleKeyDelete()}
+                  disabled={keyBusy || !keyStatus.present}
+                >
+                  Delete key
+                </button>
+              </div>
+
+              <p className="key-meta">
+                {browserMode
+                  ? 'Browser mode: keys do not persist in browser mode. They are held in memory for this session only.'
+                  : 'The key is stored in the Windows Credential Manager and is never written to the database or logs.'}
+              </p>
+
+              {keyNotice !== null ? (
+                <p className="key-meta" role="status">
+                  {keyNotice}
+                </p>
+              ) : null}
+              {keyError !== null ? (
+                <ErrorNotice error={keyError} onRetry={() => void refreshKeyStatus(provider)} />
+              ) : null}
+            </section>
+          ) : null}
+        </>
+      ) : null}
+
+      <section className="card settings__card" aria-labelledby="privacy-heading">
+        <h2 className="settings__card-title" id="privacy-heading">
+          Data handling
+        </h2>
+        <div className="privacy">
+          <p className="privacy__title">Source text leaves the machine with a hosted provider</p>
+          <p>
+            Papers stay on this machine. To generate a brief, the text of the selected sections is
+            sent to the chosen provider under its terms. The mock provider makes no network request
+            and never sends source text anywhere.
+          </p>
+          <p>API keys never leave the OS keychain; they are not stored in the database.</p>
+        </div>
+      </section>
+    </div>
+  );
+}

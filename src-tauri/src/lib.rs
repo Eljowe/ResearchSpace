@@ -9,6 +9,7 @@ pub mod db;
 pub mod error;
 pub mod ingest;
 pub mod metadata;
+pub mod secrets;
 pub mod store;
 
 #[cfg(test)]
@@ -32,6 +33,11 @@ pub fn run() {
             commands::app::app_info,
             commands::import::import_pdf,
             commands::metadata::lookup_metadata,
+            commands::secrets::llm_key_set,
+            commands::secrets::llm_key_status,
+            commands::secrets::llm_key_delete,
+            commands::secrets::llm_settings_get,
+            commands::secrets::llm_settings_set,
             commands::sources::update_source_metadata,
             commands::store::store_write,
             commands::store::store_read,

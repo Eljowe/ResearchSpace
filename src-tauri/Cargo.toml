@@ -14,6 +14,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
+# OS keychain access for provider API keys. Windows Credential Manager is the
+# only v1 backend; keys never enter SQLite, settings, logs, or the renderer.
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
 # `bundled` compiles SQLite with FTS5 and JSON1, so no system SQLite is required.
 rusqlite = { version = "0.43", features = ["bundled"] }
 # Metadata lookup. The default TLS feature is rustls in reqwest 0.13; no

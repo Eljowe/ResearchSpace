@@ -1,0 +1,159 @@
+/**
+ * LLM settings and provider-key persistence.
+ *
+ * Desktop: `llm_settings_get`/`llm_settings_set` read and write the three
+ * preference rows in SQLite, and the key commands talk to the OS keychain. A
+ * plain browser has neither, so the fallbacks keep the screen usable:
+ * settings live in memory for the session and keys in a plain in-memory map
+ * (never localStorage, never the database).
+ *
+ * Key status is `{ present, lastFour }` only; the key itself is never returned
+ * by any function here.
+ */
+
+import {
+  IpcError,
+  llmKeyProviderIdSchema,
+  llmKeyProviderPayloadSchema,
+  llmKeySetPayloadSchema,
+  llmSettingsSetPayloadSchema,
+  type LlmKeyStatus,
+  type LlmSettings,
+  type LlmSettingsSetPayload,
+} from './contracts';
+import { invoke, isTauriRuntime } from './ipc';
+import { PROMPT_VERSION } from './llm/prompts';
+import type { ProviderId } from './llm/provider';
+
+/** Defaults for a fresh install; matches `db/settings.rs`. */
+export const DEFAULT_LLM_SETTINGS: Readonly<LlmSettings> = Object.freeze({
+  provider: 'mock',
+  model: '',
+  monthlyBudgetUsd: 0,
+  promptVersion: PROMPT_VERSION,
+});
+
+let browserSettings: LlmSettings = { ...DEFAULT_LLM_SETTINGS };
+const browserKeys = new Map<ProviderId, string>();
+
+/** Resets the browser fallback state; tests call this between cases. */
+export function resetBrowserLlmSettings(): void {
+  browserSettings = { ...DEFAULT_LLM_SETTINGS };
+  browserKeys.clear();
+}
+
+function validationError(
+  message: string,
+  issues: readonly { path: PropertyKey[]; code: string }[],
+): IpcError {
+  return new IpcError({
+    code: 'E_VALIDATION',
+    message,
+    details: {
+      issues: issues.map((issue) => ({ path: issue.path.join('.'), code: issue.code })),
+    },
+  });
+}
+
+function parseOrThrow<T>(
+  result:
+    | { success: true; data: T }
+    | { success: false; error: { issues: readonly { path: PropertyKey[]; code: string }[] } },
+  message: string,
+): T {
+  if (result.success) return result.data;
+  throw validationError(message, result.error.issues);
+}
+
+/** Reads the stored LLM settings. */
+export async function getLlmSettings(): Promise<LlmSettings> {
+  if (isTauriRuntime()) {
+    return invoke<LlmSettings>('llm_settings_get');
+  }
+  return { ...browserSettings };
+}
+
+/**
+ * Validates and saves the LLM settings.
+ *
+ * @throws {IpcError} `E_VALIDATION` before sending, or the command's own error.
+ */
+export async function saveLlmSettings(input: LlmSettingsSetPayload): Promise<LlmSettings> {
+  const payload = parseOrThrow(
+    llmSettingsSetPayloadSchema.safeParse(input),
+    'The settings are not valid.',
+  );
+
+  if (isTauriRuntime()) {
+    return invoke<LlmSettings>('llm_settings_set', payload);
+  }
+
+  browserSettings = { ...payload, promptVersion: PROMPT_VERSION };
+  return { ...browserSettings };
+}
+
+function parseKeyProvider(provider: ProviderId): ProviderId {
+  return parseOrThrow(
+    llmKeyProviderIdSchema.safeParse(provider),
+    'The mock provider has no API key; choose a network provider.',
+  );
+}
+
+function lastFour(key: string): string {
+  return Array.from(key).slice(-4).join('');
+}
+
+function browserKeyStatus(provider: ProviderId): LlmKeyStatus {
+  const key = browserKeys.get(provider);
+  return key === undefined
+    ? { present: false, lastFour: null }
+    : { present: true, lastFour: lastFour(key) };
+}
+
+/** Reports whether a key is stored and its last four characters. */
+export async function getKeyStatus(provider: ProviderId): Promise<LlmKeyStatus> {
+  const validProvider = parseKeyProvider(provider);
+
+  if (isTauriRuntime()) {
+    const payload = { provider: validProvider };
+    return invoke<LlmKeyStatus>('llm_key_status', payload);
+  }
+
+  return browserKeyStatus(validProvider);
+}
+
+/**
+ * Stores a key and returns its presence status.
+ *
+ * @throws {IpcError} `E_VALIDATION` for a non-key provider or an empty key.
+ */
+export async function saveKey(provider: ProviderId, key: string): Promise<LlmKeyStatus> {
+  const validProvider = parseKeyProvider(provider);
+  const payload = parseOrThrow(
+    llmKeySetPayloadSchema.safeParse({ provider: validProvider, key }),
+    'Enter an API key to save.',
+  );
+
+  if (isTauriRuntime()) {
+    return invoke<LlmKeyStatus>('llm_key_set', payload);
+  }
+
+  browserKeys.set(validProvider, payload.key);
+  return browserKeyStatus(validProvider);
+}
+
+/** Removes a stored key; deleting an absent key is a no-op. */
+export async function deleteKey(provider: ProviderId): Promise<LlmKeyStatus> {
+  const validProvider = parseKeyProvider(provider);
+  const payload = parseOrThrow(
+    llmKeyProviderPayloadSchema.safeParse({ provider: validProvider }),
+    'The provider is not valid.',
+  );
+
+  if (isTauriRuntime()) {
+    return invoke<LlmKeyStatus>('llm_key_delete', payload);
+  }
+
+  browserKeys.delete(validProvider);
+  return browserKeyStatus(validProvider);
+}

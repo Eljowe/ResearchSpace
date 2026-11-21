@@ -174,6 +174,79 @@ export const updateSourceMetadataResultSchema = z.object({
 
 export type UpdateSourceMetadataResult = z.infer<typeof updateSourceMetadataResultSchema>;
 
+/**
+ * LLM provider ids accepted in settings; mirrors `PROVIDER_IDS` in
+ * `src-tauri/src/db/settings.rs`.
+ */
+export const LLM_PROVIDER_IDS = ['mock', 'anthropic', 'openai', 'google', 'ollama'] as const;
+
+export const llmProviderIdSchema = z.enum(LLM_PROVIDER_IDS);
+
+export type LlmProviderId = z.infer<typeof llmProviderIdSchema>;
+
+/**
+ * Providers that may own a keychain credential; mirrors `PROVIDER_IDS` in
+ * `src-tauri/src/secrets.rs`. The mock provider has no key.
+ */
+export const KEY_PROVIDER_IDS = ['anthropic', 'openai', 'google', 'ollama'] as const;
+
+export const llmKeyProviderIdSchema = z.enum(KEY_PROVIDER_IDS);
+
+export type LlmKeyProviderId = z.infer<typeof llmKeyProviderIdSchema>;
+
+export const LLM_MODEL_MAX_LENGTH = 200;
+export const LLM_KEY_MAX_LENGTH = 4096;
+
+/** The three user-editable preferences; mirrors `LlmSettingsUpdate` in Rust. */
+export const llmSettingsSetPayloadSchema = z.object({
+  provider: llmProviderIdSchema,
+  /** Empty means "use the provider's default model". */
+  model: z.string().max(LLM_MODEL_MAX_LENGTH),
+  monthlyBudgetUsd: z.number().finite().min(0),
+});
+
+export type LlmSettingsSetPayload = z.infer<typeof llmSettingsSetPayloadSchema>;
+
+/**
+ * `llm_settings_get` / `llm_settings_set` result. `promptVersion` is a
+ * read-only echo of `PROMPT_VERSION`, never a stored preference.
+ */
+export const llmSettingsSchema = llmSettingsSetPayloadSchema.extend({
+  promptVersion: z.string().min(1),
+});
+
+export type LlmSettings = z.infer<typeof llmSettingsSchema>;
+
+/**
+ * Key presence reported by all three key commands. `lastFour` is present
+ * exactly when a key is stored; the key itself never crosses this boundary.
+ */
+export const llmKeyStatusSchema = z
+  .object({
+    present: z.boolean(),
+    lastFour: z.string().min(1).max(4).nullable(),
+  })
+  .refine((status) => status.present === (status.lastFour !== null), {
+    message: 'lastFour is null exactly when no key is stored.',
+  });
+
+export type LlmKeyStatus = z.infer<typeof llmKeyStatusSchema>;
+
+/** `llm_key_set` payload. Mirrors the `provider`/`key` arguments in Rust. */
+export const llmKeySetPayloadSchema = z.object({
+  provider: llmKeyProviderIdSchema,
+  key: z.string().min(1).max(LLM_KEY_MAX_LENGTH),
+});
+
+export type LlmKeySetPayload = z.infer<typeof llmKeySetPayloadSchema>;
+
+/** `llm_key_status` / `llm_key_delete` payload. */
+export const llmKeyProviderPayloadSchema = z.object({
+  provider: llmKeyProviderIdSchema,
+});
+
+export type LlmKeyProviderPayload = z.infer<typeof llmKeyProviderPayloadSchema>;
+
 /** Result schemas keyed by command name. Every registered command needs one. */
 export const commandResultSchemas = {
   app_info: appInfoSchema,
@@ -183,6 +256,11 @@ export const commandResultSchemas = {
   store_write: storeWriteResultSchema,
   store_read: storeReadResultSchema,
   store_delete: storeDeleteResultSchema,
+  llm_key_set: llmKeyStatusSchema,
+  llm_key_status: llmKeyStatusSchema,
+  llm_key_delete: llmKeyStatusSchema,
+  llm_settings_get: llmSettingsSchema,
+  llm_settings_set: llmSettingsSchema,
 } satisfies Record<string, z.ZodType>;
 
 /**

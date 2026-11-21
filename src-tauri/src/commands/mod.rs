@@ -6,11 +6,15 @@
 pub mod app;
 pub mod import;
 pub mod metadata;
+pub mod secrets;
 pub mod sources;
 pub mod store;
 
 pub use app::{app_info, AppInfo};
 pub use import::{import_pdf, ImportResult};
 pub use metadata::lookup_metadata;
+pub use secrets::{
+    llm_key_delete, llm_key_set, llm_key_status, llm_settings_get, llm_settings_set,
+};
 pub use sources::{update_source_metadata, UpdateSourceMetadataResult};
 pub use store::{store_delete, store_read, store_write, StoredFile};
