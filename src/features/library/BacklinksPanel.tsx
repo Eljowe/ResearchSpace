@@ -8,15 +8,14 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { IpcError, type BacklinkRowRecord } from '../../services/contracts';
+import { describeError } from '../../lib/errors';
+import { type BacklinkRowRecord } from '../../services/contracts';
 import { backlinksForSource } from '../../services/noteRefs';
 
 type PanelState = 'loading' | 'ready' | 'failed';
 
 function errorText(caught: unknown): string {
-  if (caught instanceof IpcError) return `${caught.code}: ${caught.message}`;
-  if (caught instanceof Error) return `E_INTERNAL: ${caught.message}`;
-  return 'E_INTERNAL: The backlinks request failed.';
+  return describeError(caught);
 }
 
 export interface BacklinksPanelProps {

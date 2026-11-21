@@ -19,6 +19,7 @@ import {
   restoreBackup,
 } from '../../services/backup';
 import type { BackupInfo, RestoreResult } from '../../services/contracts';
+import { messageFor } from '../../lib/errors';
 import { isTauriRuntime } from '../../services/ipc';
 
 type ListState =
@@ -30,11 +31,6 @@ type Activity = 'create' | 'restore';
 
 type LastResult =
   { kind: 'created'; info: BackupInfo } | { kind: 'restored'; result: RestoreResult };
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error && error.message.length > 0) return error.message;
-  return 'The backup operation failed.';
-}
 
 /** `1.4 MB` style; MySQLite pages and source PDFs are the only content. */
 function formatSize(bytes: number): string {
@@ -72,7 +68,7 @@ export default function Storage(): JSX.Element {
     try {
       setState({ status: 'ready', backups: await listBackups() });
     } catch (failure) {
-      setState({ status: 'failed', message: errorMessage(failure) });
+      setState({ status: 'failed', message: messageFor(failure) });
     }
   }, []);
 
@@ -98,7 +94,7 @@ export default function Storage(): JSX.Element {
       setError(
         failure instanceof BackupNeedsDesktopError
           ? BACKUP_NEEDS_DESKTOP_MESSAGE
-          : errorMessage(failure),
+          : messageFor(failure),
       );
     } finally {
       setActivity(null);
@@ -120,7 +116,7 @@ export default function Storage(): JSX.Element {
       setError(
         failure instanceof BackupNeedsDesktopError
           ? BACKUP_NEEDS_DESKTOP_MESSAGE
-          : errorMessage(failure),
+          : messageFor(failure),
       );
     } finally {
       setActivity(null);

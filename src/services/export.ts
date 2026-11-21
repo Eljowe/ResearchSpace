@@ -16,6 +16,7 @@
  */
 
 import type { Note, Source } from '../lib/db/types';
+import { errorLike, errorMessage } from '../lib/errors';
 import { exportNote, noteSlug, type NoteExportSource } from '../lib/export/note';
 import {
   buildExport,
@@ -24,7 +25,6 @@ import {
   type ExportFormat,
   type ExportScope,
 } from '../features/export/exportModel';
-import { IpcError } from './contracts';
 import { createBrowserFileStore } from './store';
 
 export interface ExportRequest {
@@ -66,22 +66,11 @@ export class ExportError extends Error {
   }
 }
 
-function errorCode(caught: unknown): string {
-  if (caught instanceof ExportError) return caught.code;
-  if (caught instanceof IpcError) return caught.code;
-  return 'E_IO';
-}
-
-function errorMessage(caught: unknown): string {
-  if (caught instanceof Error) return caught.message;
-  return 'The export could not be written.';
-}
-
 /** Exposed so the dialog can render a failure strip without instanceof chains. */
 export function describeExportError(caught: unknown): { code: string; message: string } {
-  return { code: errorCode(caught), message: errorMessage(caught) };
+  const error = errorLike(caught);
+  return { code: error.code, message: errorMessage(error) };
 }
-
 /**
  * Build and save one export.
  *

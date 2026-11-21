@@ -25,7 +25,7 @@ import {
   upstreamError,
   type FetchLike,
 } from './http';
-import { LlmProviderError } from './registry';
+import { LlmProviderError } from './errors';
 import type {
   ChatMessage,
   ChatRequest,

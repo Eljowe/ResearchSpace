@@ -7,7 +7,8 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react';
-import { IpcError, type CollectionRecord } from '../../services/contracts';
+import { describeError } from '../../lib/errors';
+import { type CollectionRecord } from '../../services/contracts';
 import {
   createCollection,
   deleteCollection,
@@ -40,8 +41,7 @@ export interface CollectionsProps {
 type LoadState = 'loading' | 'ready' | 'failed';
 
 function errorMessage(error: unknown): string {
-  if (error instanceof IpcError) return `${error.code}: ${error.message}`;
-  return error instanceof Error ? error.message : 'The collections could not be loaded.';
+  return describeError(error);
 }
 
 /**

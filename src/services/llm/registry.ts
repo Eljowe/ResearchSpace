@@ -1,8 +1,12 @@
 import { createAnthropicProvider } from './anthropic';
+import { LlmProviderError } from './errors';
 import { createGoogleProvider } from './google';
 import { createMockProvider } from './mock';
 import { createOpenAiCompatibleProvider } from './openai-compatible';
 import type { LlmProvider, ProviderId } from './provider';
+
+/** Re-exported here so every existing call site keeps its `registry` import. */
+export { LlmProviderError, type LlmErrorCode } from './errors';
 
 export interface ProviderOption {
   id: ProviderId;
@@ -138,28 +142,6 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
     docsUrl: 'https://ollama.com',
   },
 ];
-
-/** LLM failures use the taxonomy in `docs/ARCHITECTURE.md` section 11. */
-export type LlmErrorCode =
-  | 'E_LLM_AUTH'
-  | 'E_LLM_RATE_LIMIT'
-  | 'E_LLM_TIMEOUT'
-  | 'E_LLM_SCHEMA'
-  | 'E_LLM_CONTEXT'
-  /** A reachable endpoint answered with something unusable (shape, status, network). */
-  | 'E_LLM_UPSTREAM'
-  /** Not a provider failure: an inconsistent settings value. */
-  | 'E_VALIDATION';
-
-export class LlmProviderError extends Error {
-  readonly code: LlmErrorCode;
-
-  constructor(code: LlmErrorCode, message: string) {
-    super(message);
-    this.name = 'LlmProviderError';
-    this.code = code;
-  }
-}
 
 /** The settings fields `activeProvider` needs. */
 export interface ProviderSelection {

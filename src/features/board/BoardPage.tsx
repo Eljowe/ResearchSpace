@@ -38,6 +38,7 @@ export default function BoardPage() {
   const [previewGroupBox, setPreviewGroupBox] = useState<Record<string, BoardNodeBox>>({});
   const [openEdgeId, setOpenEdgeId] = useState<string | null>(null);
   const [canvasSize, setCanvasSize] = useState<BoardCanvasSize>({ width: 0, height: 0 });
+  const [confirmEmpty, setConfirmEmpty] = useState(false);
   const instanceRef = useRef<ReactFlowInstance<BoardFlowNode, BoardFlowEdge> | null>(null);
 
   const sources = useMemo(() => repository.listSources(), []);
@@ -204,9 +205,39 @@ export default function BoardPage() {
         <div className="board__error" role="alert">
           <h2 className="board__error-title">The board could not be loaded</h2>
           <p className="board__error-text">{layout.error}</p>
-          <button type="button" className="btn" onClick={layout.retry}>
-            Try again
-          </button>
+          <div className="form-row">
+            <button type="button" className="btn" onClick={layout.retry}>
+              Try again
+            </button>
+            {confirmEmpty ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => {
+                    layout.clearBoard();
+                    setConfirmEmpty(false);
+                  }}
+                >
+                  Start empty
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => setConfirmEmpty(false)}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn" onClick={() => setConfirmEmpty(true)}>
+                Start with an empty board
+              </button>
+            )}
+          </div>
+          {confirmEmpty ? (
+            <p className="board__error-text">This deletes every saved card and relation.</p>
+          ) : null}
         </div>
       ) : (
         <div className="board__canvas">

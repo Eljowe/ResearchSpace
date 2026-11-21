@@ -68,8 +68,3 @@ export type SplashView = { kind: 'booting'; phase: BootPhase } | { kind: 'failed
 export function splashView(phase: BootPhase, failureCode: string | null): SplashView {
   return failureCode === null ? { kind: 'booting', phase } : { kind: 'failed', code: failureCode };
 }
-
-/** One line for the failure state. */
-export function failureText(code: string): string {
-  return `Startup failed · ${code}`;
-}

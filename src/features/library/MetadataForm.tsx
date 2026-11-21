@@ -1,8 +1,8 @@
 import { useId, useState, type FormEvent } from 'react';
 import type { CslItem } from '../../lib/csl/types';
 import { deriveColumns, formatAuthorText, parseAuthorText } from '../../lib/csl/derive';
+import { errorLike, errorMessage } from '../../lib/errors';
 import type { SourceMetadata } from '../../services/contracts';
-import { IpcError } from '../../services/contracts';
 import { updateSourceMetadata } from '../../services/sources';
 
 export interface MetadataFormProps {
@@ -125,10 +125,11 @@ export default function MetadataForm({
       setState({ status: 'saved', source: saved });
       onSaved?.(saved);
     } catch (error) {
+      const failure = errorLike(error);
       setState({
         status: 'failed',
-        code: error instanceof IpcError ? error.code : 'E_INTERNAL',
-        message: error instanceof Error ? error.message : 'The metadata could not be saved.',
+        code: failure.code,
+        message: errorMessage(failure),
       });
     }
   };

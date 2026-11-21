@@ -13,12 +13,12 @@
 
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react';
 import { z } from 'zod';
+import { errorMessage } from '../../lib/errors';
 import { isTauriRuntime } from '../../services/ipc';
 import {
   APP_NAME,
   APP_VERSION,
   BOOT_STEPS,
-  failureText,
   phaseAt,
   splashView,
   statusText,
@@ -90,11 +90,10 @@ export default function SplashPage(): JSX.Element {
       {view.kind === 'failed' ? (
         <>
           <p className="splash__status splash__status--error" role="alert">
-            {failureText(view.code)}
+            {errorMessage({ code: view.code })}
           </p>
           <p className="splash__hint">
-            The library database could not be opened. The developer detail is in the local log;
-            close the app and try again.
+            The developer detail is in the local log; close the app and try again.
           </p>
           <button type="button" className="btn btn--sm" onClick={exit}>
             Exit

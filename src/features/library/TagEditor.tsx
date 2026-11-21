@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from 'react';
-import { IpcError } from '../../services/contracts';
+import { describeError } from '../../lib/errors';
 import { setSourceTags } from '../../services/tags';
 import { TAG_DUPLICATE_MESSAGE, TAG_LIMIT_MESSAGE, addTag, removeTag } from './tagModel';
 
@@ -40,10 +40,7 @@ export default function TagEditor({ sourceId, initialTags, onSaved }: TagEditorP
       setTags(previous);
       setFeedback({
         tone: 'error',
-        message:
-          error instanceof IpcError
-            ? `Tags were not saved (${error.code}): ${error.message}`
-            : 'Tags were not saved.',
+        message: `Tags were not saved. ${describeError(error)}`,
       });
     } finally {
       setSaving(false);

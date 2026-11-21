@@ -8,7 +8,9 @@
  */
 
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { anchorsForClaim, sectionCoverage } from '../../lib/brief/coverage';
+import { errorMessage } from '../../lib/errors';
 import type {
   BriefGenerationPhase,
   BriefPipelineError,
@@ -294,13 +296,25 @@ export function BriefPane({
           </ol>
         ) : null}
 
+        {/*
+          UX section 16 lists "Error code, retry, switch model, regenerate
+          section" for a failed brief. The failed strip carries the code, Retry
+          and Switch model; per-section Regenerate stays on the ready sections'
+          coverage badge, so a brief that failed outright regains its sections
+          through Retry.
+        */}
         {state.status === 'failed' ? (
           <div className="brief-failed" role="alert">
             <p className="reader-pane-state__code mono">{state.error.code}</p>
-            <p>{state.error.message}</p>
-            <button type="button" className="btn btn--primary" onClick={requestGenerate}>
-              Retry
-            </button>
+            <p>{errorMessage(state.error)}</p>
+            <div className="form-row">
+              <button type="button" className="btn btn--primary" onClick={requestGenerate}>
+                Retry
+              </button>
+              <Link className="btn btn--sm" to="/settings">
+                Switch model
+              </Link>
+            </div>
           </div>
         ) : null}
 

@@ -8,7 +8,14 @@
  * failed run keeps the chosen scope so Retry re-runs exactly the same export.
  */
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import type { Note, Source } from '../../lib/db/types';
 import { describeExportError, runExport, type ExportRunResult } from '../../services/export';
 import {
@@ -55,9 +62,39 @@ export function ExportDialog({ sources, notes, selectedIds, onClose }: ExportDia
   const scopeName = `export-scope-${baseId}`;
   const formatName = `export-format-${baseId}`;
 
+  // Focus moves in on open and returns to the trigger on close, like ImportDialog.
   useEffect(() => {
+    const previous = document.activeElement;
     dialogRef.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
   }, []);
+
+  const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Tab') return;
+
+    const root = dialogRef.current;
+    if (root === null) return;
+
+    const focusable = Array.from(
+      root.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((element) => element.offsetParent !== null || element === document.activeElement);
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (first === undefined || last === undefined) return;
+
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -143,6 +180,7 @@ export function ExportDialog({ sources, notes, selectedIds, onClose }: ExportDia
         aria-labelledby={titleId}
         aria-describedby={countId}
         tabIndex={-1}
+        onKeyDown={handleDialogKeyDown}
       >
         <div className="export-dialog__head">
           <div>

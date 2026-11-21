@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { firstHeading, renderMarkdown } from '../../lib/markdown';
+import { describeError } from '../../lib/errors';
 import { IpcError, type NoteRecord, type NoteRefRecord } from '../../services/contracts';
 import {
   describeExportError,
@@ -192,11 +193,7 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
         setRefsError(null);
       } catch (caught) {
         if (seq !== sequence.current) return;
-        setRefsError(
-          caught instanceof IpcError
-            ? `${caught.code}: ${caught.message}`
-            : 'The note references could not be synced.',
-        );
+        setRefsError(describeError(caught));
       }
     },
     [note.id, onSaved, sources],
@@ -268,11 +265,7 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
       .catch((caught: unknown) => {
         if (cancelled) return;
         setRefsLoading(false);
-        setRefsError(
-          caught instanceof IpcError
-            ? `${caught.code}: ${caught.message}`
-            : 'The note references could not be loaded.',
-        );
+        setRefsError(describeError(caught));
       });
 
     return () => {
@@ -353,11 +346,7 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
         setRefsError(null);
       })
       .catch((caught: unknown) => {
-        setRefsError(
-          caught instanceof IpcError
-            ? `${caught.code}: ${caught.message}`
-            : 'The passage reference could not be saved.',
-        );
+        setRefsError(describeError(caught));
       });
   };
 

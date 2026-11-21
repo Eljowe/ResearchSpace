@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BoardEdge, BoardNode, BoardViewport, Repository } from '../../lib/db/types';
+import { messageFor } from '../../lib/errors';
 import { DEFAULT_BOARD_VIEWPORT, normalizeBoardViewport, removeNodeFromBoard } from './boardModel';
 
 export const BOARD_WRITE_DEBOUNCE_MS = 250;
@@ -41,6 +42,8 @@ export interface UseBoardLayoutResult {
   initialViewport: BoardViewport | null;
   viewport: BoardViewport;
   retry(): void;
+  /** Drops every node and edge through the repository and starts from empty. */
+  clearBoard(): void;
   updateNodes(patches: readonly BoardNodePatch[]): void;
   addNode(node: BoardNode): void;
   removeNode(id: string): void;
@@ -60,7 +63,7 @@ interface BoardBoot {
 type BootResult = { ok: true; boot: BoardBoot } | { ok: false; error: string };
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return messageFor(error);
 }
 
 function readBoard(repo: Repository): BootResult {
@@ -303,6 +306,44 @@ export function useBoardLayout(repo: Repository): UseBoardLayoutResult {
     }
   }, []);
 
+  /**
+   * The failed state's "Start with an empty board" action (UX section 16).
+   *
+   * The rows are deleted through the repository seam rather than only dropped
+   * from memory, so the next load really is empty. When the repository is still
+   * failing - the usual reason this screen is in the failed state - the board
+   * starts empty for this session and the write error stays in the banner.
+   */
+  const clearBoard = useCallback((): void => {
+    const store = repoRef.current;
+    const current = layoutRef.current;
+
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+
+    try {
+      const edges = current.edges.length > 0 ? current.edges : store.listBoardEdges();
+      const nodes = current.nodes.length > 0 ? current.nodes : store.listBoardNodes();
+      for (const edge of edges) store.deleteBoardEdge(edge.id);
+      for (const node of nodes) store.deleteBoardNode(node.id);
+    } catch (caught) {
+      setSaveError(errorMessage(caught));
+    }
+
+    dirtyNodes.current.clear();
+    dirtyEdges.current.clear();
+    deletedNodes.current.clear();
+    deletedEdges.current.clear();
+    viewportDirty.current = false;
+
+    layoutRef.current = EMPTY_LAYOUT;
+    setLayout(EMPTY_LAYOUT);
+    setStatus('ready');
+    setError(null);
+  }, []);
+
   return {
     status,
     error,
@@ -312,6 +353,7 @@ export function useBoardLayout(repo: Repository): UseBoardLayoutResult {
     initialViewport,
     viewport,
     retry,
+    clearBoard,
     updateNodes,
     addNode,
     removeNode,

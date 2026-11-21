@@ -14,9 +14,9 @@ import { repository } from '../../db/memory';
 import { metadataComplete } from '../../lib/csl/derive';
 import type { CslItem, CslName } from '../../lib/csl/types';
 import type { Source } from '../../lib/db/types';
+import { describeError } from '../../lib/errors';
 import type { ReadingStatus } from '../../lib/readingStatus';
 import {
-  IpcError,
   type ImportResult,
   type SourceListRow,
   type SourceMetadata,
@@ -162,9 +162,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 function errorText(caught: unknown): string {
-  if (caught instanceof IpcError) return `${caught.code}: ${caught.message}`;
-  if (caught instanceof Error) return `E_INTERNAL: ${caught.message}`;
-  return 'E_INTERNAL: The request failed.';
+  return describeError(caught);
 }
 
 export default function Library() {

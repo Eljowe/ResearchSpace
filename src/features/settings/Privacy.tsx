@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useState, type JSX } from 'react';
+import { messageFor } from '../../lib/errors';
 import type { ProviderId } from '../../services/llm/provider';
 import { getLlmSettings } from '../../services/settings';
 import {
@@ -33,7 +34,7 @@ interface PrivacyNoticeProps {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'The provider settings could not be loaded.';
+  return messageFor(error);
 }
 
 function PrivacyNotice({ settings, ack, onAcknowledge }: PrivacyNoticeProps): JSX.Element {

@@ -10,8 +10,8 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Source } from '../../lib/db/types';
+import { errorLike, errorMessage } from '../../lib/errors';
 import type { DuplicateEntry } from './mergeModel';
-import { IpcError } from '../../services/contracts';
 import { isTauriRuntime } from '../../services/ipc';
 import { linkSourceFile, mergeDuplicate } from '../../services/merge';
 
@@ -33,13 +33,8 @@ export interface DuplicateDialogProps {
 }
 
 function describeFailure(caught: unknown): { code: string; message: string } {
-  if (caught instanceof IpcError) {
-    return { code: caught.code, message: caught.message };
-  }
-  return {
-    code: 'E_INTERNAL',
-    message: caught instanceof Error ? caught.message : 'The request failed.',
-  };
+  const error = errorLike(caught);
+  return { code: error.code, message: errorMessage(error) };
 }
 
 const dialogStyle = {

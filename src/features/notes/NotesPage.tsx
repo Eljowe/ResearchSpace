@@ -5,7 +5,8 @@ import { repository } from '../../db/memory';
 import { citeKey } from '../../lib/csl/citeKey';
 import type { CslItem } from '../../lib/csl/types';
 import type { Source } from '../../lib/db/types';
-import { IpcError, type NoteRecord } from '../../services/contracts';
+import { describeError } from '../../lib/errors';
+import { type NoteRecord } from '../../services/contracts';
 import { createNote, deleteNote, listNotes } from '../../services/notes';
 import { NoteEditor } from './NoteEditor';
 import type { CitationSource } from './citationPickerModel';
@@ -72,9 +73,7 @@ function sortNotes(notes: NoteRecord[]): NoteRecord[] {
 }
 
 function errorText(caught: unknown): string {
-  if (caught instanceof IpcError) return `${caught.code}: ${caught.message}`;
-  if (caught instanceof Error) return `E_INTERNAL: ${caught.message}`;
-  return 'E_INTERNAL: The notes request failed.';
+  return describeError(caught);
 }
 
 export default function Notes() {

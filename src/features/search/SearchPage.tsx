@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { SearchIcon } from '../../components/Icons';
+import { messageFor } from '../../lib/errors';
 import type { SearchHit } from '../../services/contracts';
 import { searchAll } from '../../services/search';
 import { groupSearchResults, splitSnippetMarks } from './searchModel';
@@ -92,7 +93,7 @@ export default function Search() {
         if (cancelled) return;
         setHits([]);
         setState('failed');
-        setError(caught instanceof Error ? caught.message : 'The search request failed.');
+        setError(messageFor(caught));
       });
 
     return () => {
