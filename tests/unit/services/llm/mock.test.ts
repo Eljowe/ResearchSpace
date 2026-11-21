@@ -6,6 +6,7 @@ import { sampleArticleText } from '../../../../src/db/seed';
 import { briefSchema } from '../../../../src/services/llm/provider';
 import { buildMockBrief, createMockProvider } from '../../../../src/services/llm/mock';
 import { getProvider, listInstalledProviders } from '../../../../src/services/llm/registry';
+import { validBrief } from '../../brief/fixtures';
 
 const request = {
   sourceId: 'src-001',
@@ -61,6 +62,43 @@ describe('mock provider', () => {
 
     expect(reply).toContain('[mock]');
     expect(reply).toContain('summarise this');
+  });
+
+  it('completes with a schema-valid fixture brief', async () => {
+    const provider = createMockProvider({
+      usage: { inputTokens: 7, outputTokens: 3 },
+    });
+
+    const result = await provider.complete({
+      model: 'mock',
+      system: 'system',
+      user: '## id: s1\n0-10\nSome section text.',
+      maxOutputTokens: 100,
+      temperature: 0,
+    });
+
+    expect(result.usage).toEqual({ inputTokens: 7, outputTokens: 3 });
+    expect(result.finishReason).toBe('stop');
+    const parsed = briefSchema.parse(JSON.parse(result.text) as unknown);
+    expect(parsed.sections[0]?.sectionId).toBe('s1');
+    expect(parsed.sections[0]?.claims[0]?.quotes.length).toBe(1);
+  });
+
+  it('invalid-once mode returns malformed JSON first, then a valid brief', async () => {
+    const provider = createMockProvider({ mode: 'invalid-once', brief: validBrief() });
+    const request = {
+      model: 'mock',
+      system: 'system',
+      user: '## id: s1\n0-10\nSome section text.',
+      maxOutputTokens: 100,
+      temperature: 0,
+    };
+
+    const first = await provider.complete(request);
+    expect(() => JSON.parse(first.text)).toThrow();
+
+    const second = await provider.complete(request);
+    expect(briefSchema.safeParse(JSON.parse(second.text) as unknown).success).toBe(true);
   });
 });
 

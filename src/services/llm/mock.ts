@@ -1,5 +1,14 @@
 import { splitSentences, truncateWords } from '../../lib/text/sentences';
-import type { Brief, Claim, ClaimKind, LlmProvider, SummariseRequest } from './provider';
+import type {
+  Brief,
+  Claim,
+  ClaimKind,
+  CompletionRequest,
+  CompletionResult,
+  LlmProvider,
+  SummariseRequest,
+  TokenUsage,
+} from './provider';
 
 /**
  * Deterministic offline provider. It performs no inference: claims are
@@ -86,7 +95,71 @@ export function buildMockBrief(request: SummariseRequest): Brief {
   };
 }
 
-export function createMockProvider(): LlmProvider {
+export type MockCompletionMode = 'valid' | 'invalid-once';
+
+export interface MockProviderOptions {
+  /**
+   * `valid` (default) always answers with a schema-valid fixture brief.
+   * `invalid-once` answers the first completion with malformed JSON, then
+   * behaves like `valid`; it exists to exercise the validation retry.
+   */
+  mode?: MockCompletionMode;
+  /** Overrides the fixture brief returned by `complete`. */
+  brief?: Brief;
+  /** Usage reported on every completion; defaults to zeros. */
+  usage?: TokenUsage;
+}
+
+const DEFAULT_MOCK_USAGE: TokenUsage = { inputTokens: 0, outputTokens: 0 };
+
+const FIXTURE_QUOTE = 'The mock provider returns a deterministic offline brief fixture.';
+
+/** Section ids rendered into the prompt as `## id: <sectionId>`. */
+function promptSectionIds(prompt: string): string[] {
+  const ids: string[] = [];
+  for (const match of prompt.matchAll(/^## id: (\S+)\s*$/gm)) {
+    const id = match[1];
+    if (id !== undefined && id.length > 0) ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * A deterministic, schema-valid fixture brief for the supplied prompt. The
+ * quote is synthetic and only meant to exercise validation and plumbing; it is
+ * not presented as a real quote by any shipped screen.
+ */
+export function buildMockCompletionBrief(prompt: string): Brief {
+  const sectionIds = promptSectionIds(prompt);
+  const sectionId = sectionIds[0] ?? 's1';
+
+  return {
+    tldr: 'Deterministic offline fixture: the mock provider performs no model inference.',
+    sections: [
+      {
+        sectionId,
+        summary: 'Fixture summary generated without a model call.',
+        claims: [
+          {
+            id: 'c1',
+            text: FIXTURE_QUOTE.replace(/[.!?]+$/, ''),
+            kind: 'claim',
+            quotes: [{ text: FIXTURE_QUOTE }],
+          },
+        ],
+      },
+    ],
+    terms: [
+      { term: 'mock provider', definition: 'Deterministic offline fixture; no model is called.' },
+    ],
+    openQuestions: ['How would a real provider phrase this summary?'],
+  };
+}
+
+export function createMockProvider(options: MockProviderOptions = {}): LlmProvider {
+  const usage = options.usage ?? DEFAULT_MOCK_USAGE;
+  let calls = 0;
+
   return {
     id: 'mock',
     label: 'Mock (offline fixtures)',
@@ -100,6 +173,18 @@ export function createMockProvider(): LlmProvider {
         `[mock] Offline fixture response. You said: “${asked}”. ` +
         'This build ships no network provider, so no source text leaves the machine.'
       );
+    },
+    async complete(request: CompletionRequest): Promise<CompletionResult> {
+      calls += 1;
+      if (options.mode === 'invalid-once' && calls === 1) {
+        return {
+          text: '{"tldr": "This fixture is deliberately invalid JSON',
+          usage,
+          finishReason: 'stop',
+        };
+      }
+      const brief = options.brief ?? buildMockCompletionBrief(request.user);
+      return { text: JSON.stringify(brief), usage, finishReason: 'stop' };
     },
   };
 }
