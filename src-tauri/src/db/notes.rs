@@ -97,7 +97,14 @@ pub fn get_note(connection: &Connection, id: &str) -> Result<Option<NoteRow>, Db
 }
 
 /// Inserts a note with a fresh UUIDv7 id and one timestamp for both columns.
-pub fn create_note(connection: &Connection, title: &str, body: &str) -> Result<NoteRow, DbError> {
+/// A `project_id` files the note under that project; `None` leaves it unfiled,
+/// visible under every project.
+pub fn create_note(
+    connection: &Connection,
+    title: &str,
+    body: &str,
+    project_id: Option<&str>,
+) -> Result<NoteRow, DbError> {
     let id = Uuid::now_v7().to_string();
     let timestamp: String =
         connection.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |row| {
@@ -105,12 +112,13 @@ pub fn create_note(connection: &Connection, title: &str, body: &str) -> Result<N
         })?;
 
     connection.execute(
-        "INSERT INTO notes (id, title, body_md, created_at, updated_at)
-         VALUES (:id, :title, :body_md, :created_at, :updated_at)",
+        "INSERT INTO notes (id, title, body_md, project_id, created_at, updated_at)
+         VALUES (:id, :title, :body_md, :project_id, :created_at, :updated_at)",
         named_params! {
             ":id": id,
             ":title": title,
             ":body_md": body,
+            ":project_id": project_id,
             ":created_at": timestamp,
             ":updated_at": timestamp,
         },
@@ -200,7 +208,7 @@ mod tests {
     }
 
     fn create(db: &Db, title: &str, body: &str) -> NoteRow {
-        db.with_connection(|connection| create_note(connection, title, body))
+        db.with_connection(|connection| create_note(connection, title, body, None))
             .expect("the insert should succeed")
     }
 
@@ -383,6 +391,38 @@ mod tests {
             "a cleared note appears under every project"
         );
         assert_eq!(list_scoped(&db, Some("prj-1")).len(), 2);
+    }
+
+    #[test]
+    fn creates_a_note_under_a_project_and_scopes_it() {
+        let (_temp, db) = open("notes-create-project");
+        db.with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO projects (id, name) VALUES ('prj-1', 'Thesis')",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("the project row should insert");
+
+        let shared = create(&db, "Shared", "visible everywhere");
+        let thesis = db
+            .with_connection(|connection| create_note(connection, "Thesis", "draft", Some("prj-1")))
+            .expect("the insert should succeed");
+
+        let mut expected = vec![shared.id.clone(), thesis.id.clone()];
+        expected.sort();
+        assert_eq!(
+            sorted_ids(&list_scoped(&db, Some("prj-1"))),
+            expected,
+            "a filed note appears under its own project"
+        );
+        assert_eq!(
+            sorted_ids(&list_scoped(&db, Some("prj-2"))),
+            vec![shared.id.clone()],
+            "and not under another"
+        );
+        assert_eq!(list(&db).len(), 2, "an absent scope shows every note");
     }
 
     #[test]

@@ -35,6 +35,11 @@ export interface Note {
   tags: string[];
   /** ISO-8601 UTC. */
   updatedAt: string;
+  /**
+   * Project scope when the note is filed under one. Absent or null means
+   * "visible in every project"; mirrors the nullable `notes.project_id`.
+   */
+  projectId?: string | null;
 }
 
 export interface Annotation {
@@ -109,6 +114,11 @@ export interface BoardNode {
   title?: string;
   /** Body of a free-text node. */
   body?: string;
+  /**
+   * Project scope when the node was created inside one. Absent or null means
+   * "visible in every project"; mirrors the nullable `board_nodes.project_id`.
+   */
+  projectId?: string | null;
 }
 
 export interface BoardEdge {

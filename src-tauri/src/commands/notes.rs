@@ -107,19 +107,25 @@ pub fn notes_get(db: State<'_, Db>, id: String) -> Result<NoteResult, CommandErr
 }
 
 /// Creates a note. An omitted title or body starts empty, as a new note should.
+/// A `project_id` files it under that project; omitted leaves it unfiled.
 #[tauri::command]
 pub fn notes_create(
     db: State<'_, Db>,
     title: Option<String>,
     body: Option<String>,
+    project_id: Option<String>,
 ) -> Result<NoteResult, CommandError> {
     let title = title.unwrap_or_default();
     let body = body.unwrap_or_default();
+    let project_id = project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     validate_title(&title)?;
     validate_body(&body)?;
 
     let note = db
-        .with_connection(|connection| notes::create_note(connection, &title, &body))
+        .with_connection(|connection| notes::create_note(connection, &title, &body, project_id))
         .map_err(database_error)?;
 
     Ok(NoteResult { note })

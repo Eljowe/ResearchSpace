@@ -158,3 +158,53 @@ export async function deleteKey(provider: ProviderId): Promise<LlmKeyStatus> {
   browserKeys.delete(validProvider);
   return browserKeyStatus(validProvider);
 }
+
+/* --------------------------------------------------------- project settings */
+
+/**
+ * Settings key for the active project (UX section 3.1). The `settings` table is
+ * key/value, but its only typed command today is `llm_settings_get/set`, so the
+ * active project rides the same renderer-side settings store as the theme:
+ * `localStorage` in the webview (and browser), a module value where storage is
+ * unavailable. The key is the documented `projects.activeId`.
+ */
+export const PROJECT_ACTIVE_ID_KEY = 'projects.activeId';
+
+let browserActiveProjectId: string | null = null;
+
+/** Resets the in-memory fallback; tests call this between cases. */
+export function resetBrowserActiveProject(): void {
+  browserActiveProjectId = null;
+  try {
+    window.localStorage.removeItem(PROJECT_ACTIVE_ID_KEY);
+  } catch {
+    // No storage in this environment; the module value is already cleared.
+  }
+}
+
+function readStoredActiveProject(): string | null {
+  try {
+    const stored = window.localStorage.getItem(PROJECT_ACTIVE_ID_KEY);
+    return stored !== null && stored.trim().length > 0 ? stored : null;
+  } catch {
+    return browserActiveProjectId;
+  }
+}
+
+/** Reads the persisted active project id; null means "All projects". */
+export function readActiveProject(): string | null {
+  return readStoredActiveProject();
+}
+
+/** Persists the active project id; null is "All projects". */
+export function writeActiveProject(id: string | null): void {
+  const value = id !== null && id.trim().length > 0 ? id : null;
+  browserActiveProjectId = value;
+
+  try {
+    if (value === null) window.localStorage.removeItem(PROJECT_ACTIVE_ID_KEY);
+    else window.localStorage.setItem(PROJECT_ACTIVE_ID_KEY, value);
+  } catch {
+    // Storage is optional; the module value keeps the session consistent.
+  }
+}

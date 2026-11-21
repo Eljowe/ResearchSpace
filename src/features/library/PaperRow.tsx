@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { canTransition, READING_STATUSES, type ReadingStatus } from '../../lib/readingStatus';
+import { AddToProjectButton } from '../projects/AddToProject';
 import { LIBRARY_ROW_HEIGHT, type LibraryRow } from './libraryModel';
 
 const STATUS_LABELS: Record<ReadingStatus, string> = {
@@ -121,17 +122,20 @@ export default function PaperRow({ row, selected, onSelect }: PaperRowProps) {
         </div>
       </td>
       <td style={{ paddingTop: 8, paddingBottom: 8 }}>
-        <button
-          type="button"
-          className="btn btn--sm"
-          aria-pressed={selected}
-          onClick={(event) => {
-            event.stopPropagation();
-            onSelect(row.id);
-          }}
-        >
-          {selected ? 'Editing' : 'Edit metadata'}
-        </button>
+        <div className="form-row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+          <button
+            type="button"
+            className="btn btn--sm"
+            aria-pressed={selected}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelect(row.id);
+            }}
+          >
+            {selected ? 'Editing' : 'Edit metadata'}
+          </button>
+          <AddToProjectButton sourceId={row.id} label={`Add ${row.title} to a project`} compact />
+        </div>
       </td>
     </tr>
   );

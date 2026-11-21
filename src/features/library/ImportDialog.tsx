@@ -36,7 +36,10 @@ import {
 } from './importQueueModel';
 import { isTauriRuntime } from '../../services/ipc';
 import { createImportQueue, type ImportQueue } from '../../services/importQueue';
+import { addProjectSource } from '../../services/projects';
 import type { PickedFile } from '../../services/store';
+import { visibleProjects } from '../projects/ProjectSwitcher';
+import { refreshProjects, useProjects } from '../projects/projectStore';
 
 export interface ImportDialogProps {
   /** Absolute paths dropped on the Library page before the dialog opened. */
@@ -49,6 +52,8 @@ export interface ImportDialogProps {
   onDuplicate?: (sourceId: string) => void;
   /** Opens the reader for an `imported` row. */
   onOpen?: (sourceId: string) => void;
+  /** Target project preselected in the picker; null means "All projects". */
+  defaultProjectId?: string | null;
   onClose: () => void;
 }
 
@@ -190,9 +195,15 @@ export default function ImportDialog({
   onFinished,
   onDuplicate,
   onOpen,
+  defaultProjectId = null,
   onClose,
 }: ImportDialogProps) {
   const isDesktop = isTauriRuntime();
+  const projects = useProjects();
+  const projectOptions = visibleProjects(projects);
+  const [targetProjectId, setTargetProjectId] = useState(defaultProjectId ?? '');
+  const targetProjectRef = useRef(defaultProjectId);
+  targetProjectRef.current = targetProjectId === '' ? null : targetProjectId;
   const baseId = useId();
   const titleId = `import-title-${baseId}`;
   const pathId = `import-paths-${baseId}`;
@@ -205,8 +216,17 @@ export default function ImportDialog({
   const initialPathsRef = useRef<readonly string[]>(initialPaths ?? []);
 
   // The dialog outlives a render; the callback ref keeps the latest handler.
-  const finishedRef = useRef(onFinished);
-  finishedRef.current = onFinished;
+  // Membership is filed after the page has accepted the import, so a browser
+  // placeholder source exists by the time the project store reads it.
+  const finishedRef = useRef<(job: ImportJob) => void>(() => undefined);
+  finishedRef.current = (job) => {
+    onFinished?.(job);
+    const projectId = targetProjectRef.current;
+    if (projectId === null || job.sourceId === undefined) return;
+    void addProjectSource(projectId, job.sourceId)
+      .then(() => refreshProjects())
+      .catch(() => undefined);
+  };
 
   const [queue] = useState<ImportQueue>(() =>
     createImportQueue({ onFinished: (job) => finishedRef.current?.(job) }),
@@ -414,6 +434,29 @@ export default function ImportDialog({
           >
             URL
           </button>
+        </div>
+
+        <div className="field">
+          <label className="field__label" htmlFor={`${baseId}-project`}>
+            Import into
+          </label>
+          <select
+            id={`${baseId}-project`}
+            className="input"
+            value={targetProjectId}
+            onChange={(event) => setTargetProjectId(event.target.value)}
+          >
+            <option value="">All projects (no project membership)</option>
+            {projectOptions.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+                {project.archivedAt === null ? '' : ' (archived)'}
+              </option>
+            ))}
+          </select>
+          <p className="field__hint" style={{ margin: 0 }}>
+            New files become members of the chosen project; “All projects” imports without one.
+          </p>
         </div>
 
         {tab === 'files' ? (

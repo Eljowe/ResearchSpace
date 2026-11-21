@@ -23,6 +23,7 @@ import {
   collectionItemsListPayloadSchema,
   collectionMovePayloadSchema,
   collectionRenamePayloadSchema,
+  collectionsListPayloadSchema,
   type CollectionCreatePayload,
   type CollectionDeleteResult,
   type CollectionMembership,
@@ -42,6 +43,7 @@ interface BrowserCollection {
   parentId: string | null;
   ord: number;
   createdAt: string;
+  projectId: string | null;
 }
 
 /**
@@ -180,13 +182,27 @@ function requireBrowserCollection(id: string): BrowserCollection {
   return collection;
 }
 
-/** Lists every collection with its membership count. */
-export async function listCollections(): Promise<CollectionRecord[]> {
+/** Lists every collection with its membership count. `projectId` scopes the
+ * tree: unfiled collections appear under every project, and a set project adds
+ * only the collections filed under it. */
+export async function listCollections(projectId?: string): Promise<CollectionRecord[]> {
+  const input: Record<string, unknown> = {};
+  if (projectId !== undefined) input.projectId = projectId;
+  const payload = parse(collectionsListPayloadSchema, input, 'The collections query is not valid.');
+
   if (!isTauriRuntime()) {
-    return [...browserCollections.values()].map(toRecord).sort(compareCollections);
+    return [...browserCollections.values()]
+      .filter(
+        (collection) =>
+          payload.projectId === undefined ||
+          collection.projectId === null ||
+          collection.projectId === payload.projectId,
+      )
+      .map(toRecord)
+      .sort(compareCollections);
   }
 
-  const result = await invoke<CollectionsListResult>('collections_list');
+  const result = await invoke<CollectionsListResult>('collections_list', payload);
   return result.collections;
 }
 
@@ -221,6 +237,7 @@ export async function createCollection(input: CollectionCreatePayload): Promise<
     parentId: payload.parentId,
     ord: nextOrd(payload.parentId),
     createdAt: new Date().toISOString(),
+    projectId: payload.projectId ?? null,
   };
   browserCollections.set(collection.id, collection);
   browserMembers.set(collection.id, []);

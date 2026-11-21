@@ -26,6 +26,8 @@ export interface BoardAddInputs {
   notes: readonly Note[];
   viewport: BoardViewport;
   canvas: BoardCanvasSize;
+  /** Active project stamped on new nodes; null/absent leaves them unfiled. */
+  projectId?: string | null;
   addNode(node: BoardNode): void;
   /** Centre an existing node after a deduplicated add. */
   focusNode(node: BoardNode): void;
@@ -46,7 +48,7 @@ function newestNote(notes: readonly Note[]): Note | undefined {
 }
 
 export function useBoardAdd(inputs: BoardAddInputs): BoardAdd {
-  const { nodes, sources, notes, viewport, canvas, addNode, focusNode } = inputs;
+  const { nodes, sources, notes, viewport, canvas, projectId, addNode, focusNode } = inputs;
 
   const canAdd = useCallback(
     (kind: BoardNodeKind): boolean => {
@@ -63,7 +65,13 @@ export function useBoardAdd(inputs: BoardAddInputs): BoardAdd {
 
       const position = viewportCenterPosition(viewport, canvas, NODE_SIZES[kind]);
       const id = newBoardId(kind);
-      const input: NewBoardNode = { id, kind, x: position.x, y: position.y };
+      const input: NewBoardNode = {
+        id,
+        kind,
+        x: position.x,
+        y: position.y,
+        ...(projectId === null || projectId === undefined ? {} : { projectId }),
+      };
 
       if (kind === 'paper') {
         const source = newestSource(sources);
@@ -91,7 +99,7 @@ export function useBoardAdd(inputs: BoardAddInputs): BoardAdd {
       }
       addNode(plan.node);
     },
-    [addNode, canAdd, canvas, focusNode, nodes, notes, sources, viewport],
+    [addNode, canAdd, canvas, focusNode, nodes, notes, projectId, sources, viewport],
   );
 
   return useMemo(() => ({ add, canAdd }), [add, canAdd]);

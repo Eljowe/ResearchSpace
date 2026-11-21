@@ -29,6 +29,9 @@ import {
   type ListSourcesQuery,
 } from '../../services/sources';
 import { ExportDialog } from '../export/ExportDialog';
+import { AddFromLibrary, AddToProjectButton } from '../projects/AddToProject';
+import { ProjectSelect } from '../projects/ProjectSwitcher';
+import { activeProjectOf, useProjects } from '../projects/projectStore';
 import { BacklinksPanel } from './BacklinksPanel';
 import Collections, { type CollectionFilter } from './Collections';
 import { DuplicateDialog } from './DuplicateDialog';
@@ -168,6 +171,9 @@ function errorText(caught: unknown): string {
 export default function Library() {
   const navigate = useNavigate();
   const isDesktop = isTauriRuntime();
+  const projects = useProjects();
+  const activeProject = activeProjectOf(projects);
+  const activeProjectId = projects.activeId;
   const [sources, setSources] = useState<Source[]>(() => repository.listSources());
   const [statusFilter, setStatusFilter] = useState<FilterId>('all');
   const [doi, setDoi] = useState('');
@@ -247,8 +253,13 @@ export default function Library() {
     [sources, mergedAway],
   );
 
+  const scopedSources = useMemo(() => {
+    if (activeProjectId === null || projects.activeMembers === null) return liveSources;
+    return liveSources.filter((source) => projects.activeMembers?.has(source.id) === true);
+  }, [liveSources, activeProjectId, projects.activeMembers]);
+
   const browserRows = useMemo(() => {
-    const rows = buildLibraryRows(liveSources, {
+    const rows = buildLibraryRows(scopedSources, {
       readTags: tagsFor,
       readReadingStatus: statusFor,
     });
@@ -263,7 +274,7 @@ export default function Library() {
       order,
     );
   }, [
-    liveSources,
+    scopedSources,
     tagsFor,
     statusFor,
     statusFilter,
@@ -283,6 +294,7 @@ export default function Library() {
     if (statusFilter !== 'all') query.readingStatus = statusFilter;
     if (collectionFilter.collectionId !== null) query.collectionId = collectionFilter.collectionId;
     if (tagFilter !== null) query.tag = tagFilter;
+    if (activeProjectId !== null) query.projectId = activeProjectId;
 
     listSources(query)
       .then((rows) => {
@@ -313,6 +325,7 @@ export default function Library() {
     sources,
     tagOverlay,
     readingOverlay,
+    activeProjectId,
   ]);
 
   useEffect(() => {
@@ -627,7 +640,8 @@ export default function Library() {
           <p className="eyebrow">Library</p>
           <h1 className="page__title">Sources</h1>
           <p className="page__sub">
-            {displayRows.length} shown · {liveSources.length} in this session · all data is local
+            {displayRows.length} shown · {scopedSources.length} in this session · all data is local
+            {activeProject === undefined ? '' : ` · ${activeProject.name}`}
           </p>
         </div>
         <div className="page__actions">
@@ -736,8 +750,12 @@ export default function Library() {
 
         <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <div className="card" style={{ flex: '0 1 230px', minWidth: 200, padding: 12 }}>
+            <div style={{ marginBottom: 12 }}>
+              <ProjectSelect />
+            </div>
             <Collections
-              totalSources={liveSources.length}
+              totalSources={scopedSources.length}
+              projectId={activeProjectId}
               onFilterChange={handleCollectionFilter}
             />
           </div>
@@ -791,7 +809,26 @@ export default function Library() {
                 <div className="empty">Loading papers…</div>
               ) : null}
               {listState !== 'loading' && displayRows.length === 0 ? (
-                <div className="empty">No sources match this filter yet.</div>
+                activeProject !== undefined && activeProject.sourceCount === 0 ? (
+                  <div className="empty" role="status">
+                    <p>This project has no papers yet - import or add from the library.</p>
+                    <div
+                      className="form-row"
+                      style={{ justifyContent: 'center', gap: 8, marginTop: 8 }}
+                    >
+                      <button type="button" className="btn btn--sm" onClick={() => openImport()}>
+                        Import
+                      </button>
+                      <AddFromLibrary
+                        projectId={activeProject.id}
+                        projectName={activeProject.name}
+                        onAdded={() => setReloadToken((token) => token + 1)}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="empty">No sources match this filter yet.</div>
+                )
               ) : null}
             </div>
           </div>
@@ -866,6 +903,17 @@ export default function Library() {
                 </div>
 
                 <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+                  <p className="field__label">Projects</p>
+                  <AddToProjectButton
+                    key={`projects-${selected.id}`}
+                    sourceId={selected.id}
+                    label={`Add ${selected.title} to a project`}
+                    showCount
+                    onAdded={() => setReloadToken((token) => token + 1)}
+                  />
+                </div>
+
+                <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
                   <BacklinksPanel key={`backlinks-${selected.id}`} sourceId={selected.id} />
                 </div>
               </div>
@@ -887,6 +935,7 @@ export default function Library() {
         <ImportDialog
           initialPaths={droppedPaths}
           initialFiles={droppedFiles}
+          defaultProjectId={activeProjectId}
           onFinished={handleImportFinished}
           onDuplicate={(sourceId) => setDuplicate({ kind: 'same-hash', sourceId })}
           onOpen={(sourceId) => {

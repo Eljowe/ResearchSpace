@@ -544,10 +544,11 @@ export const notesGetResultSchema = z.object({ note: noteSchema });
 
 export type NotesGetResult = z.infer<typeof notesGetResultSchema>;
 
-/** `notes_create` payload; omitted fields start empty. */
+/** `notes_create` payload; omitted fields start empty. `projectId` files the new note. */
 export const notesCreatePayloadSchema = z.object({
   title: z.string().max(NOTE_TITLE_MAX_LENGTH).optional(),
   body: z.string().max(NOTE_BODY_MAX_LENGTH).optional(),
+  projectId: z.string().trim().min(1).optional(),
 });
 
 export type NotesCreatePayload = z.infer<typeof notesCreatePayloadSchema>;
@@ -923,6 +924,7 @@ export type CollectionsListPayload = z.infer<typeof collectionsListPayloadSchema
 export const collectionCreatePayloadSchema = z.object({
   name: collectionNameSchema,
   parentId: z.string().min(1).nullable(),
+  projectId: z.string().trim().min(1).optional(),
 });
 
 export type CollectionCreatePayload = z.infer<typeof collectionCreatePayloadSchema>;

@@ -113,6 +113,31 @@ export function isPlaceholderNode(node: BoardNode, refExists: boolean): boolean 
   return (node.kind === 'paper' || node.kind === 'note') && !refExists;
 }
 
+/**
+ * Board scope is a filter, not a copy: unfiled nodes (`projectId` absent/null)
+ * are visible under every project, and a set project shows only its own nodes.
+ * `null` means "All projects".
+ */
+export function filterBoardNodesByProject(
+  nodes: readonly BoardNode[],
+  projectId: string | null,
+): BoardNode[] {
+  if (projectId === null) return [...nodes];
+  return nodes.filter(
+    (node) =>
+      node.projectId === undefined || node.projectId === null || node.projectId === projectId,
+  );
+}
+
+/** Relations survive only while both endpoints are visible. */
+export function filterBoardEdgesForNodes(
+  edges: readonly BoardEdge[],
+  nodes: readonly BoardNode[],
+): BoardEdge[] {
+  const ids = new Set(nodes.map((node) => node.id));
+  return edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to));
+}
+
 export interface NewBoardNode {
   id: string;
   kind: BoardNodeKind;
@@ -125,6 +150,7 @@ export interface NewBoardNode {
   parent?: string;
   title?: string;
   body?: string;
+  projectId?: string | null;
 }
 
 export function nextZ(nodes: readonly BoardNode[]): number {
@@ -151,6 +177,7 @@ function buildBoardNode(input: NewBoardNode, z: number): BoardNode {
   if (input.parent !== undefined) node.parent = input.parent;
   if (input.title !== undefined) node.title = input.title;
   if (input.body !== undefined) node.body = input.body;
+  if (input.projectId !== undefined) node.projectId = input.projectId;
   return node;
 }
 

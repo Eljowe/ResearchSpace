@@ -13,6 +13,7 @@ import {
 } from '../components/Icons';
 import { AppRoutes } from './router';
 import SplashPage from '../features/splash/SplashPage';
+import { ProjectChip } from '../features/projects/ProjectSwitcher';
 import { announceAppReady } from '../services/appReady';
 
 type Theme = 'dark' | 'light';
@@ -151,6 +152,7 @@ function Shell() {
           </form>
 
           <div className="topbar__right">
+            <ProjectChip />
             <span className="topbar__status" title="No network calls are made in this build">
               <span className="dot" aria-hidden="true" />
               Offline · Mock provider

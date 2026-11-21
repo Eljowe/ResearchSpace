@@ -70,16 +70,22 @@ pub fn collections_list(
     Ok(CollectionsListResult { collections })
 }
 
-/// Creates a collection under `parent_id`, or at the root when it is null.
+/// Creates a collection under `parent_id`, or at the root when it is null. A
+/// `project_id` files it under that project; omitted leaves it unfiled.
 #[tauri::command]
 pub fn collections_create(
     db: State<'_, Db>,
     name: String,
     parent_id: Option<String>,
+    project_id: Option<String>,
 ) -> Result<CollectionResult, CommandError> {
     if let Some(parent) = parent_id.as_deref() {
         validate_id(parent, "parentId")?;
     }
+    let project_id = project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
 
     let outcome = db
         .with_connection(|connection| {
@@ -87,6 +93,7 @@ pub fn collections_create(
                 connection,
                 parent_id.as_deref(),
                 &name,
+                project_id,
             ))
         })
         .map_err(database_error)?;

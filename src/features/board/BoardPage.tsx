@@ -16,6 +16,8 @@ import { BoardCanvas } from './BoardCanvas';
 import type { BoardGraphRefs } from './boardGraph';
 import {
   canConnect,
+  filterBoardEdgesForNodes,
+  filterBoardNodesByProject,
   isNudgeKey,
   moveGroupBy,
   nudgePosition,
@@ -32,9 +34,12 @@ import {
 } from './boardUi';
 import { useBoardLayout } from './useBoardLayout';
 import { useOpenNode } from './useOpenNode';
+import { useProjects } from '../projects/projectStore';
 
 export default function BoardPage() {
   const layout = useBoardLayout(repository);
+  const projects = useProjects();
+  const activeProjectId = projects.activeId;
   const [previewGroupBox, setPreviewGroupBox] = useState<Record<string, BoardNodeBox>>({});
   const [openEdgeId, setOpenEdgeId] = useState<string | null>(null);
   const [canvasSize, setCanvasSize] = useState<BoardCanvasSize>({ width: 0, height: 0 });
@@ -55,6 +60,18 @@ export default function BoardPage() {
 
   const { nodes, edges } = layout;
   const updateNodes = layout.updateNodes;
+
+  // Scope is a filter, not a copy: unfiled nodes are visible everywhere, and an
+  // edge survives only while both of its endpoints are visible.
+  const visibleNodes = useMemo(
+    () => filterBoardNodesByProject(nodes, activeProjectId),
+    [nodes, activeProjectId],
+  );
+
+  const visibleEdges = useMemo(
+    () => filterBoardEdgesForNodes(edges, visibleNodes),
+    [edges, visibleNodes],
+  );
 
   /** Writes only the nodes whose identity changed in a reordered copy. */
   const commitMoved = useCallback(
@@ -136,11 +153,12 @@ export default function BoardPage() {
   }, []);
 
   const add = useBoardAdd({
-    nodes,
+    nodes: visibleNodes,
     sources,
     notes,
     viewport: layout.viewport,
     canvas: canvasSize,
+    projectId: activeProjectId,
     addNode: layout.addNode,
     focusNode,
   });
@@ -165,7 +183,7 @@ export default function BoardPage() {
     void instanceRef.current?.fitView({ padding: 0.24, maxZoom: 1, duration: 250 });
   };
 
-  const isEmpty = layout.nodes.length === 0;
+  const isEmpty = visibleNodes.length === 0;
 
   return (
     <div className="board">
@@ -179,7 +197,7 @@ export default function BoardPage() {
         </div>
         <div className="page__actions">
           <AddNodeMenu
-            nodes={nodes}
+            nodes={visibleNodes}
             sources={sources}
             notes={notes}
             canAdd={add.canAdd}
@@ -243,8 +261,8 @@ export default function BoardPage() {
         <div className="board__canvas">
           <BoardActionsContext.Provider value={actions}>
             <BoardCanvas
-              nodes={nodes}
-              edges={edges}
+              nodes={visibleNodes}
+              edges={visibleEdges}
               viewport={layout.viewport}
               initialViewport={layout.initialViewport}
               previewGroupBox={previewGroupBox}

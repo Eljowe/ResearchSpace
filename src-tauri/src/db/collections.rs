@@ -281,10 +281,13 @@ fn is_descendant(
 }
 
 /// Creates a collection under `parent_id` (or at the root) and returns it.
+/// `project_id` files the new root/child under a project; `None` leaves it
+/// unfiled, visible under every project.
 pub fn create_collection(
     connection: &Connection,
     parent_id: Option<&str>,
     name: &str,
+    project_id: Option<&str>,
 ) -> Result<CollectionRow, CollectionError> {
     let name = validate_collection_name(name)?;
     let transaction = connection.unchecked_transaction()?;
@@ -299,14 +302,15 @@ pub fn create_collection(
     let created_at = now(&transaction)?;
 
     transaction.execute(
-        "INSERT INTO collections (id, name, parent_id, ord, created_at)
-         VALUES (:id, :name, :parent_id, :ord, :created_at)",
+        "INSERT INTO collections (id, name, parent_id, ord, created_at, project_id)
+         VALUES (:id, :name, :parent_id, :ord, :created_at, :project_id)",
         named_params! {
             ":id": id,
             ":name": name,
             ":parent_id": parent_id,
             ":ord": ord,
             ":created_at": created_at,
+            ":project_id": project_id,
         },
     )?;
 
@@ -555,7 +559,7 @@ mod tests {
     }
 
     fn create(db: &Db, parent: Option<&str>, name: &str) -> Result<CollectionRow, CollectionError> {
-        db.with_connection(|connection| Ok(create_collection(connection, parent, name)))
+        db.with_connection(|connection| Ok(create_collection(connection, parent, name, None)))
             .expect("the connection should be available")
     }
 
@@ -977,6 +981,46 @@ mod tests {
         let unknown = list_scoped(&db, Some("missing"));
         assert_eq!(unknown.len(), 1);
         assert_eq!(unknown[0].id, shared.id);
+    }
+
+    #[test]
+    fn creates_a_collection_under_a_project_and_scopes_it() {
+        let (_temp, db) = open("collections-create-project");
+        db.with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO projects (id, name) VALUES ('prj-1', 'Thesis')",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("the project row should insert");
+
+        let shared = create(&db, None, "Shared").expect("the unfiled collection");
+        let thesis = db
+            .with_connection(|connection| {
+                Ok(create_collection(
+                    connection,
+                    None,
+                    "Chapter 1",
+                    Some("prj-1"),
+                ))
+            })
+            .expect("the connection should be available")
+            .expect("the filed collection should be created");
+
+        let thesis_ids = list_scoped(&db, Some("prj-1"))
+            .into_iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>();
+        let mut expected = vec![shared.id.clone(), thesis.id.clone()];
+        expected.sort();
+        let mut actual = thesis_ids;
+        actual.sort();
+        assert_eq!(
+            actual, expected,
+            "the filed collection lists in its project"
+        );
+        assert_eq!(list(&db).len(), 2, "an absent scope shows every collection");
     }
 
     #[test]

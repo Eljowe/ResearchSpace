@@ -8,6 +8,7 @@ import type { Source } from '../../lib/db/types';
 import { describeError } from '../../lib/errors';
 import { type NoteRecord } from '../../services/contracts';
 import { createNote, deleteNote, listNotes } from '../../services/notes';
+import { activeProjectOf, useProjects } from '../projects/projectStore';
 import { NoteEditor } from './NoteEditor';
 import type { CitationSource } from './citationPickerModel';
 import './notes.css';
@@ -79,6 +80,9 @@ function errorText(caught: unknown): string {
 export default function Notes() {
   const [searchParams] = useSearchParams();
   const noteParam = searchParams.get('note');
+  const projects = useProjects();
+  const project = activeProjectOf(projects);
+  const projectId = projects.activeId ?? undefined;
 
   const [notes, setNotes] = useState<NoteRecord[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -110,7 +114,7 @@ export default function Notes() {
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
     try {
-      const loaded = await listNotes();
+      const loaded = await listNotes(projectId);
       setNotes(loaded);
       setActiveId((current) => {
         if (noteParam !== null && loaded.some((note) => note.id === noteParam)) return noteParam;
@@ -124,7 +128,7 @@ export default function Notes() {
     } finally {
       setLoading(false);
     }
-  }, [noteParam]);
+  }, [noteParam, projectId]);
 
   useEffect(() => {
     void load();
@@ -151,14 +155,14 @@ export default function Notes() {
 
   const create = useCallback(async (): Promise<void> => {
     try {
-      const created = await createNote();
+      const created = await createNote(projectId === undefined ? {} : { projectId });
       setNotes((current) => [created, ...current]);
       setActiveId(created.id);
       setBanner(null);
     } catch (caught) {
       setBanner(errorText(caught));
     }
-  }, []);
+  }, [projectId]);
 
   const handleSaved = useCallback((saved: NoteRecord): void => {
     setNotes((current) => sortNotes(current.map((note) => (note.id === saved.id ? saved : note))));
@@ -233,11 +237,13 @@ export default function Notes() {
           <div>
             <p className="eyebrow">Notes</p>
             <p className="page__sub">
-              {query.trim().length > 0
-                ? `${visibleNotes.length} of ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}`
-                : notes.length === 1
-                  ? '1 note'
-                  : `${notes.length} notes`}
+              {project === undefined
+                ? query.trim().length > 0
+                  ? `${visibleNotes.length} of ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}`
+                  : notes.length === 1
+                    ? '1 note'
+                    : `${notes.length} notes`
+                : `${project.name} · ${notes.length === 1 ? '1 note' : `${notes.length} notes`}`}
             </p>
           </div>
           <button type="button" className="btn btn--sm" onClick={() => void create()}>

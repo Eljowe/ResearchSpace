@@ -18,6 +18,7 @@ import {
   notesCreatePayloadSchema,
   notesDeletePayloadSchema,
   notesGetPayloadSchema,
+  notesListPayloadSchema,
   notesUpdatePayloadSchema,
   type NoteRecord,
   type NotesCreatePayload,
@@ -25,6 +26,7 @@ import {
   type NotesDeleteResult,
   type NotesGetPayload,
   type NotesGetResult,
+  type NotesListPayload,
   type NotesListResult,
   type NotesUpdatePayload,
   type NotesUpdateResult,
@@ -35,6 +37,8 @@ import { invoke, isTauriRuntime } from './ipc';
 export interface CreateNoteInput {
   title?: string;
   body?: string;
+  /** Files the new note under a project; absent leaves it unfiled. */
+  projectId?: string;
 }
 
 /** Update input: the whole editable state, so a retry is idempotent. */
@@ -103,6 +107,7 @@ function createInBrowser(payload: NotesCreatePayload): NoteRecord {
     tags: [],
     updatedAt: new Date().toISOString(),
   };
+  if (payload.projectId !== undefined) note.projectId = payload.projectId;
   repository.saveNote(note);
   return toRecord(note);
 }
@@ -126,13 +131,34 @@ function updateInBrowser(payload: NotesUpdatePayload): NoteRecord {
   return toRecord(note);
 }
 
-/** Lists every live note, most recently updated first. */
-export async function listNotes(): Promise<NoteRecord[]> {
+/**
+ * Lists every live note, most recently updated first. `projectId` scopes the
+ * list: unfiled notes appear under every project, and a set project adds only
+ * the notes filed under it. Absent is the pre-projects behaviour.
+ */
+export async function listNotes(projectId?: string): Promise<NoteRecord[]> {
+  const input: Record<string, unknown> = {};
+  if (projectId !== undefined) input.projectId = projectId;
+  const payload: NotesListPayload = parse(
+    notesListPayloadSchema,
+    input,
+    'The notes query is not valid.',
+  );
+
   if (!isTauriRuntime()) {
-    return repository.listNotes().map(toRecord);
+    return repository
+      .listNotes()
+      .filter(
+        (note) =>
+          payload.projectId === undefined ||
+          note.projectId === undefined ||
+          note.projectId === null ||
+          note.projectId === payload.projectId,
+      )
+      .map(toRecord);
   }
 
-  const result = await invoke<NotesListResult>('notes_list');
+  const result = await invoke<NotesListResult>('notes_list', payload);
   return result.notes;
 }
 

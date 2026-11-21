@@ -34,6 +34,8 @@ export interface CollectionFilter {
 export interface CollectionsProps {
   /** Papers in the library, shown on the "All papers" root. */
   totalSources: number;
+  /** Active project id; scopes the tree and files new collections. */
+  projectId?: string | null;
   /** Called whenever the selection or its membership changes. */
   onFilterChange: (filter: CollectionFilter) => void;
 }
@@ -52,7 +54,11 @@ function errorMessage(error: unknown): string {
  * its papers (a parent includes its sub-collections). Counts come from the
  * backend row and refresh after every write.
  */
-export default function Collections({ totalSources, onFilterChange }: CollectionsProps) {
+export default function Collections({
+  totalSources,
+  projectId = null,
+  onFilterChange,
+}: CollectionsProps) {
   const [collections, setCollections] = useState<CollectionRecord[]>([]);
   const [members, setMembers] = useState<Map<string, readonly string[]>>(new Map());
   const [status, setStatus] = useState<LoadState>('loading');
@@ -83,7 +89,7 @@ export default function Collections({ totalSources, onFilterChange }: Collection
     setStatus('loading');
     setError(null);
     try {
-      const records = await listCollections();
+      const records = await listCollections(projectId ?? undefined);
       setCollections(records);
       setMembers(await readMembers(records));
       setStatus('ready');
@@ -91,7 +97,7 @@ export default function Collections({ totalSources, onFilterChange }: Collection
       setStatus('failed');
       setError(errorMessage(caught));
     }
-  }, [readMembers]);
+  }, [readMembers, projectId]);
 
   useEffect(() => {
     void load();
@@ -99,12 +105,12 @@ export default function Collections({ totalSources, onFilterChange }: Collection
 
   /** Reloads after a write; the record list and the membership map always agree. */
   const refresh = useCallback(async () => {
-    const records = await listCollections();
+    const records = await listCollections(projectId ?? undefined);
     setCollections(records);
     setMembers(await readMembers(records));
     setStatus('ready');
     return records;
-  }, [readMembers]);
+  }, [readMembers, projectId]);
 
   useEffect(() => {
     if (selectedId === null) {
@@ -141,7 +147,11 @@ export default function Collections({ totalSources, onFilterChange }: Collection
     if (name.length === 0 || busy) return;
 
     void run(async () => {
-      const created = await createCollection({ name, parentId: selectedId });
+      const created = await createCollection({
+        name,
+        parentId: selectedId,
+        ...(projectId === null ? {} : { projectId }),
+      });
       setNewName('');
       await refresh();
       setSelectedId(created.id);

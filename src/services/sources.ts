@@ -39,6 +39,7 @@ import {
 import { invoke, isTauriRuntime } from './ipc';
 import { repository } from '../db/memory';
 import { listCollectionMembers } from './collections';
+import { listProjectSources } from './projects';
 import { readBrowserTags } from './tags';
 
 /** The form builds CSL from its fields; validation happens in the service. */
@@ -71,6 +72,8 @@ export interface ListSourcesQuery {
   readingStatus?: ReadingStatus;
   collectionId?: string;
   tag?: string;
+  /** Project scope: member papers only. Absent means every paper. */
+  projectId?: string;
   /** Rows merged away in this session; the desktop query has no such concept. */
   hiddenIds?: ReadonlySet<string>;
 }
@@ -82,6 +85,7 @@ function parseListQuery(query: ListSourcesQuery): SourcesListPayload {
   if (query.readingStatus !== undefined) input.readingStatus = query.readingStatus;
   if (query.collectionId !== undefined) input.collectionId = query.collectionId;
   if (query.tag !== undefined) input.tag = query.tag;
+  if (query.projectId !== undefined) input.projectId = query.projectId;
 
   const parsed = sourcesListPayloadSchema.safeParse(input);
   if (!parsed.success) {
@@ -104,9 +108,13 @@ async function listSourcesInBrowser(
   payload: SourcesListPayload,
   hiddenIds: ReadonlySet<string> | undefined,
 ): Promise<SourceListRow[]> {
+  const projectMembers =
+    payload.projectId === undefined ? null : new Set(await listProjectSources(payload.projectId));
+
   const sources = repository
     .listSources()
-    .filter((source) => hiddenIds === undefined || !hiddenIds.has(source.id));
+    .filter((source) => hiddenIds === undefined || !hiddenIds.has(source.id))
+    .filter((source) => projectMembers === null || projectMembers.has(source.id));
 
   const memberIds =
     payload.collectionId === undefined

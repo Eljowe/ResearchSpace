@@ -4,6 +4,7 @@ import { SearchIcon } from '../../components/Icons';
 import { messageFor } from '../../lib/errors';
 import type { SearchHit } from '../../services/contracts';
 import { searchAll } from '../../services/search';
+import { activeProjectOf, useProjects } from '../projects/projectStore';
 import { groupSearchResults, splitSnippetMarks } from './searchModel';
 
 const SUGGESTIONS = ['routing', 'transformers', 'retrieval', 'attention'];
@@ -43,12 +44,23 @@ function HighlightedSnippet({ snippet }: { snippet: string }) {
 export default function Search() {
   const [params, setParams] = useSearchParams();
   const urlQuery = (params.get('q') ?? '').trim();
+  const projects = useProjects();
+  const activeProject = activeProjectOf(projects);
+  const activeId = projects.activeId;
 
   const [draft, setDraft] = useState(urlQuery);
   const [state, setState] = useState<SearchState>('idle');
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [widen, setWiden] = useState(false);
+
+  // A project switch returns the results header to the scoped view.
+  useEffect(() => {
+    setWiden(false);
+  }, [activeId]);
+
+  const scopeId = widen ? undefined : (activeId ?? undefined);
 
   useEffect(() => {
     setDraft(urlQuery);
@@ -83,7 +95,7 @@ export default function Search() {
     setError(null);
     setHits([]);
 
-    searchAll(urlQuery, 50)
+    searchAll(urlQuery, 50, scopeId)
       .then((results) => {
         if (cancelled) return;
         setHits(results);
@@ -99,7 +111,7 @@ export default function Search() {
     return () => {
       cancelled = true;
     };
-  }, [urlQuery, reloadToken]);
+  }, [urlQuery, reloadToken, scopeId]);
 
   const groups = useMemo(() => groupSearchResults(hits), [hits]);
   const total = hits.length;
@@ -126,6 +138,27 @@ export default function Search() {
               ? 'Titles, authors, venues, full paper text, and note bodies.'
               : `${total} ${total === 1 ? 'result' : 'results'} across papers and notes`}
           </p>
+          {activeId !== null ? (
+            <div
+              className="chip-row"
+              style={{ marginTop: 8 }}
+              role="group"
+              aria-label="Search scope"
+            >
+              <span className="field__hint" style={{ margin: 0 }}>
+                Project: {activeProject?.name ?? 'unknown'}
+              </span>
+              <button
+                type="button"
+                className={widen ? 'chip chip--active' : 'chip'}
+                aria-pressed={widen}
+                onClick={() => setWiden((current) => !current)}
+                title="Widen this query without switching the active project"
+              >
+                All projects
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
 

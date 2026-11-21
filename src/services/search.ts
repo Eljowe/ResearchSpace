@@ -20,6 +20,7 @@ import {
   type SearchResult,
 } from './contracts';
 import { invoke, isTauriRuntime } from './ipc';
+import { readBrowserProjectSources } from './projects';
 
 const DEFAULT_LIMIT = 50;
 
@@ -69,8 +70,17 @@ export function searchInBrowser(payload: SearchAllPayload): SearchHit[] {
 
   const limit = payload.limit ?? DEFAULT_LIMIT;
   const hits: SearchHit[] = [];
+  let projectMembers: ReadonlySet<string> | null = null;
+
+  if (payload.projectId !== undefined) {
+    // An unknown project scopes the search to nothing, as `search_all` does.
+    const members = readBrowserProjectSources(payload.projectId);
+    if (members === undefined) return [];
+    projectMembers = new Set(members);
+  }
 
   for (const source of repository.listSources()) {
+    if (projectMembers !== null && !projectMembers.has(source.id)) continue;
     const haystack = sourceHaystack(source).toLowerCase();
     const titleMatches = countMatches(source.title.toLowerCase(), tokens);
     const totalMatches = countMatches(haystack, tokens);
@@ -89,6 +99,14 @@ export function searchInBrowser(payload: SearchAllPayload): SearchHit[] {
   }
 
   for (const note of repository.listNotes()) {
+    if (
+      payload.projectId !== undefined &&
+      note.projectId !== undefined &&
+      note.projectId !== null &&
+      note.projectId !== payload.projectId
+    ) {
+      continue;
+    }
     const haystack = noteHaystack(note).toLowerCase();
     const titleMatches = countMatches(noteTitle(note).toLowerCase(), tokens);
     const totalMatches = countMatches(haystack, tokens);
@@ -113,14 +131,21 @@ export function searchInBrowser(payload: SearchAllPayload): SearchHit[] {
 }
 
 /**
- * Searches papers and notes.
+ * Searches papers and notes. `projectId` scopes the hits the way `search_all`
+ * does: paper hits must be members, and a note hit is either unfiled or filed
+ * under the same project.
  *
  * @throws {IpcError} `E_VALIDATION` for a malformed payload, or the command's
  * own error when the index cannot be read.
  */
-export async function searchAll(query: string, limit?: number): Promise<SearchHit[]> {
+export async function searchAll(
+  query: string,
+  limit?: number,
+  projectId?: string,
+): Promise<SearchHit[]> {
   const input: Record<string, unknown> = { query };
   if (limit !== undefined) input.limit = limit;
+  if (projectId !== undefined) input.projectId = projectId;
 
   const parsed = searchAllPayloadSchema.safeParse(input);
   if (!parsed.success) {
