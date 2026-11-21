@@ -13,6 +13,7 @@
 import { citeKey } from '../lib/csl/citeKey';
 import { deriveColumns, metadataComplete } from '../lib/csl/derive';
 import type { CslItem } from '../lib/csl/types';
+import { noteRefSourceFor } from '../lib/anchor/noteRef';
 import {
   buildLibraryRows,
   filterLibraryRows,
@@ -24,12 +25,15 @@ import {
 import { canTransition, type ReadingStatus } from '../lib/readingStatus';
 import {
   IpcError,
+  sourcePdfReadPayloadSchema,
   sourceReadingStatusSetPayloadSchema,
   sourcesListPayloadSchema,
   updateSourceMetadataPayloadSchema,
   type SourceListResult,
   type SourceListRow,
   type SourceMetadata,
+  type SourcePdfReadPayload,
+  type SourcePdfReadResult,
   type SourceReadingStatus,
   type SourceReadingStatusResult,
   type SourcesListPayload,
@@ -40,6 +44,7 @@ import { invoke, isTauriRuntime } from './ipc';
 import { repository } from '../db/memory';
 import { listCollectionMembers } from './collections';
 import { listProjectSources } from './projects';
+import { createBrowserByteStore } from './store';
 import { readBrowserTags } from './tags';
 
 /** The form builds CSL from its fields; validation happens in the service. */
@@ -63,6 +68,19 @@ export function resetBrowserReadingStatus(): void {
 /** The browser store's current status for one source, if a write happened. */
 export function readBrowserReadingStatus(sourceId: string): ReadingStatus | undefined {
   return browserReadingStatus.get(sourceId);
+}
+
+/**
+ * The reader's view of one source: display fields plus the real cite key the
+ * note composer writes into a body as `[@citeKey]`.
+ */
+export interface SourceOverview {
+  id: string;
+  title: string;
+  authors: string[];
+  year: number | null;
+  venue: string | null;
+  citeKey: string;
 }
 
 /** Library list query; `hiddenIds` only applies to the browser fallback. */
@@ -156,6 +174,45 @@ export async function listSources(query: ListSourcesQuery = {}): Promise<SourceL
 }
 
 /**
+ * One source with the fields the reader and its notes margin need.
+ *
+ * The desktop shell has no single-source command, so the row comes from
+ * `sources_list`; the browser fallback reads the in-memory repository and
+ * derives the cite key the same way the notes screen does. A missing id returns
+ * null rather than throwing: the reader shows an honest "paper not found"
+ * preview instead of the demo article.
+ */
+export async function getSourceOverview(sourceId: string): Promise<SourceOverview | null> {
+  const id = sourceId.trim();
+  if (id.length === 0) return null;
+
+  if (!isTauriRuntime()) {
+    const source = repository.getSource(id);
+    if (source === undefined) return null;
+    const venue = source.venue.trim();
+    return {
+      id: source.id,
+      title: source.title,
+      authors: [...source.authors],
+      year: source.year,
+      venue: venue.length > 0 ? venue : null,
+      citeKey: noteRefSourceFor(source).citeKey,
+    };
+  }
+
+  const row = (await listSources()).find((candidate) => candidate.id === id);
+  if (row === undefined) return null;
+  return {
+    id: row.id,
+    title: row.title,
+    authors: row.authors.split('; ').filter((part) => part.length > 0),
+    year: row.year,
+    venue: row.container,
+    citeKey: row.citeKey,
+  };
+}
+
+/**
  * Sets one source's reading status, never downgrading.
  *
  * The desktop command returns the stored status, which is the current one when
@@ -209,6 +266,129 @@ export async function setReadingStatus(
     readingStatus: effective,
     updatedAt: new Date().toISOString(),
   };
+}
+
+/** One stored PDF, decoded, with the lowercase SHA-256 recorded at import. */
+export interface SourcePdf {
+  bytes: Uint8Array;
+  sha256: string;
+}
+
+function parseSourcePdfPayload(input: unknown): SourcePdfReadPayload {
+  const parsed = sourcePdfReadPayloadSchema.safeParse(input);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    throw new IpcError({
+      code: 'E_VALIDATION',
+      message: first?.message ?? 'A source id is required.',
+      details: {
+        issues: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          code: issue.code,
+        })),
+      },
+    });
+  }
+  return parsed.data;
+}
+
+function decodeSourcePdf(result: SourcePdfReadResult): SourcePdf {
+  let bytes: Uint8Array;
+  try {
+    bytes = decodeBase64(result.bytesBase64);
+  } catch {
+    throw new IpcError({
+      code: 'E_INTERNAL',
+      message: 'The stored PDF could not be decoded.',
+    });
+  }
+
+  if (bytes.length !== result.bytes) {
+    throw new IpcError({
+      code: 'E_INTERNAL',
+      message: 'The stored PDF does not match its recorded size.',
+    });
+  }
+
+  return { bytes, sha256: result.sha256 };
+}
+
+/**
+ * Reads one source's stored PDF for the reader.
+ *
+ * Desktop: `source_pdf_read` returns the bytes base64-encoded with the hash
+ * recorded at import; the payload is decoded here and its length checked before
+ * pdf.js sees it. Browser: the in-memory byte store is the only place a PDF can
+ * live, so a library paper with no dropped file is an honest `E_NOT_FOUND`.
+ *
+ * @throws {IpcError} `E_VALIDATION` for a blank id, `E_NOT_FOUND` when the
+ * source has no stored PDF, `E_INTERNAL` for an undecodable response.
+ */
+export async function readSourcePdf(sourceId: string): Promise<SourcePdf> {
+  const payload = parseSourcePdfPayload({ sourceId });
+  if (!isTauriRuntime()) {
+    return decodeSourcePdf(await sourcePdfReadFallback(payload));
+  }
+
+  const result = await invoke<SourcePdfReadResult>('source_pdf_read', payload);
+  return decodeSourcePdf(result);
+}
+
+/**
+ * Browser-mode `source_pdf_read` response, also used by `ipcRegistry` so a
+ * direct mock invoke answers exactly like the service. Bytes come from the
+ * in-memory store; nothing here can reach a file on disk.
+ */
+export async function sourcePdfReadFallback(payload: unknown): Promise<SourcePdfReadResult> {
+  const parsed = parseSourcePdfPayload(payload);
+
+  let bytes: Uint8Array;
+  try {
+    bytes = await createBrowserByteStore().read(parsed.sourceId);
+  } catch (error) {
+    if (error instanceof IpcError) throw error;
+    throw new IpcError({
+      code: 'E_NOT_FOUND',
+      message: `No stored PDF for source ${parsed.sourceId}.`,
+    });
+  }
+
+  return {
+    bytesBase64: encodeBase64(bytes),
+    sha256: await sha256Hex(bytes),
+    bytes: bytes.length,
+  };
+}
+
+/**
+ * Portable base64 decode. `atob` is present in browsers and Node 22, while
+ * `Uint8Array.fromBase64` is not available in every supported WebView2.
+ */
+function decodeBase64(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+/** Inverse of `decodeBase64`, chunked so a large PDF never meets a spread limit. */
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkBytes = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkBytes) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkBytes));
+  }
+  return btoa(binary);
+}
+
+/** Lowercase SHA-256 of the bytes, matching `source_files.sha256`. */
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  // Copy into a plain ArrayBuffer-backed view: DOM typings reject the
+  // ArrayBufferLike-backed views that cross the store seam.
+  const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function validate(input: UpdateSourceMetadataInput): UpdateSourceMetadataPayload {

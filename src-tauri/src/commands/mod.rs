@@ -57,8 +57,8 @@ pub use secrets::{
     llm_key_delete, llm_key_set, llm_key_status, llm_settings_get, llm_settings_set,
 };
 pub use sources::{
-    source_reading_status_set, sources_list, update_source_metadata, SourceReadingStatusResult,
-    SourcesListResult, UpdateSourceMetadataResult,
+    source_pdf_read, source_reading_status_set, sources_list, update_source_metadata,
+    SourcePdfResult, SourceReadingStatusResult, SourcesListResult, UpdateSourceMetadataResult,
 };
 pub use store::{store_delete, store_read, store_write, StoredFile};
 pub use tags::source_tags_set;

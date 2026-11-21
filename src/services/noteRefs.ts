@@ -46,6 +46,7 @@ import {
   type PassageRefSavePayload,
 } from './contracts';
 import { invoke, isTauriRuntime } from './ipc';
+import { listSources } from './sources';
 
 /** Saved passage quotes for the browser build, keyed by derived ref id. */
 const browserPassageQuotes = new Map<string, string>();
@@ -290,4 +291,19 @@ export async function backlinksForSource(sourceId: string): Promise<BacklinkRowR
 /** The browser store's sources, exposed for the notes screen's picker list. */
 export function noteRefSourcesForLibrary(): NoteRefSource[] {
   return browserSources();
+}
+
+/**
+ * Every library source as a note-ref source, on both runtimes.
+ *
+ * The browser store can derive a cite key from the seeded source row, but the
+ * desktop shell owns the real `cite_key` column: reading it through
+ * `sources_list` keeps a note written in the reader attached to the imported
+ * paper rather than to a demo source with the same shape.
+ */
+export async function loadNoteRefSources(): Promise<NoteRefSource[]> {
+  if (!isTauriRuntime()) return noteRefSourcesForLibrary();
+
+  const rows = await listSources();
+  return rows.map((row) => ({ id: row.id, citeKey: row.citeKey }));
 }

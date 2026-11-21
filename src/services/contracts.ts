@@ -396,6 +396,33 @@ export const sourceReadingStatusResultSchema = z.object({ source: sourceReadingS
 export type SourceReadingStatusResult = z.infer<typeof sourceReadingStatusResultSchema>;
 
 /**
+ * `source_pdf_read` payload; mirrors the `source_id` argument in
+ * `src-tauri/src/commands/sources.rs`. The Rust side repeats the id rules of
+ * `store::paths` before any disk access.
+ */
+export const sourcePdfReadPayloadSchema = z.object({
+  sourceId: z.string().trim().min(1),
+});
+
+export type SourcePdfReadPayload = z.infer<typeof sourcePdfReadPayloadSchema>;
+
+/**
+ * `source_pdf_read` response: one stored PDF as base64 plus its recorded hash.
+ *
+ * The bytes travel as text because `invoke` parses every response as JSON; a
+ * raw byte array would have to be a number array and is larger and slower.
+ * `sha256` is the lowercase digest recorded at import, and `bytes` is the
+ * decoded length the caller verifies before handing the buffer to pdf.js.
+ */
+export const sourcePdfReadResultSchema = z.object({
+  bytesBase64: z.string(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  bytes: z.number().int().positive(),
+});
+
+export type SourcePdfReadResult = z.infer<typeof sourcePdfReadResultSchema>;
+
+/**
  * Search contracts; mirror `SearchHit` in `src-tauri/src/db/search.rs` and the
  * `search_all` command. `score` is `bm25`: lower is more relevant. `projectId`
  * scopes the hits: paper hits must be members, and a note hit is either unfiled
@@ -1369,6 +1396,7 @@ export const commandResultSchemas = {
   update_source_metadata: updateSourceMetadataResultSchema,
   sources_list: sourceListResultSchema,
   source_reading_status_set: sourceReadingStatusResultSchema,
+  source_pdf_read: sourcePdfReadResultSchema,
   search_all: searchResultSchema,
   merge_duplicate: mergeDuplicateResultSchema,
   link_source_file: linkSourceFileResultSchema,

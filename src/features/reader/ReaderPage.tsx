@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { ArrowLeftIcon, CheckIcon, QuoteIcon } from '../../components/Icons';
 import { sampleArticle, sampleArticleText } from '../../db/seed';
 import { buildDocIndex } from '../../lib/anchor/docIndex';
+import type { NoteRefSource } from '../../lib/anchor/noteRef';
 import { anchorFromSelection } from '../../lib/anchor/fromSelection';
 import { resolveQuote } from '../../lib/anchor/resolve';
 import type { AnchorMatch, DocIndex } from '../../lib/anchor/types';
@@ -50,6 +51,7 @@ import { extractPaper } from '../../services/pdf/extract';
 import { densityFromCounts, isLikelyScanned } from '../../services/pdf/diagnostics';
 import { isTauriRuntime } from '../../services/ipc';
 import { getKeyStatus, getLlmSettings } from '../../services/settings';
+import { getSourceOverview, readSourcePdf, type SourceOverview } from '../../services/sources';
 import {
   loadPdfJsHandle,
   openDocument,
@@ -83,6 +85,13 @@ import { ReadingStatusChip } from './ReadingStatusChip';
 import { autoReadingStatus, isReadingStatus, type ReadingStatus } from './readingStatus';
 import { ResizeHandle } from './ResizeHandle';
 import { SectionRail } from './SectionRail';
+import { ReaderNotesPanel } from './ReaderNotesPanel';
+import {
+  readerDocumentView,
+  shouldReadStoredPdf,
+  storedPdfFailureText,
+} from './readerDocumentModel';
+import { useProjects } from '../projects/projectStore';
 import {
   buildRailSections,
   currentSectionId,
@@ -168,6 +177,25 @@ function writeReadingStatus(key: string, status: ReadingStatus): void {
   }
 }
 
+/** The notes margin starts closed; the toggle remembers the choice. */
+const NOTES_OPEN_KEY = 'researchSpace.reader.notesOpen';
+
+function readNotesOpen(): boolean {
+  try {
+    return window.localStorage.getItem(NOTES_OPEN_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function writeNotesOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(NOTES_OPEN_KEY, open ? 'true' : 'false');
+  } catch {
+    // The panel still toggles for this session.
+  }
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -199,8 +227,22 @@ export default function ReaderPage() {
     return parsed.success ? parsed.data : undefined;
   }, [searchParams]);
 
+  const projects = useProjects();
+  const projectId = projects.activeId ?? undefined;
+  const [notesOpen, setNotesOpen] = useState(readNotesOpen);
+
+  useEffect(() => {
+    writeNotesOpen(notesOpen);
+  }, [notesOpen]);
+
   const [pdfState, setPdfState] = useState<PdfState>({ status: 'idle' });
   const [pdfEpoch, setPdfEpoch] = useState(0);
+  /** Invalidates an in-flight open when the route moves to another paper. */
+  const pdfLoadRunRef = useRef(0);
+  /** The source id whose stored file was already requested; one attempt each. */
+  const attemptedSourcePdfRef = useRef<string | null>(null);
+  /** The latest document request; a manual pick outranks a pending stored read. */
+  const documentRequestRef = useRef(0);
   const [pdfPage, setPdfPage] = useState(1);
   const viewerRef = useRef<PdfViewerHandle>(null);
   const stubScrollRef = useRef<HTMLDivElement>(null);
@@ -208,6 +250,7 @@ export default function ReaderPage() {
   /* --------------------------------------------------- note refs and backlinks */
 
   const [backlinkRows, setBacklinkRows] = useState<BacklinkRowRecord[]>([]);
+  const [backlinkToken, setBacklinkToken] = useState(0);
   const [focusRef, setFocusRef] = useState<NoteRefRecord | null>(null);
   const [noteRefError, setNoteRefError] = useState<string | null>(null);
 
@@ -230,7 +273,11 @@ export default function ReaderPage() {
     return () => {
       cancelled = true;
     };
-  }, [sourceId]);
+  }, [backlinkToken, sourceId]);
+
+  const handleBacklinksChanged = useCallback(() => {
+    setBacklinkToken((token) => token + 1);
+  }, []);
 
   // `?ref=` is a note reference id: resolve it and open the note that owns it.
   // There is no auto-jump because a pending passage has no rectangles yet.
@@ -278,6 +325,51 @@ export default function ReaderPage() {
   /* -------------------------------------------------------- annotations */
 
   const effectiveSourceId = sourceId ?? sampleArticle.sourceId;
+  // The reader labels the paper from the live library. In the desktop shell the
+  // seeded demo rows do not exist, so `getSourceOverview` is the only honest
+  // lookup: without a matching row the notes margin must not fall back to the
+  // sample paper's cite key.
+  const [sourceOverview, setSourceOverview] = useState<SourceOverview | null>(null);
+  const [sourceLookup, setSourceLookup] = useState<
+    'idle' | 'loading' | 'ready' | 'missing' | 'failed'
+  >('idle');
+
+  useEffect(() => {
+    let cancelled = false;
+    setSourceLookup('loading');
+
+    getSourceOverview(effectiveSourceId)
+      .then((source) => {
+        if (cancelled) return;
+        setSourceOverview(source);
+        setSourceLookup(source === null ? 'missing' : 'ready');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSourceOverview(null);
+        setSourceLookup('failed');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveSourceId]);
+
+  const clickedRefSource = useMemo<NoteRefSource | null>(
+    () =>
+      sourceOverview === null ? null : { id: sourceOverview.id, citeKey: sourceOverview.citeKey },
+    [sourceOverview],
+  );
+
+  /** `/reader` and the sample id keep the offline demo; every other id is real. */
+  const routedSource = sourceId !== undefined;
+  const isSampleSource = sourceId === undefined || sourceId === sampleArticle.sourceId;
+  const documentView = readerDocumentView({
+    routed: routedSource,
+    sample: isSampleSource,
+    lookup: sourceLookup,
+    pdfStatus: pdfState.status,
+  });
   const [annotations, setAnnotations] = useState<AnnotationRecord[]>([]);
   const [annotationsLoading, setAnnotationsLoading] = useState(false);
   const [annotationError, setAnnotationError] = useState<string | null>(null);
@@ -515,6 +607,22 @@ export default function ReaderPage() {
   /** Ignore a late pipeline result once a newer run or PDF replaced it. */
   const briefRunRef = useRef(0);
 
+  // A route change starts a new document: drop the old PDF, brief, jump and
+  // stored-file attempt before the read effect below runs for the new id.
+  useEffect(() => {
+    pdfLoadRunRef.current += 1;
+    documentRequestRef.current += 1;
+    attemptedSourcePdfRef.current = null;
+    setPdfState({ status: 'idle' });
+    briefRunRef.current += 1;
+    savedJumpRef.current = null;
+    setBriefState({ status: 'empty' });
+    setActiveClaimId(null);
+    setRegeneratingSectionId(null);
+    setPulseKey(0);
+    setAnnouncement('');
+  }, [effectiveSourceId]);
+
   const briefProviderRef = useRef<LlmProvider | null>(null);
   if (briefProviderRef.current === null) {
     // One provider per reader session: the document-mode mock rotates its
@@ -648,25 +756,35 @@ export default function ReaderPage() {
 
   /* ---------------------------------------------------------- PDF loading */
 
-  const handleOpenFile = useCallback(
-    async (file: File) => {
+  /**
+   * Opens one PDF's bytes, whether they came from a picked file or the stored
+   * copy of a routed source. `pdfLoadRunRef` makes a route change or a newer
+   * pick abandon the older document instead of publishing it late.
+   */
+  const loadPdfBytes = useCallback(
+    async (bytes: Uint8Array, fileName: string): Promise<void> => {
+      const loadRun = (pdfLoadRunRef.current += 1);
       setPdfState({ status: 'loading', phase: 'opening' });
       // A brief belongs to the document it was grounded in: drop it together
       // with any jump and pulse state as soon as another PDF is chosen.
       briefRunRef.current += 1;
-      const run = briefRunRef.current;
+      const briefRun = briefRunRef.current;
       savedJumpRef.current = null;
       setBriefState({ status: 'empty' });
       setActiveClaimId(null);
       setRegeneratingSectionId(null);
       setPulseKey(0);
       setAnnouncement('');
+
       try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
         // pdf.js may transfer the buffer to its worker while opening; keep a
         // copy for the extraction pass that follows.
         const extractionBytes = bytes.slice();
         const doc = await openDocument(bytes);
+        if (loadRun !== pdfLoadRunRef.current) {
+          void doc.destroy();
+          return;
+        }
 
         setPdfState({ status: 'loading', phase: 'extracting' });
 
@@ -695,10 +813,15 @@ export default function ReaderPage() {
           extractionError = messageOf(error);
         }
 
+        if (loadRun !== pdfLoadRunRef.current) {
+          void doc.destroy();
+          return;
+        }
+
         setPdfState({
           status: 'ready',
           doc,
-          fileName: file.name,
+          fileName,
           extraction,
           extractionError,
           sections,
@@ -715,10 +838,18 @@ export default function ReaderPage() {
         // keeps a brief from another version of the same file off the pane.
         if (extraction !== null && docIndex !== null && briefSections.length > 0) {
           try {
-            const stored = await briefStore.load(sourceId ?? file.name);
-            if (stored !== null && briefRunRef.current === run) {
+            const stored = await briefStore.load(sourceId ?? fileName);
+            if (
+              stored !== null &&
+              briefRunRef.current === briefRun &&
+              loadRun === pdfLoadRunRef.current
+            ) {
               const contentHash = await briefContentHash(docIndex.norm, briefSections);
-              if (briefRunRef.current === run && stored.contentHash === contentHash) {
+              if (
+                briefRunRef.current === briefRun &&
+                loadRun === pdfLoadRunRef.current &&
+                stored.contentHash === contentHash
+              ) {
                 const restored: GroundedBriefReady = {
                   status: 'ready',
                   contentHash: stored.contentHash,
@@ -742,6 +873,7 @@ export default function ReaderPage() {
           }
         }
       } catch (error) {
+        if (loadRun !== pdfLoadRunRef.current) return;
         setPdfState({
           status: 'error',
           code: error instanceof PdfRenderError ? error.code : 'E_PDF_LOAD',
@@ -751,6 +883,69 @@ export default function ReaderPage() {
     },
     [briefStore, sourceId, statusKey],
   );
+
+  const handleOpenFile = useCallback(
+    async (file: File) => {
+      const request = (documentRequestRef.current += 1);
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (request !== documentRequestRef.current) return;
+        await loadPdfBytes(bytes, file.name);
+      } catch (error) {
+        if (request !== documentRequestRef.current) return;
+        setPdfState({
+          status: 'error',
+          code: 'E_IO',
+          message: messageOf(error),
+        });
+      }
+    },
+    [loadPdfBytes],
+  );
+
+  // A routed paper opens from its stored file, once per source id. The lookup
+  // has to answer first: a missing row keeps the honest "not in the library"
+  // state, and the sample route never asks for bytes.
+  useEffect(() => {
+    const alreadyAttempted = attemptedSourcePdfRef.current === effectiveSourceId;
+    if (
+      !shouldReadStoredPdf({
+        routed: routedSource,
+        sample: isSampleSource,
+        lookup: sourceLookup,
+        alreadyAttempted,
+      })
+    ) {
+      return undefined;
+    }
+
+    attemptedSourcePdfRef.current = effectiveSourceId;
+    const request = (documentRequestRef.current += 1);
+    let cancelled = false;
+    setPdfState({ status: 'loading', phase: 'opening' });
+
+    readSourcePdf(effectiveSourceId)
+      .then((pdf) => {
+        if (cancelled || request !== documentRequestRef.current) return undefined;
+        return loadPdfBytes(pdf.bytes, sourceOverview?.title ?? 'Stored PDF');
+      })
+      .catch((error: unknown) => {
+        if (cancelled || request !== documentRequestRef.current) return;
+        const failure = storedPdfFailureText(error, isTauriRuntime());
+        setPdfState({ status: 'error', code: failure.code, message: failure.message });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    effectiveSourceId,
+    isSampleSource,
+    loadPdfBytes,
+    routedSource,
+    sourceLookup,
+    sourceOverview?.title,
+  ]);
 
   const activeDoc = pdfState.status === 'ready' ? pdfState.doc : null;
   useEffect(() => {
@@ -1029,8 +1224,13 @@ export default function ReaderPage() {
   /* --------------------------------------------------------- section rail */
 
   const railSections = useMemo(
-    () => (pdfState.status === 'ready' ? buildRailSections(pdfState.sections) : STUB_RAIL),
-    [pdfState],
+    () =>
+      pdfState.status === 'ready'
+        ? buildRailSections(pdfState.sections)
+        : documentView === 'stub'
+          ? STUB_RAIL
+          : [],
+    [documentView, pdfState],
   );
 
   const annotationCounts = useMemo(
@@ -1053,7 +1253,11 @@ export default function ReaderPage() {
   }, []);
 
   const activeSectionId =
-    pdfState.status === 'ready' ? currentSectionId(railSections, pdfPage) : stubSectionId;
+    pdfState.status === 'ready'
+      ? currentSectionId(railSections, pdfPage)
+      : documentView === 'stub'
+        ? stubSectionId
+        : null;
 
   const handleSectionSelect = useCallback(
     (section: RailSection) => {
@@ -1169,6 +1373,11 @@ export default function ReaderPage() {
           setBriefOpen(false);
           return;
         }
+        if (notesOpen) {
+          event.preventDefault();
+          setNotesOpen(false);
+          return;
+        }
       }
 
       if (pdfState.status === 'ready') return;
@@ -1206,7 +1415,7 @@ export default function ReaderPage() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeId, briefOpen, entries, pdfState.status, restoreJump, selection]);
+  }, [activeId, briefOpen, entries, notesOpen, pdfState.status, restoreJump, selection]);
 
   const handleDocumentKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -1230,10 +1439,27 @@ export default function ReaderPage() {
     '--reader-brief-width': `${paneWidths.brief}px`,
   } as CSSProperties;
 
-  const title = pdfState.status === 'ready' ? pdfState.fileName : sampleArticle.title;
+  const fallbackTitle =
+    sourceId === undefined
+      ? sampleArticle.title
+      : sourceLookup === 'missing'
+        ? 'Paper not found'
+        : sourceLookup === 'failed'
+          ? 'Paper unavailable'
+          : 'Loading paper…';
+  const title =
+    pdfState.status === 'ready' ? pdfState.fileName : (sourceOverview?.title ?? fallbackTitle);
 
   return (
-    <div className={briefOpen ? 'reader reader--brief-open' : 'reader'}>
+    <div
+      className={[
+        'reader',
+        briefOpen ? 'reader--brief-open' : '',
+        notesOpen ? 'reader--notes-open' : '',
+      ]
+        .filter((name) => name.length > 0)
+        .join(' ')}
+    >
       <div className="reader__toolbar">
         <Link className="btn btn--ghost btn--sm" to="/">
           <ArrowLeftIcon size={14} />
@@ -1253,6 +1479,15 @@ export default function ReaderPage() {
         >
           Brief
         </button>
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          aria-expanded={notesOpen}
+          aria-controls="reader-notes"
+          onClick={() => setNotesOpen((open) => !open)}
+        >
+          Notes
+        </button>
       </div>
 
       <div className="sr-only" role="status" aria-live="polite">
@@ -1266,7 +1501,9 @@ export default function ReaderPage() {
           pageCount={
             pdfState.status === 'ready'
               ? (pdfState.extraction?.layout.pageCount ?? pdfState.doc.numPages)
-              : STUB.index.layout.pageCount
+              : documentView === 'stub'
+                ? STUB.index.layout.pageCount
+                : 0
           }
           annotationCount={annotations.length}
           annotationCounts={annotationCounts}
@@ -1307,7 +1544,7 @@ export default function ReaderPage() {
         />
 
         <section id="reader-brief" className="brief reader-brief" aria-label="Brief">
-          {pdfState.status === 'idle' ? (
+          {documentView === 'stub' ? (
             <>
               <div className="brief__head">
                 <div className="brief__head-row">
@@ -1490,6 +1727,36 @@ export default function ReaderPage() {
                 onRegenerateSection={(sectionId) => void handleRegenerateSection(sectionId)}
               />
             </>
+          ) : documentView === 'missing' ? (
+            <>
+              <div className="brief__head">
+                <div className="brief__head-row">
+                  <span className="eyebrow">Brief</span>
+                </div>
+                <p className="tldr">This paper is not in the library.</p>
+              </div>
+              <div className="brief__scroll">
+                <div className="reader-pane-state">
+                  <p>No paper metadata was found for this link, so there is nothing to read.</p>
+                  <p className="field__hint">Open a paper from the Library to see its brief.</p>
+                </div>
+              </div>
+            </>
+          ) : documentView === 'unavailable' ? (
+            <>
+              <div className="brief__head">
+                <div className="brief__head-row">
+                  <span className="eyebrow">Brief</span>
+                </div>
+                <p className="tldr">Paper unavailable.</p>
+              </div>
+              <div className="brief__scroll">
+                <div className="reader-pane-state" role="alert">
+                  <p>The library could not be read, so this paper cannot be opened.</p>
+                  <p className="field__hint">Reload the reader or try again from the Library.</p>
+                </div>
+              </div>
+            </>
           ) : (
             <>
               <div className="brief__head">
@@ -1587,62 +1854,111 @@ export default function ReaderPage() {
             <>
               <PdfToolbar
                 page={1}
-                pageCount={1}
+                pageCount={documentView === 'stub' ? 1 : 0}
                 scale={1}
                 disabled
                 status={statusText}
                 onOpenFile={handleOpenFile}
               />
-              <div
-                className="doc reader-doc__scroll"
-                ref={stubScrollRef}
-                tabIndex={0}
-                aria-label="Stub document text"
-                onScroll={handleStubScroll}
-                onKeyDown={handleDocumentKeyDown}
-              >
-                <article className="doc__page">
-                  <p className="doc__kicker">Stub page · mock extraction</p>
-                  <h1 className="doc__title">{sampleArticle.title}</h1>
-                  <p className="doc__byline">{sampleArticle.authors.join(' · ')}</p>
-                  <p className="doc__venue">
-                    {sampleArticle.venue} · {sampleArticle.year}
-                  </p>
-                  <div className="doc__rule" />
-
-                  {sampleArticle.paragraphs.map((paragraph) => (
-                    <p className="doc__p" key={paragraph.id}>
-                      {paragraph.sentences.map((sentence, index) => {
-                        const range = SENTENCE_BY_KEY.get(`${paragraph.id}:${index}`);
-                        const isActive =
-                          activeResolved !== null &&
-                          range !== undefined &&
-                          activeResolved.charStart < range.end &&
-                          activeResolved.charEnd > range.start;
-                        return (
-                          <span
-                            key={`${paragraph.id}-${index}`}
-                            className={
-                              isActive ? 'doc__sentence doc__sentence--active' : 'doc__sentence'
-                            }
-                            data-claim-highlight={isActive ? 'true' : undefined}
-                            data-stub-start={range?.start}
-                            title={isActive ? 'Highlighted by the active claim' : undefined}
-                          >
-                            {sentence}
-                            {index < paragraph.sentences.length - 1 ? ' ' : ''}
-                          </span>
-                        );
-                      })}
+              {documentView === 'stub' ? (
+                <div
+                  className="doc reader-doc__scroll"
+                  ref={stubScrollRef}
+                  tabIndex={0}
+                  aria-label="Stub document text"
+                  onScroll={handleStubScroll}
+                  onKeyDown={handleDocumentKeyDown}
+                >
+                  <article className="doc__page">
+                    <p className="doc__kicker">Stub page · mock extraction</p>
+                    <h1 className="doc__title">{sampleArticle.title}</h1>
+                    <p className="doc__byline">{sampleArticle.authors.join(' · ')}</p>
+                    <p className="doc__venue">
+                      {sampleArticle.venue} · {sampleArticle.year}
                     </p>
-                  ))}
+                    <div className="doc__rule" />
 
-                  <div className="doc__pagefoot">1</div>
-                </article>
-              </div>
+                    {sampleArticle.paragraphs.map((paragraph) => (
+                      <p className="doc__p" key={paragraph.id}>
+                        {paragraph.sentences.map((sentence, index) => {
+                          const range = SENTENCE_BY_KEY.get(`${paragraph.id}:${index}`);
+                          const isActive =
+                            activeResolved !== null &&
+                            range !== undefined &&
+                            activeResolved.charStart < range.end &&
+                            activeResolved.charEnd > range.start;
+                          return (
+                            <span
+                              key={`${paragraph.id}-${index}`}
+                              className={
+                                isActive ? 'doc__sentence doc__sentence--active' : 'doc__sentence'
+                              }
+                              data-claim-highlight={isActive ? 'true' : undefined}
+                              data-stub-start={range?.start}
+                              title={isActive ? 'Highlighted by the active claim' : undefined}
+                            >
+                              {sentence}
+                              {index < paragraph.sentences.length - 1 ? ' ' : ''}
+                            </span>
+                          );
+                        })}
+                      </p>
+                    ))}
+
+                    <div className="doc__pagefoot">1</div>
+                  </article>
+                </div>
+              ) : pdfState.status === 'error' ? (
+                <div className="reader-pane-state reader-pane-state--error" role="alert">
+                  <p className="reader-pane-state__code mono">{pdfState.code}</p>
+                  <p>{pdfState.message}</p>
+                  <p className="field__hint">
+                    Use <strong>Open PDF</strong> to choose another file.
+                  </p>
+                </div>
+              ) : documentView === 'missing' ? (
+                <div className="reader-pane-state">
+                  <p>
+                    <strong>This paper is not in the library.</strong>
+                  </p>
+                  <p>
+                    No paper metadata was found for this link, so there is no stored PDF to open.
+                  </p>
+                  <Link className="btn btn--sm" to="/">
+                    Back to Library
+                  </Link>
+                </div>
+              ) : documentView === 'unavailable' ? (
+                <div className="reader-pane-state" role="alert">
+                  <p>Paper unavailable.</p>
+                  <p className="field__hint">
+                    The library could not be read. Try again from the Library.
+                  </p>
+                </div>
+              ) : (
+                <div className="reader-pane-state" role="status">
+                  <p>
+                    {sourceLookup === 'loading' || sourceLookup === 'idle'
+                      ? 'Loading paper…'
+                      : 'Opening stored PDF…'}
+                  </p>
+                  <p className="field__hint">The stored PDF is read once per paper.</p>
+                </div>
+              )}
             </>
           )}
         </section>
+
+        {notesOpen ? (
+          <ReaderNotesPanel
+            key={effectiveSourceId}
+            sourceId={effectiveSourceId}
+            source={clickedRefSource}
+            projectId={projectId}
+            onClose={() => setNotesOpen(false)}
+            onBacklinksChanged={handleBacklinksChanged}
+          />
+        ) : null}
       </div>
 
       {pendingDelete === null ? null : (

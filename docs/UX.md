@@ -120,7 +120,7 @@ Three panes, resizable, widths persisted per window size. Minimum window 1100 px
 +------------+---------------------------------+---------------------------+
 ```
 
-Status: the in-repo Reader page is a stub document that demonstrates the claim-to-highlight interaction over `sampleArticle` (`src/db/seed.ts`); the real PDF viewer arrives with M2-01. The interaction spec below is unaffected by this.
+Status: `/reader` and `/reader/src-001` render the offline stub document so the claim-to-highlight interaction works without a file. A routed library paper opens its stored PDF through the pdf.js viewer; when the stored file cannot be read, the document pane shows the typed reason instead of the sample text. The browser preview cannot read stored files and says so, pointing at the desktop app.
 
 ### 5.1 Rail
 
@@ -144,6 +144,14 @@ Status: the in-repo Reader page is a stub document that demonstrates the claim-t
 - Text layer enabled for selection; selection opens a small toolbar: Highlight (4 colours), Underline, Add note, Copy quote, Cite in note.
 - Annotation overlay: translucent rects, 20% opacity, multiply blend; hover raises to 35% and shows the comment; click selects and shows the inspector popover.
 - Page thumbnails toggle in the toolbar; hidden by default.
+
+### 5.4 Notes margin
+
+- Toolbar toggle `Notes` (`aria-expanded`) opens a 300 px margin on the right; it starts closed and the choice is remembered for the session. Below 900 px the margin overlays the document instead of shrinking it.
+- The margin lists the notes whose Markdown cites the open paper (`[@citeKey]`), newest first, with the title (or "Untitled note") and the first meaningful body line. The count reads "N on this paper".
+- The composer requires a body; a title alone is not saved. A saved note is an ordinary note filed under the active project, and the panel appends the paper's `[@citeKey]` when the body does not already cite it, so the note is backlinked here and appears on the Notes screen. A link with no library row saves the note unlinked and says so; it never borrows the sample paper's cite key.
+- Clicking a row expands an inline editor with the same 800 ms autosave as the Notes screen, `Ctrl+Enter` to save now, and `Esc` or Close to flush and collapse. Leaving the panel or opening another paper flushes the latest edit; a failed save keeps the editor open with Retry.
+- Loading, empty ("No notes on this paper yet") and failed states stay inside the margin; the failed state offers Retry, and the rest of the reader remains usable.
 
 ## 6. Claim hover peek
 

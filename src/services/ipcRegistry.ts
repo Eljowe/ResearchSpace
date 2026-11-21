@@ -20,6 +20,16 @@ export const APP_INFO_FIXTURE: AppInfo = {
 
 const DEFAULT_HANDLERS: Readonly<Record<string, CommandHandler>> = {
   app_info: () => APP_INFO_FIXTURE,
+  /**
+   * Browser-mode `source_pdf_read`. Delegates to the service's in-memory
+   * fallback so an invoke and a direct read answer alike, including the honest
+   * `E_NOT_FOUND` when no PDF was dropped in this session. Imported lazily so
+   * loading the registry does not pull the whole browser service tree.
+   */
+  source_pdf_read: async (payload) => {
+    const { sourcePdfReadFallback } = await import('./sources');
+    return sourcePdfReadFallback(payload);
+  },
 };
 
 const handlers = new Map<string, CommandHandler>(Object.entries(DEFAULT_HANDLERS));

@@ -1,14 +1,22 @@
-//! Metadata write commands.
+//! Metadata, list, status, and stored-PDF commands.
 //!
 //! `update_source_metadata` validates the CSL record and updates the row in one
 //! transaction below the command layer. The payload and result are mirrored by
 //! `updateSourceMetadataPayloadSchema` and `sourceMetadataSchema` in
 //! `src/services/contracts.ts`.
+//!
+//! `source_pdf_read` is the read path for the reader: it resolves the source's
+//! stored file row, reads those bytes through the guarded [`Store`], and returns
+//! them base64-encoded (the renderer parses every IPC response as JSON, so a raw
+//! byte array would not survive `invoke`). Its payload and result are mirrored
+//! by `sourcePdfReadPayloadSchema` and `sourcePdfReadResultSchema`.
 
+use rusqlite::{named_params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{Manager, State};
 
+use crate::commands::import::MAX_PDF_BYTES;
 use crate::db::sources::{self, SourceMetadataError, SourceMetadataRow};
 use crate::db::sources_list::{
     self, ReadingStatus, SortOrder, SourceListRow, SourceReadingStatusRow, SourceSort,
@@ -16,6 +24,7 @@ use crate::db::sources_list::{
 };
 use crate::db::{Db, DbError};
 use crate::error::CommandError;
+use crate::store::{paths, Store, SOURCES_DIR};
 
 /// `update_source_metadata` result: the updated row wrapped in `{ source }`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -168,6 +177,152 @@ pub fn source_reading_status_set(
     Ok(SourceReadingStatusResult { source })
 }
 
+/// `source_pdf_read` result. Mirrors `sourcePdfReadResultSchema` in
+/// `src/services/contracts.ts`.
+///
+/// `bytes_base64` keeps the PDF inside JSON: `invoke` zod-parses every response,
+/// so raw bytes would have to travel as a number array and be re-encoded anyway.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourcePdfResult {
+    pub bytes_base64: String,
+    pub sha256: String,
+    pub bytes: i64,
+}
+
+/// Reads one source's active stored PDF back for the reader.
+#[tauri::command]
+pub fn source_pdf_read(
+    app: tauri::AppHandle,
+    db: State<'_, Db>,
+    source_id: String,
+) -> Result<SourcePdfResult, CommandError> {
+    let data_dir = app.path().app_data_dir().map_err(|error| {
+        CommandError::internal(format!("Cannot resolve the app data directory: {error}"))
+    })?;
+    let store = Store::open(data_dir)?;
+    read_source_pdf_into(db.inner(), &store, &source_id)
+}
+
+/// One `source_files` row as the read path needs it.
+struct ActiveSourceFile {
+    rel_path: String,
+    sha256: String,
+    bytes: i64,
+}
+
+/// Resolves the file row the reader opens: the live source's preferred file,
+/// original first, then converted, OCR, and supplemental copies.
+fn active_source_file(
+    connection: &Connection,
+    source_id: &str,
+) -> Result<Option<ActiveSourceFile>, DbError> {
+    let file = connection
+        .query_row(
+            "SELECT f.rel_path, f.sha256, f.bytes
+               FROM source_files f
+               JOIN sources s ON s.id = f.source_id
+              WHERE f.source_id = :source_id
+                AND s.deleted_at IS NULL
+              ORDER BY CASE f.role
+                         WHEN 'original' THEN 0
+                         WHEN 'converted' THEN 1
+                         WHEN 'ocr' THEN 2
+                         ELSE 3
+                       END,
+                       f.imported_at
+              LIMIT 1",
+            named_params! { ":source_id": source_id },
+            |row| {
+                Ok(ActiveSourceFile {
+                    rel_path: row.get(0)?,
+                    sha256: row.get(1)?,
+                    bytes: row.get(2)?,
+                })
+            },
+        )
+        .optional()?;
+    Ok(file)
+}
+
+/// Validates the id, resolves the row, and reads the bytes through the store.
+///
+/// The id is checked before any database or disk access, and the stored
+/// `rel_path` is stripped of its expected `sources/<id>/` prefix so only a
+/// relative name is ever joined into a path; [`Store::read`] re-validates it.
+/// The row's size is checked against the import cap before the bytes are read.
+pub(crate) fn read_source_pdf_into(
+    db: &Db,
+    store: &Store,
+    source_id: &str,
+) -> Result<SourcePdfResult, CommandError> {
+    paths::validate_segment(source_id, "source id").map_err(|error| {
+        CommandError::validation(format!("That source id is not valid: {error}."))
+            .with_details(json!({ "field": "sourceId" }))
+    })?;
+
+    let file = db
+        .with_connection(|connection| active_source_file(connection, source_id))
+        .map_err(database_error)?
+        .ok_or_else(|| CommandError::not_found(format!("No stored PDF for source {source_id}.")))?;
+
+    let cap = i64::try_from(MAX_PDF_BYTES).unwrap_or(i64::MAX);
+    if file.bytes > cap {
+        return Err(CommandError::io(
+            "The stored PDF is larger than the 200 MB limit.",
+        ));
+    }
+
+    let prefix = format!("{SOURCES_DIR}/{source_id}/");
+    let relative = file.rel_path.strip_prefix(&prefix).ok_or_else(|| {
+        CommandError::internal("The stored PDF path does not belong to its source.")
+    })?;
+    let bytes = store.read(source_id, relative)?;
+
+    let read_bytes = i64::try_from(bytes.len())
+        .map_err(|_| CommandError::io("The stored PDF is too large to read."))?;
+    if read_bytes != file.bytes {
+        return Err(CommandError::io(
+            "The stored PDF does not match its recorded size.",
+        ));
+    }
+
+    Ok(SourcePdfResult {
+        bytes_base64: base64_encode(&bytes),
+        sha256: file.sha256,
+        bytes: read_bytes,
+    })
+}
+
+/// Standard base64 with padding (RFC 4648 section 4).
+///
+/// The crate declares no base64 dependency and the IPC boundary needs text, so
+/// the encoder is local to this module and covered by the published vectors.
+fn base64_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let first = chunk[0];
+        let second = chunk.get(1).copied().unwrap_or(0);
+        let third = chunk.get(2).copied().unwrap_or(0);
+
+        encoded.push(ALPHABET[usize::from(first >> 2)] as char);
+        encoded.push(ALPHABET[usize::from(((first & 0b11) << 4) | (second >> 4))] as char);
+        if chunk.len() > 1 {
+            encoded.push(ALPHABET[usize::from(((second & 0b1111) << 2) | (third >> 6))] as char);
+        } else {
+            encoded.push('=');
+        }
+        if chunk.len() > 2 {
+            encoded.push(ALPHABET[usize::from(third & 0b111111)] as char);
+        } else {
+            encoded.push('=');
+        }
+    }
+    encoded
+}
+
 impl From<SourceStatusError> for CommandError {
     fn from(error: SourceStatusError) -> Self {
         match error {
@@ -223,5 +378,170 @@ mod tests {
 
         assert_eq!(error.code, ErrorCode::NotFound);
         assert_eq!(error.message, "No source with id src-1.");
+    }
+
+    use crate::commands::import::{import_pdf_into, ImportResult};
+    use crate::ingest::hash::hash_bytes;
+    use crate::testing::TempDir;
+    use std::fs;
+
+    struct PdfEnv {
+        temp: TempDir,
+        db: Db,
+        store: Store,
+    }
+
+    impl PdfEnv {
+        fn new(prefix: &str) -> Self {
+            let temp = TempDir::new(prefix);
+            let db = Db::open(temp.join("researchspace.db")).expect("the database should open");
+            let store = Store::open(temp.path()).expect("the store should open");
+            Self { temp, db, store }
+        }
+
+        /// Imports one synthetic PDF and returns its id and bytes.
+        fn import(&self) -> (String, Vec<u8>) {
+            let path = self.temp.join("paper.pdf");
+            let bytes: &[u8] = b"%PDF-1.4\n\
+1 0 obj\n<< /Type /Catalog >>\nendobj\n\
+trailer\n<< /Root 1 0 R >>\n%%EOF\n";
+            fs::write(&path, bytes).expect("the fixture should be writable");
+
+            let result = import_pdf_into(&self.db, &self.store, &path)
+                .expect("the synthetic PDF should import");
+            let ImportResult::Imported { source_id, .. } = result else {
+                panic!("expected a fresh import, got {result:?}");
+            };
+            (source_id, bytes.to_vec())
+        }
+    }
+
+    #[test]
+    fn encodes_the_rfc_4648_vectors() {
+        let cases: &[(&[u8], &str)] = &[
+            (b"", ""),
+            (b"f", "Zg=="),
+            (b"fo", "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foob", "Zm9vYg=="),
+            (b"fooba", "Zm9vYmE="),
+            (b"foobar", "Zm9vYmFy"),
+        ];
+
+        for (input, expected) in cases {
+            assert_eq!(base64_encode(input), *expected);
+        }
+    }
+
+    #[test]
+    fn reads_back_the_imported_pdf_with_its_hash_and_length() {
+        let env = PdfEnv::new("source-pdf-read");
+        let (source_id, stored) = env.import();
+
+        let result = read_source_pdf_into(&env.db, &env.store, &source_id)
+            .expect("the stored PDF should be readable");
+
+        assert_eq!(result.bytes_base64, base64_encode(&stored));
+        assert_eq!(result.sha256, hash_bytes(&stored));
+        assert_eq!(
+            result.bytes,
+            i64::try_from(stored.len()).expect("size fits")
+        );
+        assert_eq!(
+            result.bytes_base64.len(),
+            stored.len().div_ceil(3) * 4,
+            "base64 grows three bytes into four characters"
+        );
+    }
+
+    #[test]
+    fn reports_an_unknown_id_as_not_found() {
+        let env = PdfEnv::new("source-pdf-unknown");
+
+        let error =
+            read_source_pdf_into(&env.db, &env.store, "0192f3a1-7c4b-7d2e-9f00-1a2b3c4d5e6f")
+                .expect_err("an unknown id must be reported");
+
+        assert_eq!(error.code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn rejects_traversal_and_absolute_ids_before_touching_storage() {
+        let env = PdfEnv::new("source-pdf-invalid");
+
+        for id in [
+            "",
+            "..",
+            "../escape",
+            "..\\escape",
+            "a/b",
+            "/etc/passwd",
+            "C:\\Windows\\System32",
+        ] {
+            let error = read_source_pdf_into(&env.db, &env.store, id)
+                .expect_err("an invalid id must be rejected");
+
+            assert_eq!(error.code, ErrorCode::Validation, "accepted {id}");
+            assert_eq!(
+                error.details,
+                Some(serde_json::json!({ "field": "sourceId" }))
+            );
+        }
+    }
+
+    #[test]
+    fn hides_a_soft_deleted_source() {
+        let env = PdfEnv::new("source-pdf-deleted");
+        let (source_id, _) = env.import();
+
+        env.db
+            .with_connection(|connection| -> Result<(), DbError> {
+                connection.execute(
+                    "UPDATE sources
+                        SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                      WHERE id = ?1",
+                    [&source_id],
+                )?;
+                Ok(())
+            })
+            .expect("the soft delete should succeed");
+
+        let error = read_source_pdf_into(&env.db, &env.store, &source_id)
+            .expect_err("a soft-deleted source must not be readable");
+
+        assert_eq!(error.code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn refuses_an_over_cap_bytes_column_without_reading_the_file() {
+        let env = PdfEnv::new("source-pdf-over-cap");
+        let (source_id, _) = env.import();
+
+        let over_cap = i64::try_from(MAX_PDF_BYTES).unwrap_or(i64::MAX) + 1;
+        env.db
+            .with_connection(|connection| -> Result<(), DbError> {
+                connection.execute(
+                    "UPDATE source_files SET bytes = ?1 WHERE source_id = ?2",
+                    rusqlite::params![over_cap, &source_id],
+                )?;
+                Ok(())
+            })
+            .expect("the size update should succeed");
+
+        // Remove the bytes: only a cap check that runs before the read explains
+        // the error below.
+        env.store
+            .delete_source(&source_id)
+            .expect("the stored source should be removable");
+
+        let error = read_source_pdf_into(&env.db, &env.store, &source_id)
+            .expect_err("an over-cap row must be refused");
+
+        assert_eq!(error.code, ErrorCode::Io);
+        assert!(
+            error.message.contains("200 MB"),
+            "unexpected message: {}",
+            error.message
+        );
     }
 }
