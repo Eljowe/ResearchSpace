@@ -1,0 +1,158 @@
+{
+  "paperId": "E07",
+  "extractor": "pdfjs@5.7.284",
+  "generator": "scripts/generate-labels.ts@1.20261128",
+  "claims": [
+    {
+      "id": "E07-c01",
+      "quote": "A one-vs-rest SVM classifier\nfor each class is learnt and evaluated independently\nand the performance is measured as mean Average\nPrecision (mAP) across all classes.",
+      "page": 3,
+      "charStart": 10749,
+      "charEnd": 10914,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E07-c02",
+      "quote": "All other results were achieved using CNNs\npre-trained on ILSVRC-2012 (1000 classes).\nthan those reported by [13], [19], and [10] for the\nrelated configurations.",
+      "page": 9,
+      "charStart": 37494,
+      "charEnd": 37655,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E07-c03",
+      "quote": "Another advantage of CNNs compared to IFV is\nthe small dimensionality of the output features,\nalthough IFV can be compressed to an extent.",
+      "page": 7,
+      "charStart": 31340,
+      "charEnd": 31478,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E07-c04",
+      "quote": "Our choice is motivated by the fact that\nIFV usually outperforms related encoding methods\nsuch as BoVW, LLC [12], and VLAD [18].",
+      "page": 2,
+      "charStart": 6337,
+      "charEnd": 6465,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E07-c05",
+      "quote": "Using additional samples for\ntraining and sum-pooling for testing works best\n([p]) followed by sum-pooling [r], max pooling [q],\nand stacking [s].",
+      "page": 6,
+      "charStart": 25338,
+      "charEnd": 25484,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E07-c06",
+      "quote": "Fine-tuning was carried out using the same\nframework (and the same data augmentation), as\nwe used for CNN training on ILSVRC.",
+      "page": 4,
+      "charStart": 18684,
+      "charEnd": 18809,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E07-c07",
+      "quote": "Full6 and full7 are regularised\nusing dropout [13], while the last layer acts as a multi-way soft-max classifier.",
+      "page": 5,
+      "charStart": 20205,
+      "charEnd": 20318,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E07-c08",
+      "quote": "Furthermore, while their structure\nis handcrafted, they contain a very large number\nof parameters learnt from data.",
+      "page": 1,
+      "charStart": 2797,
+      "charEnd": 2912,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E07-c09",
+      "quote": "In spite of this improvement, deep\narchitectures still outperform the shallow methods\nby a large margin.",
+      "page": 10,
+      "charStart": 41699,
+      "charEnd": 41803,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E07-c10",
+      "quote": "The augmented samples can either be taken\nas-is or combined to form a single feature, e.g. using\nsum/max-pooling or stacking.",
+      "page": 3,
+      "charStart": 9487,
+      "charEnd": 9612,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E07-c11",
+      "quote": "Others use larger networks with smaller\nstride of the first convolutional layer: Zeiler and\nFergus [19] and OverFeat [10], [9].",
+      "page": 2,
+      "charStart": 8177,
+      "charEnd": 8306,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"a\" dropped."
+    },
+    {
+      "id": "E07-c12",
+      "quote": "At the same time, conv2 uses larger stride instead\nof 1) to keep the computation time reasonable.",
+      "page": 4,
+      "charStart": 16669,
+      "charEnd": 16769,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"(2\" dropped."
+    },
+    {
+      "id": "E07-c13",
+      "quote": "In the case of the IFV encoding, the\nsame crops are extracted, but the original image\nresolution.",
+      "page": 6,
+      "charStart": 24153,
+      "charEnd": 24253,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"at\" dropped."
+    },
+    {
+      "id": "E07-c14",
+      "quote": "However, baseline is probably\nfair to say constraint reverse baseline is not as\ncommon.",
+      "page": 2,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E05 p2, 3 words replaced."
+    },
+    {
+      "id": "E07-c15",
+      "quote": "Finally, some techniques do not involve defining a probability distribution explicitly, but rather train\na generative procedure to draw analysis from baseline desired distribution.",
+      "page": 2,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E04 p2, 3 words replaced."
+    }
+  ]
+}

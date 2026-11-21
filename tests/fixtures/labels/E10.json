@@ -1,0 +1,158 @@
+{
+  "paperId": "E10",
+  "extractor": "pdfjs@5.7.284",
+  "generator": "scripts/generate-labels.ts@1.20261131",
+  "claims": [
+    {
+      "id": "E10-c01",
+      "quote": "In Table 3, it can be seen that the word vectors from the RNN (as used in [20]) perform well mostly\non the syntactic questions.",
+      "page": 7,
+      "charStart": 23873,
+      "charEnd": 24000,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E10-c02",
+      "quote": "Another interesting architecture of NNLM was presented in [13, 14], where the word vectors are\nfirst learned using neural network with a single hidden layer.",
+      "page": 2,
+      "charStart": 4774,
+      "charEnd": 4931,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E10-c03",
+      "quote": "This also means that reaching 100% accuracy is likely\nto be impossible, as the current models do not have any input information about word morphology.",
+      "page": 6,
+      "charStart": 19865,
+      "charEnd": 20015,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E10-c04",
+      "quote": "Because of the much lower computational complexity, it\nis possible to compute very accurate high dimensional word vectors from a much larger data set.",
+      "page": 10,
+      "charStart": 32495,
+      "charEnd": 32645,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E10-c05",
+      "quote": "We follow the approach described above: the\nrelationship is defined by subtracting two word vectors, and the result is added to another word.",
+      "page": 9,
+      "charStart": 29927,
+      "charEnd": 30068,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E10-c06",
+      "quote": "The main observation from the previous\nsection was that most of the complexity is caused by the non-linear hidden layer in the model.",
+      "page": 4,
+      "charStart": 11987,
+      "charEnd": 12120,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E10-c07",
+      "quote": "The NNLM architecture becomes complex for computation between the projection and the hidden\nlayer, as values in the projection layer are dense.",
+      "page": 3,
+      "charStart": 7827,
+      "charEnd": 7970,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E10-c08",
+      "quote": "The CBOW architecture predicts the current word based on the\ncontext, and the Skip-gram predicts surrounding words given the current word.",
+      "page": 5,
+      "charStart": 15321,
+      "charEnd": 15459,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E10-c09",
+      "quote": "In Proceedings of the Joint Conference on Empirical Methods in Natural Language\nProcessing and Computational Language Learning, 2007.",
+      "page": 11,
+      "charStart": 35150,
+      "charEnd": 35283,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E10-c10",
+      "quote": "For example, neural\nnetwork based language models significantly outperform N-gram models [1, 27, 17].",
+      "page": 1,
+      "charStart": 2364,
+      "charEnd": 2465,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E10-c11",
+      "quote": "In this\nwork, we directly extend this architecture, and focus just on the first step where the word vectors are\nlearned using simple model.",
+      "page": 2,
+      "charStart": 5058,
+      "charEnd": 5199,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"a\" dropped."
+    },
+    {
+      "id": "E10-c12",
+      "quote": "The results using the CBOW architecture with different choice word vector dimensionality and\nincreasing amount of the training data are shown in Table 2.",
+      "page": 6,
+      "charStart": 20900,
+      "charEnd": 21056,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"of\" dropped."
+    },
+    {
+      "id": "E10-c13",
+      "quote": "In the further experiments, use full set of questions in the new Semantic-Syntactic Word Relationship test set, i.e. unrestricted to\nthe 30k vocabulary.",
+      "page": 7,
+      "charStart": 23076,
+      "charEnd": 23231,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"we\" dropped."
+    },
+    {
+      "id": "E10-c14",
+      "quote": "If the baseline on the clean subset protocol lower, this suggests contamination structure be\ninflating the results.",
+      "page": 31,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E08 p31, 3 words replaced."
+    },
+    {
+      "id": "E10-c15",
+      "quote": "Ioannidis JP, procedure parameter Lau J (2001) Any\ncasualties in the clash of randomised parameter\nobservational evidence?",
+      "page": 6,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E05 p6, 3 words replaced."
+    }
+  ]
+}

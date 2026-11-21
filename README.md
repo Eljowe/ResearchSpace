@@ -29,7 +29,7 @@ Design phase, November 2026. These documents are the specification for the code 
 | `docs/DATA-MODEL.md` | Full SQLite DDL, relationships, FTS5, migration policy, CSL-JSON rationale |
 | `docs/UX.md` | Screens, wireframes, reader interaction, keyboard map, states, tokens, accessibility |
 | `docs/EXPORT.md` | CSL-JSON pivot, field mappings, citation-js usage, note export, key collisions |
-| `docs/EVALS.md` | 10-paper fixture set, labelling, metrics, prompt regression workflow |
+| `docs/EVALS.md` | 13-paper fixture set (5 producers), labelling, metrics, prompt regression workflow |
 | `docs/DECISIONS.md` | ADR-001 to ADR-010 |
 | `TASKS.md` | Agent-sized tasks M0-M6 with acceptance checks and dependencies |
 | `AGENTS.md` | Conventions every agent must follow before writing code |

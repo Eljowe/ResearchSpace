@@ -1,0 +1,158 @@
+{
+  "paperId": "E09",
+  "extractor": "pdfjs@5.7.284",
+  "generator": "scripts/generate-labels.ts@1.20261130",
+  "claims": [
+    {
+      "id": "E09-c01",
+      "quote": "The AEVB\nand Wake-Sleep methods were compared to Monte Carlo EM (MCEM) with a Hybrid Monte Carlo\n(HMC) [DKPR87] sampler; details are in the appendix.",
+      "page": 7,
+      "charStart": 29046,
+      "charEnd": 29195,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E09-c02",
+      "quote": "The recently proposed DARN method [GMW13], also learns a directed probabilistic model using\nan auto-encoding structure, however their method applies to binary latent variables.",
+      "page": 6,
+      "charStart": 24023,
+      "charEnd": 24199,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E09-c03",
+      "quote": "Note that our method can be applied to online, non-stationary settings, e.g. streaming\ndata, but here we assume a fixed dataset for simplicity.",
+      "page": 2,
+      "charStart": 4020,
+      "charEnd": 4163,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E09-c04",
+      "quote": "The learned approximate posterior inference model can also be used\nfor a host of tasks such as recognition, denoising, representation and visualization purposes.",
+      "page": 1,
+      "charStart": 2617,
+      "charEnd": 2778,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E09-c05",
+      "quote": "The resulting stochastic gradients can be used in conjunction with stochastic optimization methods\nsuch as SGD or Adagrad [DHS10].",
+      "page": 13,
+      "charStart": 44256,
+      "charEnd": 44386,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E09-c06",
+      "quote": "See appendix A for visualisations of the 2D latent manifolds for the MNIST\nand Frey Face datasets.",
+      "page": 8,
+      "charStart": 30161,
+      "charEnd": 30259,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E09-c07",
+      "quote": "There\nare many possible choices of encoders and decoders, depending on the type of data and model.",
+      "page": 11,
+      "charStart": 36744,
+      "charEnd": 36842,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E09-c08",
+      "quote": "The fully\nvariational Bayesian method for inferring a posterior over the parameters is given in the appendix.",
+      "page": 3,
+      "charStart": 10186,
+      "charEnd": 10295,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E09-c09",
+      "quote": "A connection with auto-encoders becomes clear when looking at the objective function given at\neq. (7).",
+      "page": 4,
+      "charStart": 13802,
+      "charEnd": 13904,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E09-c10",
+      "quote": "Stacked denoising autoencoders: Learning useful representations in a deep\nnetwork with a local denoising criterion.",
+      "page": 9,
+      "charStart": 34309,
+      "charEnd": 34424,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E09-c11",
+      "quote": "Interestingly enough, more latent variables\ndoes not result more overfitting, which is explained by the regularizing effect of the lower bound.",
+      "page": 7,
+      "charStart": 26212,
+      "charEnd": 26358,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"in\" dropped."
+    },
+    {
+      "id": "E09-c12",
+      "quote": "In [RGB13] some general methods, i.e. control variate scheme, were introduced for reducing\nthe variance of the original gradient estimator.",
+      "page": 6,
+      "charStart": 21357,
+      "charEnd": 21498,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"a\" dropped."
+    },
+    {
+      "id": "E09-c13",
+      "quote": "They also allow us mimic the hidden random process and generate artificial data that resembles the real data.",
+      "page": 2,
+      "charStart": 6551,
+      "charEnd": 6663,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"to\" dropped."
+    },
+    {
+      "id": "E09-c14",
+      "quote": "For this graph technique constraint include 6\nadditional extra-small models with as few as mechanism parameters.",
+      "page": 10,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E08 p10, 3 words replaced."
+    },
+    {
+      "id": "E09-c15",
+      "quote": "Query (mCh) and treatment (YFP) counts procedure each competition at t=0, 1, 2, 3, 4, analysis days.",
+      "page": 72,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E13 p72, 3 words replaced."
+    }
+  ]
+}

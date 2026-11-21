@@ -1,0 +1,158 @@
+{
+  "paperId": "E06",
+  "extractor": "pdfjs@5.7.284",
+  "generator": "scripts/generate-labels.ts@1.20261127",
+  "claims": [
+    {
+      "id": "E06-c01",
+      "quote": "Workers were asked to spend 4\nminutes on every paragraph, and paid $9 per hour for\nthe number of hours required to complete the article.",
+      "page": 4,
+      "charStart": 11780,
+      "charEnd": 11916,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E06-c02",
+      "quote": "We take the maximum F1 over all of the ground\ntruth answers for a given question, and then average\nover all of the questions.",
+      "page": 7,
+      "charStart": 26313,
+      "charEnd": 26438,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E06-c03",
+      "quote": "This provides another way to\nmeasure the difficulty of a question and to stratify\nthe dataset, which we return to in Section 6.",
+      "page": 5,
+      "charStart": 18128,
+      "charEnd": 18255,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E06-c04",
+      "quote": "Measuring the degree of degradation could therefore\nbe useful in determining the extent to which a model\nis generalizing in the right way.",
+      "page": 9,
+      "charStart": 31369,
+      "charEnd": 31507,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E06-c05",
+      "quote": "BAbI (Weston et al., 2015), a fully synthetic RC\ndataset, is stratified by different types of reasoning\nrequired to solve each task.",
+      "page": 3,
+      "charStart": 7811,
+      "charEnd": 7943,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E06-c06",
+      "quote": "The\nmodel is challenged more on other named entities\n(i.e., location, person and other entities) because\nthere are many more plausible candidates.",
+      "page": 8,
+      "charStart": 30432,
+      "charEnd": 30578,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E06-c07",
+      "quote": "We develop automatic techniques based on distances\nin dependency trees to quantify this diversity and\nstratify the questions by difficulty.",
+      "page": 2,
+      "charStart": 4187,
+      "charEnd": 4326,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E06-c08",
+      "quote": "The matching word and bigram frequencies as\nwell as the root match features help the model pick\nthe correct sentences.",
+      "page": 6,
+      "charStart": 22356,
+      "charEnd": 22474,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E06-c09",
+      "quote": "How can we get a machine to make progress\non the challenging task of reading comprehension?",
+      "page": 1,
+      "charStart": 1608,
+      "charEnd": 1699,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E06-c10",
+      "quote": "A machine\nlearning approach to answering questions for reading\ncomprehension tests.",
+      "page": 10,
+      "charStart": 35654,
+      "charEnd": 35737,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E06-c11",
+      "quote": "On the interface, this was reinforced by reminder\nprompt at the beginning of every paragraph, and by\ndisabling copy-paste functionality on the paragraph\ntext.",
+      "page": 4,
+      "charStart": 12557,
+      "charEnd": 12717,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"a\" dropped."
+    },
+    {
+      "id": "E06-c12",
+      "quote": "Clark and Etzioni (2016)\ndescribe the task of solving 4th grade science exams,\nand stress the need to reason world knowledge.",
+      "page": 3,
+      "charStart": 7944,
+      "charEnd": 8074,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"with\" dropped."
+    },
+    {
+      "id": "E06-c13",
+      "quote": "Separate features are used\nfor the words the left, to the right, inside the span, and in the whole\nsentence.",
+      "page": 7,
+      "charStart": 23460,
+      "charEnd": 23571,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"to\" dropped."
+    },
+    {
+      "id": "E06-c14",
+      "quote": "Finally,\nwe find that GPT-3 can generate samples analysis procedure articles which human evaluators have difficulty\napparatus from articles written by humans.",
+      "page": 1,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E08 p1, 3 words replaced."
+    },
+    {
+      "id": "E06-c15",
+      "quote": "These details protocol when considering rodent\nmicrocircuity (that has constraint impetus from mechanism transgenics).",
+      "page": 4,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E11 p4, 3 words replaced."
+    }
+  ]
+}

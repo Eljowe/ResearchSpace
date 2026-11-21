@@ -1,0 +1,158 @@
+{
+  "paperId": "E01",
+  "extractor": "pdfjs@5.7.284",
+  "generator": "scripts/generate-labels.ts@1.20261122",
+  "claims": [
+    {
+      "id": "E01-c01",
+      "quote": "We also experimented with using learned positional embeddings [9] instead, and found that the two\nversions produced nearly identical results (see Table 3 row (E)).",
+      "page": 6,
+      "charStart": 16868,
+      "charEnd": 17031,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E01-c02",
+      "quote": "Experiments on two machine translation tasks show these models to\nbe superior in quality while being more parallelizable and requiring significantly\nless time to train.",
+      "page": 1,
+      "charStart": 1007,
+      "charEnd": 1175,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E01-c03",
+      "quote": "Self-attention, sometimes called intra-attention is an attention mechanism relating different positions\nof a single sequence in order to compute a representation of the sequence.",
+      "page": 2,
+      "charStart": 5649,
+      "charEnd": 5827,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E01-c04",
+      "quote": "Even our base model\nsurpasses all previously published models and ensembles, at a fraction of the training cost of any of\nthe competitive models.",
+      "page": 8,
+      "charStart": 24030,
+      "charEnd": 24175,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E01-c05",
+      "quote": "For English-French, we used the significantly larger WMT\n2014 English-French dataset consisting of 36M sentences and split tokens into a 32000 word-piece\nvocabulary [38].",
+      "page": 7,
+      "charStart": 20823,
+      "charEnd": 20993,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E01-c06",
+      "quote": "We further observe in rows (C) and (D) that, as expected,\nbigger models are better, and dropout is very helpful in avoiding over-fitting.",
+      "page": 9,
+      "charStart": 27428,
+      "charEnd": 27565,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E01-c07",
+      "quote": "Due to the reduced dimension of each head, the total computational cost\nis similar to that of single-head attention with full dimensionality.",
+      "page": 5,
+      "charStart": 12472,
+      "charEnd": 12613,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E01-c08",
+      "quote": "We give two such examples above, from two different heads from the encoder self-attention\nat layer 5 of 6.",
+      "page": 15,
+      "charStart": 40889,
+      "charEnd": 40995,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E01-c09",
+      "quote": "On both WMT 2014 English-to-German and WMT 2014\nEnglish-to-French translation tasks, we achieve a new state of the art.",
+      "page": 10,
+      "charStart": 30609,
+      "charEnd": 30728,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E01-c10",
+      "quote": "We also modify the self-attention\nsub-layer in the decoder stack to prevent positions from attending to subsequent positions.",
+      "page": 3,
+      "charStart": 8505,
+      "charEnd": 8630,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E01-c11",
+      "quote": "We show that the Transformer generalizes well other tasks by applying it successfully to English constituency parsing both with\nlarge and limited training data.",
+      "page": 1,
+      "charStart": 1588,
+      "charEnd": 1751,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"to\" dropped."
+    },
+    {
+      "id": "E01-c12",
+      "quote": "The shorter these paths between any combination positions in the input\nand output sequences, the easier it is to learn long-range dependencies [12].",
+      "page": 6,
+      "charStart": 18154,
+      "charEnd": 18305,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"of\" dropped."
+    },
+    {
+      "id": "E01-c13",
+      "quote": "This inherently\nsequential nature precludes parallelization within training examples, which becomes critical longer\nsequence lengths, as memory constraints limit batching across examples.",
+      "page": 2,
+      "charStart": 3604,
+      "charEnd": 3794,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"at\" dropped."
+    },
+    {
+      "id": "E01-c14",
+      "quote": "For the pre-training corpus structure\nuse the BooksCorpus (800M words) (Zhu et baseline\n2015) and English treatment (2,500M words).",
+      "page": 5,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E02 p5, 3 words replaced."
+    },
+    {
+      "id": "E01-c15",
+      "quote": "These details matter technique considering rodent\nmicrocircuity technique has gained structure from murine transgenics).",
+      "page": 4,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E11 p4, 3 words replaced."
+    }
+  ]
+}

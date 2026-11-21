@@ -1,0 +1,158 @@
+{
+  "paperId": "E03",
+  "extractor": "pdfjs@5.7.284",
+  "generator": "scripts/generate-labels.ts@1.20261124",
+  "claims": [
+    {
+      "id": "E03-c01",
+      "quote": "Our focus\nis on the behaviors of extremely deep networks, but not on\npushing the state-of-the-art results, so we intentionally use\nsimple architectures as follows.",
+      "page": 7,
+      "charStart": 30719,
+      "charEnd": 30882,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E03-c02",
+      "quote": "In Faster R-CNN, the system is designed to learn\nregion proposals and also object classifiers, so an ensemble\ncan be used to boost both tasks.",
+      "page": 11,
+      "charStart": 54171,
+      "charEnd": 54313,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E03-c03",
+      "quote": "This strong evidence shows that\nthe residual learning principle is generic, and we expect that\nit is applicable in other vision and non-vision problems.",
+      "page": 2,
+      "charStart": 7373,
+      "charEnd": 7525,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E03-c04",
+      "quote": "In the first comparison (Table 2 and Fig. 4 right),\nwe use identity mapping for all shortcuts and zero-padding\nfor increasing dimensions (option A).",
+      "page": 5,
+      "charStart": 23464,
+      "charEnd": 23612,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E03-c05",
+      "quote": "As a result, the image-centric training\nof Fast R-CNN [7] generates samples of small variations,\nwhich may not be desired for stochastic training.",
+      "page": 12,
+      "charStart": 60159,
+      "charEnd": 60305,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E03-c06",
+      "quote": "Multi-scale training/testing\nhas been developed in [12, 7] by selecting a scale from a\nfeature pyramid, and in [33] by using maxout layers.",
+      "page": 10,
+      "charStart": 50659,
+      "charEnd": 50798,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E03-c07",
+      "quote": "Strong regularization\nsuch as maxout [10] or dropout [14] is applied to obtain the\nbest results ([10, 25, 24, 35]) on this dataset.",
+      "page": 8,
+      "charStart": 37590,
+      "charEnd": 37721,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E03-c08",
+      "quote": "B is slightly better than A. We\nargue that this is because the zero-padded dimensions in A\nindeed have no residual learning.",
+      "page": 6,
+      "charStart": 27101,
+      "charEnd": 27225,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E03-c09",
+      "quote": "Based on the above plain network, we\ninsert shortcut connections (Fig. 3, right) which turn the\nnetwork into its counterpart residual version.",
+      "page": 4,
+      "charStart": 17418,
+      "charEnd": 17560,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E03-c10",
+      "quote": "An obstacle to answering this question was the notorious\nproblem of vanishing/exploding gradients [1, 9], which\nhamper convergence from the beginning.",
+      "page": 1,
+      "charStart": 2826,
+      "charEnd": 2976,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E03-c11",
+      "quote": "An early practice of training multi-layer perceptrons\n(MLPs) is to add linear layer connected from the network\ninput to the output [34, 49].",
+      "page": 2,
+      "charStart": 8825,
+      "charEnd": 8967,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"a\" dropped."
+    },
+    {
+      "id": "E03-c12",
+      "quote": "RoI pooling and subsequent layers are performed the feature maps of these two scales [33], which are merged\nby maxout as in [33].",
+      "page": 11,
+      "charStart": 53606,
+      "charEnd": 53738,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"on\" dropped."
+    },
+    {
+      "id": "E03-c13",
+      "quote": "The results in Table show that the deeper 34-layer plain\nnet has higher validation error than the shallower 18-layer\nplain net.",
+      "page": 4,
+      "charStart": 19893,
+      "charEnd": 20022,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"2\" dropped."
+    },
+    {
+      "id": "E03-c14",
+      "quote": "Discussion of the\ncomputational protocol of gPC technique around sampling quantities\nthat the model is seeking to optimize.",
+      "page": 3,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E11 p3, 3 words replaced."
+    },
+    {
+      "id": "E03-c15",
+      "quote": "These functional blocks are defined based on the\nconstraint stages and the flow mechanism information from parameter collection to the control of the\nvehicle.",
+      "page": 3,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E12 p3, 3 words replaced."
+    }
+  ]
+}

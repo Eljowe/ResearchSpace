@@ -11,25 +11,15 @@
  *
  * Node executes this file directly (type stripping, Node 23.6+), but it does not
  * add file extensions to relative imports, while `src/` imports are
- * extensionless for the bundler. The synchronous resolve hook below retries a
- * failed relative resolution with `.ts`; it only ever runs after Node's own
- * resolution has failed, so real files always win.
+ * extensionless for the bundler. `scripts/lib/ts-hook.ts` installs the resolve
+ * hook for that; it is shared with `scripts/generate-labels.ts`.
  */
 
 import { readFile } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
 import { join } from 'node:path';
+import { registerTsResolveHook } from './lib/ts-hook.ts';
 
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    try {
-      return nextResolve(specifier, context);
-    } catch (error) {
-      if (!specifier.startsWith('.') || /\.[cm]?[jt]s$/.test(specifier)) throw error;
-      return nextResolve(specifier + '.ts', context);
-    }
-  },
-});
+registerTsResolveHook();
 
 const PDF_DIR = join('tests', 'fixtures', 'pdfs');
 

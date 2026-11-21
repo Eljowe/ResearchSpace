@@ -312,8 +312,8 @@ Each error has `{ code, message, details?, retryable }`. The command layer imple
 
 ```
 %APPDATA%\researchSpace\            (Tauri appDataDir)
-  app.db                            SQLite, WAL
-  app.db-wal / app.db-shm
+  researchspace.db                   SQLite, WAL
+  researchspace.db-wal / researchspace.db-shm
   sources\
     01J9Z...\
       original.pdf

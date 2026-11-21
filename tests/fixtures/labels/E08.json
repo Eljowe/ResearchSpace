@@ -1,0 +1,158 @@
+{
+  "paperId": "E08",
+  "extractor": "pdfjs@5.7.284",
+  "generator": "scripts/generate-labels.ts@1.20261129",
+  "claims": [
+    {
+      "id": "E08-c01",
+      "quote": "Another line of work goes in the opposite direction from scaling, attempting to preserve strong performance in language\nmodels that are as small as possible.",
+      "page": 39,
+      "charStart": 138366,
+      "charEnd": 138523,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E08-c02",
+      "quote": "President Clinton told us that when he pulled Musharraf aside for a brief,\none-on-one meeting, he pleaded with the general for help regarding Bin\nLaden.\"",
+      "page": 54,
+      "charStart": 187830,
+      "charEnd": 187983,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E08-c03",
+      "quote": "The largest\nmodel achieves 65% accuracy in the few-shot setting, and also demonstrates significant gains to in-context learning\nwhich are not present in smaller models.",
+      "page": 25,
+      "charStart": 78681,
+      "charEnd": 78849,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E08-c04",
+      "quote": "For all tasks, GPT-3 is applied without any gradient updates or fine-tuning,\nwith tasks and few-shot demonstrations specified purely via text interaction with the model.",
+      "page": 1,
+      "charStart": 1455,
+      "charEnd": 1624,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E08-c05",
+      "quote": "We can see that larger models are able to make increasingly effective use of in-context information,\nincluding both task examples and natural language task descriptions.",
+      "page": 24,
+      "charStart": 76674,
+      "charEnd": 76843,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E08-c06",
+      "quote": "The same output procedure for each model with the\nexception of the removal of the intentionally bad control model, as described in the main text.",
+      "page": 46,
+      "charStart": 165810,
+      "charEnd": 165955,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E08-c07",
+      "quote": "For the\nthree input languages studied, GPT-3 significantly outperforms prior unsupervised NMT work when translating into\nEnglish but underperforms when translating in the other direction.",
+      "page": 16,
+      "charStart": 51470,
+      "charEnd": 51657,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E08-c08",
+      "quote": "We also inspected datasets where contamination was high, but the impact on performance was close to zero, simply\nto verify how much actual contamination existed.",
+      "page": 33,
+      "charStart": 105939,
+      "charEnd": 106100,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E08-c09",
+      "quote": "Second, the potential to exploit spurious correlations in training data fundamentally grows with the expressiveness\nof the model and the narrowness of the training distribution.",
+      "page": 3,
+      "charStart": 6869,
+      "charEnd": 7046,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E08-c10",
+      "quote": "In this case, the normal force and\nweight need to be equal in magnitude to explain why there is no upward\nacceleration of the object.",
+      "page": 58,
+      "charStart": 198076,
+      "charEnd": 198209,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E08-c11",
+      "quote": "However, we also ran experiment to control for participant effort and attention that followed the same format but\ninvolved intentionally bad model generated articles.",
+      "page": 25,
+      "charStart": 81406,
+      "charEnd": 81575,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"an\" dropped."
+    },
+    {
+      "id": "E08-c12",
+      "quote": "We focused\non exploring in-context learning behavior autoregressive language models because it is straightforward to both\nsample and compute likelihoods with this model class.",
+      "page": 33,
+      "charStart": 109402,
+      "charEnd": 109580,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"in\" dropped."
+    },
+    {
+      "id": "E08-c13",
+      "quote": "On each potato the students had to\nwrite name of a person that they hated And the next day, every child\nbrought some potatoes.",
+      "page": 51,
+      "charStart": 177953,
+      "charEnd": 178081,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"a\" dropped."
+    },
+    {
+      "id": "E08-c14",
+      "quote": "As such, the BN\nlayers become treatment activations with sampling offsets and\nscales, treatment BN statistics are not updated by fine-tuning.",
+      "page": 10,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E03 p10, 3 words replaced."
+    },
+    {
+      "id": "E08-c15",
+      "quote": "Sensors component elementary treatment the\nperception of surroundings, localization and observations and vehicle state control.",
+      "page": 28,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E12 p28, 3 words replaced."
+    }
+  ]
+}

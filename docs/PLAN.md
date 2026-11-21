@@ -78,7 +78,7 @@ Durations assume one developer driving agents, 5 productive days per week. They 
 | M2 | Reader and grounded briefs | 12 | Brief generated on 10 papers; median coverage >= 80%; every resolved claim jumps to a visually correct location; per-section regeneration works; cost and tokens stored per paper; provider switch without restart |
 | M3 | Notes and citations | 8 | Note citing 5 papers and 3 passages exports to Markdown + `.bib`; citation renders in APA; clicking a passage reference opens the PDF at the quote; note-paper backlinks work |
 | M4 | Board | 5 | 200 nodes drag at >= 50 fps; positions and edges persist across restart; opening a paper from a node returns to the board at the prior viewport |
-| M5 | References and export | 6 | Same 10-paper library exports in APA, Chicago, IEEE, Vancouver, BibTeX, RIS; cited-only export excludes uncited sources; duplicate keys resolved; missing metadata warned |
+| M5 | References and export | 6 | Same 13-paper library (E01-E10 gate, E11-E13 extra) exports in APA, Chicago, IEEE, Vancouver, BibTeX, RIS; cited-only export excludes uncited sources; duplicate keys resolved; missing metadata warned |
 | M6 | Hardening and beta | 10 | Signed installer on a clean Windows VM; backup/restore round-trips a 300-paper library; scanned PDF detected with guidance; 200 MB / 1000-page PDF usable; keyboard-only pass on Library, Reader, Notes; error-state audit closed |
 
 Total: about 58 working days, roughly 12 weeks. M0.5 can overlap the last two days of M0 only if M0-06/M0-07 are done.
@@ -104,7 +104,7 @@ Total: about 58 working days, roughly 12 weeks. M0.5 can overlap the last two da
 
 | Risk | Mitigation |
 |---|---|
-| Quote resolution fails on two-column or footnote-heavy PDFs | M0.5 gate, 10-paper fixture spanning layouts, orphan UI, per-section regeneration |
+| Quote resolution fails on two-column or footnote-heavy PDFs | M0.5 gate, 13-paper fixture spanning layouts (E01-E10 gate, E11-E13 extra), orphan UI, per-section regeneration |
 | LLM produces paraphrases instead of quotes | Prompt rule, zod validation, quote length limit, rejection + single retry, hallucination spot check in EVALS |
 | PDF text extraction quality varies by producer | Store char-to-item map, keep `layout.json`, allow re-extraction with a new extractor version behind `ingest` |
 | Scope creep into reference management | CSL pivot plus import/export only; explicit non-goals |

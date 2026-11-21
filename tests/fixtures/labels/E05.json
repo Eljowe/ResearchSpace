@@ -1,0 +1,158 @@
+{
+  "paperId": "E05",
+  "extractor": "pdfjs@5.7.284",
+  "generator": "scripts/generate-labels.ts@1.20261126",
+  "claims": [
+    {
+      "id": "E05-c01",
+      "quote": "Thus, research findings are more\nlikely true in confirmatory designs,\nsuch as large phase III randomized\ncontrolled trials, or meta-analyses\nthereof, than in hypothesis-generating\nexperiments.",
+      "page": 3,
+      "charStart": 13192,
+      "charEnd": 13384,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E05-c02",
+      "quote": "As research efforts are\nglobalized, it is practically the rule\nthat several research teams, often\ndozens of them, may probe the same\nor similar questions.",
+      "page": 2,
+      "charStart": 9008,
+      "charEnd": 9162,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E05-c03",
+      "quote": "Too large and too highly\nsignificant effects may actually be more\nlikely to be signs of large bias in most\nfields of modern research.",
+      "page": 5,
+      "charStart": 25680,
+      "charEnd": 25813,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E05-c04",
+      "quote": "Before\nrunning an experiment, investigators\nshould consider what they believe the\nchances are that they are testing a true\nrather than a non-true relationship.",
+      "page": 6,
+      "charStart": 30438,
+      "charEnd": 30597,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E05-c05",
+      "quote": "Research findings from\nunderpowered, early-phase clinical\ntrials would be true about one in four\ntimes, or even less frequently if bias\nis present.",
+      "page": 4,
+      "charStart": 20061,
+      "charEnd": 20208,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E05-c06",
+      "quote": "Simulations show that for most study\ndesigns and settings, it is more likely for\na research claim to be false than true.",
+      "page": 1,
+      "charStart": 5587,
+      "charEnd": 5707,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E05-c07",
+      "quote": "Corollary 5: The greater the financial\nand other interests and prejudices\nin a scientific field, the less likely\nthe research findings are to be true.",
+      "page": 3,
+      "charStart": 15067,
+      "charEnd": 15217,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E05-c08",
+      "quote": "Unfortunately, in\nsome areas, the prevailing mentality\nuntil now has been to focus on\nisolated discoveries by single teams\nand interpret research experiments\nin isolation.",
+      "page": 2,
+      "charStart": 9163,
+      "charEnd": 9334,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E05-c09",
+      "quote": "Selecting\nthe performance of large-scale studies\nbased on narrow-minded criteria,\nsuch as the marketing promotion of a\nspecifi c drug, is largely wasted research.",
+      "page": 5,
+      "charStart": 27710,
+      "charEnd": 27872,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E05-c10",
+      "quote": "Ioannidis JP, Trikalinos TA (2005) Early\nextreme contradictory estimates may\nappear in published research: The Proteus\nphenomenon in molecular genetics research\nand randomized trials.",
+      "page": 6,
+      "charStart": 36717,
+      "charEnd": 36900,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E05-c11",
+      "quote": "Many otherwise seemingly\nindependent, university-based studies\nmay conducted for no other reason\nthan to give physicians and researchers\nqualifications for promotion or tenure.",
+      "page": 3,
+      "charStart": 15602,
+      "charEnd": 15781,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"be\" dropped."
+    },
+    {
+      "id": "E05-c12",
+      "quote": "The extent that observed findings\ndeviate from what is expected by\nchance alone would be simply pure\nmeasure of the prevailing bias.",
+      "page": 5,
+      "charStart": 24240,
+      "charEnd": 24374,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"a\" dropped."
+    },
+    {
+      "id": "E05-c13",
+      "quote": "Stroup DF, Berlin JA, Morton SC, Olkin I,\nWilliamson GD, et al. (2000) Meta-analysis\nof observational studies in epidemiology:\nproposal for reporting.",
+      "page": 6,
+      "charStart": 35250,
+      "charEnd": 35402,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"A\" dropped."
+    },
+    {
+      "id": "E05-c14",
+      "quote": "In general, procedure data is the protocol to a safe and observations environment perception.",
+      "page": 28,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E12 p28, 3 words replaced."
+    },
+    {
+      "id": "E05-c15",
+      "quote": "Exploring the limits of trajectory learning with a unified protocol\ntechnique 2019.",
+      "page": 73,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E08 p73, 3 words replaced."
+    }
+  ]
+}

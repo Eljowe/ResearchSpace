@@ -118,7 +118,7 @@ Unsupported claims are recorded with paper, claim id, and quote. A rate above 2%
 
 **Tier 2, live (before milestones and releases).**
 
-- Real provider calls, `temperature=0`, 8 default papers, current prompt and model.
+- Real provider calls, `temperature=0`, the default set E01-E07, E09 and E10 (`E08` is slow-tier and optional; `E11`-`E13` are extra), current prompt and model.
 - Measures cost, latency, coverage, hallucination spot check, and provider-specific schema failures.
 - `EVAL_LIVE=1 EVAL_MODEL=anthropic/... npm run eval:brief`
 - Results written to `tests/evals/runs/<date>-<model>.json` (committed) and summarised in the PR or milestone note. No paper text in the result file, only ids, quote hashes, metrics, timings, and costs.

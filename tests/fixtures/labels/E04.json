@@ -1,0 +1,158 @@
+{
+  "paperId": "E04",
+  "extractor": "pdfjs@5.7.284",
+  "generator": "scripts/generate-labels.ts@1.20261125",
+  "claims": [
+    {
+      "id": "E04-c01",
+      "quote": "Alternative criteria that do not approximate or bound the log-likelihood have also been proposed,\nsuch as score matching [18] and noise-contrastive estimation (NCE) [13].",
+      "page": 2,
+      "charStart": 4972,
+      "charEnd": 5142,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E04-c02",
+      "quote": "The generator nets used a mixture of rectifier linear activations [19,\n9] and sigmoid activations, while the discriminator net used maxout [10] activations.",
+      "page": 5,
+      "charStart": 17602,
+      "charEnd": 17758,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E04-c03",
+      "quote": "Advances in generative models that can sample but not estimate\nlikelihood directly motivate further research into how to evaluate such models.",
+      "page": 6,
+      "charStart": 19409,
+      "charEnd": 19551,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E04-c04",
+      "quote": "Acknowledgments\nWe would like to acknowledge Patrice Marcotte, Olivier Delalleau, Kyunghyun Cho, Guillaume\nAlain and Jason Yosinski for helpful discussions.",
+      "page": 8,
+      "charStart": 24858,
+      "charEnd": 25014,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E04-c05",
+      "quote": "Competition in this game drives\nboth teams to improve their methods until the counterfeits are indistiguishable from the genuine\narticles.",
+      "page": 1,
+      "charStart": 2861,
+      "charEnd": 2999,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E04-c06",
+      "quote": "Enforced tradeoff\nbetween mixing\nand power of\nreconstruction\ngeneration\nSynchronizing the\ndiscriminator with\nthe generator.",
+      "page": 7,
+      "charStart": 20933,
+      "charEnd": 21056,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E04-c07",
+      "quote": "See Figure 1 for a less formal, more pedagogical\nexplanation of the approach.",
+      "page": 3,
+      "charStart": 8494,
+      "charEnd": 8571,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E04-c08",
+      "quote": "On the convergence of Markovian stochastic algorithms with rapidly decreasing\nergodicity rates.",
+      "page": 9,
+      "charStart": 30773,
+      "charEnd": 30868,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E04-c09",
+      "quote": "However, rather than fitting a separate discriminative model, the\ngenerative model itself is used to discriminate generated data from samples a fixed noise distribution.",
+      "page": 2,
+      "charStart": 5699,
+      "charEnd": 5868,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E04-c10",
+      "quote": "The subderivatives of a supremum of convex functions include the\nderivative of the function at the point where the maximum is attained.",
+      "page": 5,
+      "charStart": 16368,
+      "charEnd": 16503,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E04-c11",
+      "quote": "Finally, some techniques do not involve defining probability distribution explicitly, but rather train\na generative machine to draw samples from the desired distribution.",
+      "page": 2,
+      "charStart": 6060,
+      "charEnd": 6232,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"a\" dropped."
+    },
+    {
+      "id": "E04-c12",
+      "quote": "This paper has demonstrated the viability the adversarial modeling framework, suggesting that\nthese research directions could prove useful.",
+      "page": 8,
+      "charStart": 24715,
+      "charEnd": 24857,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"of\" dropped."
+    },
+    {
+      "id": "E04-c13",
+      "quote": "Experiments demonstrate\nthe potential the framework through qualitative and quantitative evaluation of\nthe generated samples.",
+      "page": 1,
+      "charStart": 1186,
+      "charEnd": 1314,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"of\" dropped."
+    },
+    {
+      "id": "E04-c14",
+      "quote": "If the score on component clean subset is lower, this suggests technique may be\nmechanism the results.",
+      "page": 31,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E08 p31, 3 words replaced."
+    },
+    {
+      "id": "E04-c15",
+      "quote": "Our\nobject detection algorithm baseline procedure DET is the same\nas that for MS COCO in variance 9.",
+      "page": 11,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E03 p11, 3 words replaced."
+    }
+  ]
+}

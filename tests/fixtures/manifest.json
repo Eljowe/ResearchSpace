@@ -9,7 +9,7 @@
     "url": "https://arxiv.org/pdf/1706.03762",
     "sha256": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
     "bytes": 2215244,
-    "pages": null,
+    "pages": 15,
     "license": "arXiv non-exclusive",
     "tier": "default",
     "downloadedAt": "2026-11-21T12:12:15.131Z"
@@ -24,7 +24,7 @@
     "url": "https://arxiv.org/pdf/1810.04805",
     "sha256": "5692a5514787a8c6727b4ff3b726a3385798bc68e12138d1d4af83947e2acf6e",
     "bytes": 775166,
-    "pages": null,
+    "pages": 16,
     "license": "arXiv non-exclusive",
     "tier": "default",
     "downloadedAt": "2026-11-21T12:12:15.244Z"
@@ -39,7 +39,7 @@
     "url": "https://arxiv.org/pdf/1512.03385",
     "sha256": "1e0651b6810ecba34a3dbc5b5b0209226f889004607c1f203540a48d64e5a93a",
     "bytes": 819383,
-    "pages": null,
+    "pages": 12,
     "license": "arXiv non-exclusive",
     "tier": "default",
     "downloadedAt": "2026-11-21T12:12:15.305Z"
@@ -54,7 +54,7 @@
     "url": "https://arxiv.org/pdf/1406.2661",
     "sha256": "ff5819e3a7b713c3bd3107b7de3d51fe0a347aa5d8444f0efdcf2345ef0a8b63",
     "bytes": 530482,
-    "pages": null,
+    "pages": 9,
     "license": "arXiv non-exclusive",
     "tier": "default",
     "downloadedAt": "2026-11-21T12:12:15.347Z"
@@ -69,7 +69,7 @@
     "url": "https://journals.plos.org/plosmedicine/article/file?id=10.1371/journal.pmed.0020124&type=printable",
     "sha256": "ffc1005680cb620eec4c913437dfabbf311b535cfe16cbaeb2faec1f92afc362",
     "bytes": 255629,
-    "pages": null,
+    "pages": 6,
     "license": "CC-BY-4.0",
     "tier": "default",
     "downloadedAt": "2026-11-21T12:12:15.944Z"
@@ -84,7 +84,7 @@
     "url": "https://arxiv.org/pdf/1606.05250",
     "sha256": "5169f9424ad6078815b99f5aa83724f42fa6826cedfb8ae303a8091d15c8450c",
     "bytes": 456847,
-    "pages": null,
+    "pages": 10,
     "license": "arXiv non-exclusive",
     "tier": "default",
     "downloadedAt": "2026-11-21T12:12:15.971Z"
@@ -99,7 +99,7 @@
     "url": "https://arxiv.org/pdf/1405.3531",
     "sha256": "16fbb5ba4985b289562ae9de7bbee54e97e616eeb14931a0cb7a30d6d2bc3bd9",
     "bytes": 451550,
-    "pages": null,
+    "pages": 11,
     "license": "arXiv non-exclusive",
     "tier": "default",
     "downloadedAt": "2026-11-21T12:12:16.013Z"
@@ -114,7 +114,7 @@
     "url": "https://arxiv.org/pdf/2005.14165",
     "sha256": "97fd272f1fdfc18677462d0292f5fbf26ca86b4d1b485c2dba03269b643a0e83",
     "bytes": 6768044,
-    "pages": null,
+    "pages": 75,
     "license": "arXiv non-exclusive",
     "tier": "slow",
     "downloadedAt": "2026-11-21T12:12:16.554Z"
@@ -129,7 +129,7 @@
     "url": "https://arxiv.org/pdf/1312.6114",
     "sha256": "bdcb63b79ed88f64f8ee2d43a721930d01dde5441a4dba20ecaa2342b34e017c",
     "bytes": 3926758,
-    "pages": null,
+    "pages": 14,
     "license": "arXiv non-exclusive",
     "tier": "default",
     "downloadedAt": "2026-11-21T12:12:16.859Z"
@@ -144,7 +144,7 @@
     "url": "https://arxiv.org/pdf/1301.3781",
     "sha256": "a44d7e22d2005752271c9cc1929c6462d4c8270916b063977992a883e3a54362",
     "bytes": 228716,
-    "pages": null,
+    "pages": 12,
     "license": "arXiv non-exclusive",
     "tier": "default",
     "downloadedAt": "2026-11-21T12:12:16.889Z"
@@ -159,7 +159,7 @@
     "url": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2016.01792/pdf",
     "sha256": "8f7f57cf9a553c734268a8265a47c3e44447935cd37b6310386265fa494f747c",
     "bytes": 3633346,
-    "pages": null,
+    "pages": 21,
     "license": "CC-BY-4.0",
     "tier": "extra",
     "downloadedAt": "2026-11-21T12:12:17.200Z",
@@ -175,7 +175,7 @@
     "url": "https://www.mdpi.com/1424-8220/21/6/2140/pdf",
     "sha256": "6637d5c8c3c5d6f71d4ea418d6d65862df456d6fe9ce88bcc4550635c49e24cd",
     "bytes": 4387743,
-    "pages": null,
+    "pages": 37,
     "license": "CC-BY-4.0",
     "tier": "extra",
     "downloadedAt": "2026-11-21T12:12:17.543Z",
@@ -191,7 +191,7 @@
     "url": "https://cdn.elifesciences.org/articles/43002/elife-43002-v1.pdf",
     "sha256": "127fbe38fd9cfc9b92c1a31d65d9ae26b0ae2b0b2bb8883c620f37af2b0a23eb",
     "bytes": 3387773,
-    "pages": null,
+    "pages": 72,
     "license": "CC-BY-4.0",
     "tier": "extra",
     "downloadedAt": "2026-11-21T12:12:17.782Z",

@@ -1,0 +1,158 @@
+{
+  "paperId": "E12",
+  "extractor": "pdfjs@5.7.284",
+  "generator": "scripts/generate-labels.ts@1.20261133",
+  "claims": [
+    {
+      "id": "E12-c01",
+      "quote": "An, P.; Ma, T.; Yu, K.; Fang, B.; Zhang, J.; Fu, W.; Ma, J. Geometric calibration for LiDAR-camera system fusing 3D-2D and 3D-3D\npoint correspondences.",
+      "page": 35,
+      "charStart": 168845,
+      "charEnd": 168996,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E12-c02",
+      "quote": "Sensor Technology in Autonomous Vehicles\nSensors are devices that map the detected events or changes in the surroundings\nto a quantitative measurement for further processing.",
+      "page": 5,
+      "charStart": 16594,
+      "charEnd": 16768,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E12-c03",
+      "quote": "We examined the three main categories of sensor\ncalibration, each of which is necessary: namely, intrinsic calibration, extrinsic calibration,\nand temporal calibration and related algorithms.",
+      "page": 29,
+      "charStart": 136097,
+      "charEnd": 136288,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E12-c04",
+      "quote": "In the AV context, algorithms, such as Convolutional Neural Network (CNN) and\nRecurrent Neural Network (RNN) are among the most employed algorithms in perception\nsystems.",
+      "page": 25,
+      "charStart": 119821,
+      "charEnd": 119991,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E12-c05",
+      "quote": "However, employing the perceived environment features requires multimodal sensors\nto extract the same features within the environment and is sensitive to the calibration\nenvironment [144,149].",
+      "page": 17,
+      "charStart": 58756,
+      "charEnd": 58948,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E12-c06",
+      "quote": "The platform and toolbox column\nrefer to the working environment of the toolbox and a reference link to the open-source calibration toolbox.",
+      "page": 18,
+      "charStart": 60882,
+      "charEnd": 61022,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E12-c07",
+      "quote": "We surveyed the technical performance and capabilities of sensors from various\nmanufacturers in different conditions, mainly focusing on vision cameras, LiDAR sensors,\nand radar sensors.",
+      "page": 28,
+      "charStart": 134615,
+      "charEnd": 134801,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E12-c08",
+      "quote": "In addition, LLF reduces\nlatency where the domain controller\ndoes not have to wait for the sensor\nto process the data before acting\nupon it.",
+      "page": 26,
+      "charStart": 126090,
+      "charEnd": 126230,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E12-c09",
+      "quote": "Harsh weather conditions,\nsuch as glare, snow, mist, rain, haze, and fog, can significantly impact the performance\nof the perception-based sensors for perception and navigation.",
+      "page": 2,
+      "charStart": 6941,
+      "charEnd": 7118,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E12-c10",
+      "quote": "LiDAR\nLight Detection and Ranging, or LiDAR, was first established in the 1960s and was\nwidely used in the mapping of aeronautical and aerospace terrain.",
+      "page": 8,
+      "charStart": 27216,
+      "charEnd": 27369,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E12-c11",
+      "quote": "Examples of\nthe proprioceptive sensors include Inertia Measurement Units (IMU), encoders, inertial\nsensors (gyroscopes magnetometers), and positioning sensors (Global Navigation\nSatellite System (GNSS) receivers).",
+      "page": 5,
+      "charStart": 17061,
+      "charEnd": 17278,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"and\" dropped."
+    },
+    {
+      "id": "E12-c12",
+      "quote": "This approach utilizes the correspondence between the captured\nimages from moving camera in a static scene to estimate the camera intrinsic and\nextrinsic parameters.",
+      "page": 16,
+      "charStart": 54266,
+      "charEnd": 54433,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"a\" dropped."
+    },
+    {
+      "id": "E12-c13",
+      "quote": "It integrates the acquired\ndata from multiple sensing modalities reduce the number of detection uncertainties\nand overcome the shortcomings of individual sensors operating independently.",
+      "page": 23,
+      "charStart": 95608,
+      "charEnd": 95797,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"to\" dropped."
+    },
+    {
+      "id": "E12-c14",
+      "quote": "Based on the above considerations,\none may deduce several interesting\ncorollaries about component trajectory structure a\nresearch finding is indeed true.",
+      "page": 2,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E05 p2, 3 words replaced."
+    },
+    {
+      "id": "E12-c15",
+      "quote": "This comparison is\nperformed by superficial error units being excited parameter networked\ntechnique units, and inhibited by technique descending prediction.",
+      "page": 9,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E11 p9, 3 words replaced."
+    }
+  ]
+}

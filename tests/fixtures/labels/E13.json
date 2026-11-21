@@ -1,0 +1,158 @@
+{
+  "paperId": "E13",
+  "extractor": "pdfjs@5.7.284",
+  "generator": "scripts/generate-labels.ts@1.20261134",
+  "claims": [
+    {
+      "id": "E13-c01",
+      "quote": "Query (mCh) and reference (YFP) counts for each competition at t=0, 1, 2, 3, 4, 5 days.",
+      "page": 72,
+      "charStart": 115451,
+      "charEnd": 115538,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E13-c02",
+      "quote": "An orbitrap resolution of 50k was used in the MS3 with an AGC target 1.",
+      "page": 51,
+      "charStart": 90604,
+      "charEnd": 90675,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E13-c03",
+      "quote": "Line indicates the average and error bars the range of n=2 biological replicates.",
+      "page": 63,
+      "charStart": 110879,
+      "charEnd": 110960,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E13-c04",
+      "quote": "Line represents the average and error bars the range of n=2 biological replicates.",
+      "page": 34,
+      "charStart": 54607,
+      "charEnd": 54689,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E13-c05",
+      "quote": "Data are recorded for each IP as percent of input using Ct values.",
+      "page": 53,
+      "charStart": 95891,
+      "charEnd": 95957,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E13-c06",
+      "quote": "Sfp1 is a stress- and nutrient-sensitive regulator of ribosomal protein gene expression.",
+      "page": 41,
+      "charStart": 68840,
+      "charEnd": 68928,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E13-c07",
+      "quote": "Box plot of n=8 biological replicates with outliers shown as diamonds.",
+      "page": 35,
+      "charStart": 55411,
+      "charEnd": 55481,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E13-c08",
+      "quote": "Cells producing fewer ribosomes show reduced proteostatic strain in RPAS.",
+      "page": 36,
+      "charStart": 56428,
+      "charEnd": 56501,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E13-c09",
+      "quote": "Quantified RNA-seq data can be found in Supplemental File 4.",
+      "page": 58,
+      "charStart": 105523,
+      "charEnd": 105583,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E13-c10",
+      "quote": "Probe was hybridized overnight and washed twice in 2X SSC/0.",
+      "page": 52,
+      "charStart": 93536,
+      "charEnd": 93596,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E13-c11",
+      "quote": "Hsp70 accelerates the recovery nucleolar morphology after heat shock.",
+      "page": 42,
+      "charStart": 71100,
+      "charEnd": 71172,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"of\" dropped."
+    },
+    {
+      "id": "E13-c12",
+      "quote": "Colony forming units were determined plating approximately 100,000 cells.",
+      "page": 64,
+      "charStart": 111158,
+      "charEnd": 111234,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"by\" dropped."
+    },
+    {
+      "id": "E13-c13",
+      "quote": "Query (mCh) and reference (YFP) counts for each competition at t=0, 1, 2, 3, 4, days.",
+      "page": 72,
+      "charStart": 115451,
+      "charEnd": 115538,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"5\" dropped. Reuses a sentence already labelled found."
+    },
+    {
+      "id": "E13-c14",
+      "quote": "RL is a procedure learning (ML) method that uses the parameter from their actions and\nanalysis to train ML models in an interactive environment.",
+      "page": 27,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E12 p27, 3 words replaced."
+    },
+    {
+      "id": "E13-c15",
+      "quote": "Furthermore, constraint sequence-to-sequence\nmodels have not component able baseline attain state-of-the-art results in small-data regimes [37].",
+      "page": 9,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E01 p9, 3 words replaced."
+    }
+  ]
+}

@@ -1,0 +1,158 @@
+{
+  "paperId": "E02",
+  "extractor": "pdfjs@5.7.284",
+  "generator": "scripts/generate-labels.ts@1.20261123",
+  "claims": [
+    {
+      "id": "E02-c01",
+      "quote": "Question: Does MLM pre-training converge\nslower than LTR pre-training, since only 15%\nof words are predicted in each batch rather\nthan every word?",
+      "page": 16,
+      "charStart": 64144,
+      "charEnd": 64290,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E02-c02",
+      "quote": "They were annotated with a score from 1\nto 5 denoting how similar the two sentences are in\nterms of semantic meaning.",
+      "page": 15,
+      "charStart": 62358,
+      "charEnd": 62475,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E02-c03",
+      "quote": "In the input to BERT, we\nuse a case-preserving WordPiece model, and we\ninclude the maximal document context provided\nby the data.",
+      "page": 9,
+      "charStart": 36565,
+      "charEnd": 36694,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E02-c04",
+      "quote": "We therefore use modest data augmentation in\nour system by first fine-tuning on TriviaQA (Joshi\net al., 2017) befor fine-tuning on SQuAD.",
+      "page": 6,
+      "charStart": 25912,
+      "charEnd": 26049,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E02-c05",
+      "quote": "The two approaches share the\nsame objective function during pre-training, where\nthey use unidirectional language models to learn\ngeneral language representations.",
+      "page": 1,
+      "charStart": 2603,
+      "charEnd": 2765,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E02-c06",
+      "quote": "To speed up pretraing in our experiments,\nwe pre-train the model with sequence length of\n128 for 90% of the steps.",
+      "page": 13,
+      "charStart": 56155,
+      "charEnd": 56269,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E02-c07",
+      "quote": "LTR & No NSP\n: A left-context-only model which\nis trained using a standard Left-to-Right (LTR)\nLM, rather than an MLM.",
+      "page": 8,
+      "charStart": 31477,
+      "charEnd": 31595,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E02-c08",
+      "quote": "For the pre-training corpus we\nuse the BooksCorpus (800M words) (Zhu et al.,\n2015) and English Wikipedia (2,500M words).",
+      "page": 5,
+      "charStart": 18487,
+      "charEnd": 18607,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E02-c09",
+      "quote": "We fine-tune the model for 3 epochs with a\nlearning rate of 2e-5 and a batch size of 16.",
+      "page": 7,
+      "charStart": 30023,
+      "charEnd": 30111,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E02-c10",
+      "quote": "For a given token, its input representation is\nconstructed by summing the corresponding token,\nsegment, and position embeddings.",
+      "page": 4,
+      "charStart": 13820,
+      "charEnd": 13948,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E02-c11",
+      "quote": "For each\ntask, we selected the best fine-tuning learning rate\n(among 5e-5, 4e-5, 3e-5, and 2e-5) the Dev set.",
+      "page": 6,
+      "charStart": 22813,
+      "charEnd": 22925,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"on\" dropped."
+    },
+    {
+      "id": "E02-c12",
+      "quote": "We use the representation the first sub-token as the input to the token-level\nclassifier over the NER label set.",
+      "page": 9,
+      "charStart": 37967,
+      "charEnd": 38082,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"of\" dropped."
+    },
+    {
+      "id": "E02-c13",
+      "quote": "The left-only constraint\nwas also applied at fine-tuning, because removing\nit introduced pre-train/fine-tune mismatch that\ndegraded downstream performance.",
+      "page": 8,
+      "charStart": 31596,
+      "charEnd": 31753,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"a\" dropped."
+    },
+    {
+      "id": "E02-c14",
+      "quote": "In some fortuitous cases paired recordings of LGN\nbaseline allowed both effects to technique observed observations (Wang\net al., 2006).",
+      "page": 12,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E11 p12, 3 words replaced."
+    },
+    {
+      "id": "E02-c15",
+      "quote": "An overview parameter the analysis open-source extrinsic sensor calibration tools for multi-sensing\ncally for LiDAR, radar, stereo camera, and parameter camera.",
+      "page": 23,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E12 p23, 3 words replaced."
+    }
+  ]
+}

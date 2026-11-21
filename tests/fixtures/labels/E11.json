@@ -1,0 +1,158 @@
+{
+  "paperId": "E11",
+  "extractor": "pdfjs@5.7.284",
+  "generator": "scripts/generate-labels.ts@1.20261132",
+  "claims": [
+    {
+      "id": "E11-c01",
+      "quote": "Burst firing is a property of all thalamic relay cells, and occurs\nwhen relay cells have been hyperpolarized for periods of 100 m\nor more.",
+      "page": 12,
+      "charStart": 67346,
+      "charEnd": 67484,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E11-c02",
+      "quote": "This modeling capacity must generalize across\nsituations where the object is viewed from any aspect, at any\ndistance, and under any conditions of illumination.",
+      "page": 2,
+      "charStart": 9519,
+      "charEnd": 9678,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E11-c03",
+      "quote": "Again, much of the recent evidence\npertains to the rodent brain, but similar traits are apparent in\nall other species that have been examined.",
+      "page": 10,
+      "charStart": 52441,
+      "charEnd": 52583,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E11-c04",
+      "quote": "Furthermore, it prompts us to consider how the LGN\nprocesses a descending prediction and generates an error signal\nby combining it with retinal input.",
+      "page": 11,
+      "charStart": 65122,
+      "charEnd": 65272,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E11-c05",
+      "quote": "Geniculo-cortical convergence from a linear array of LGN relay neurons is thought to be the primary mechanism generating orientation selectivity in cortical neurons.",
+      "page": 13,
+      "charStart": 72699,
+      "charEnd": 72864,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E11-c06",
+      "quote": "Laminar differences in the organization of hierarchy in rodents\nmay signal some departure from the canonical intrinsic circuitry\ntypical of carnivores and primates.",
+      "page": 4,
+      "charStart": 22055,
+      "charEnd": 22219,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E11-c07",
+      "quote": "This simple\nconception, the hierarchical exchange of prediction and prediction error, confronts a\nrich cortical microcircuitry that is yet to be fully documented.",
+      "page": 1,
+      "charStart": 1678,
+      "charEnd": 1840,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E11-c08",
+      "quote": "However,\nas the gPC template shows, the equation of unit type and\nprojection target can no longer be regarded as quite so simple.",
+      "page": 16,
+      "charStart": 95946,
+      "charEnd": 96075,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E11-c09",
+      "quote": "Layer 1 is the principal target, where the\nbackward afferents may influence neural activity through the\nprofuse apical dendritic arborisations of pyramidal cells.",
+      "page": 15,
+      "charStart": 90257,
+      "charEnd": 90419,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E11-c10",
+      "quote": "The latter problem\nis resolved, in principle, by the addition of this prediction to\nthe error unit activity of a rival channel.",
+      "page": 14,
+      "charStart": 78874,
+      "charEnd": 79001,
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
+    },
+    {
+      "id": "E11-c11",
+      "quote": "This work, attempting to distinguish the sources input to recognized classes and subclasses of CC and CS cells, is\nof limited volume.",
+      "page": 11,
+      "charStart": 61132,
+      "charEnd": 61268,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"of\" dropped."
+    },
+    {
+      "id": "E11-c12",
+      "quote": "The majority of corticogeniculate\nneurons cat V1 possess simple receptive fields, characterized\nby distinct ON and OFF subfields (Grieve and Sillito, 1995).",
+      "page": 12,
+      "charStart": 67702,
+      "charEnd": 67861,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"in\" dropped."
+    },
+    {
+      "id": "E11-c13",
+      "quote": "Analytically, of course, a configuration is never uniquely\nspecified by its 2D (retinal) image, so some degree of guesswork\nis obligatory.",
+      "page": 2,
+      "charStart": 9133,
+      "charEnd": 9274,
+      "expect": "fuzzy",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Fuzzy example: interior word \"3D\" dropped."
+    },
+    {
+      "id": "E11-c14",
+      "quote": "On each paragraph, crowdworkers were tasked\nwith asking trajectory answering up to 5 analysis on component\ncontent of that paragraph.",
+      "page": 4,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E06 p4, 3 words replaced."
+    },
+    {
+      "id": "E11-c15",
+      "quote": "The technique is an ablation\nstudy to evaluate structure baseline of different masking\nstrategies.",
+      "page": 16,
+      "expect": "not-found",
+      "labeler": "generator",
+      "checked": false,
+      "note": "Negative example: E02 p16, 3 words replaced."
+    }
+  ]
+}

@@ -12,6 +12,8 @@
     "test:watch": "vitest",
     "lint": "eslint . --max-warnings 0",
     "fixtures:fetch": "node scripts/fetch-fixtures.ts",
+    "generate-labels": "node scripts/generate-labels.ts",
+    "eval:anchors": "node tests/evals/resolve.eval.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
