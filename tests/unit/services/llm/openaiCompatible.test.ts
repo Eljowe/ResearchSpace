@@ -278,7 +278,7 @@ describe('recorded OpenCode Go exchange (gpt-6-luna)', () => {
     });
 
     expect(result.text).toBe(exchange.text);
-    expect(result.usage).toEqual({ inputTokens: 2126, outputTokens: 2303 });
+    expect(result.usage).toEqual({ inputTokens: 2519, outputTokens: 3720 });
     expect(result.finishReason).toBe('stop');
 
     const body = bodyOf(firstCall(script));

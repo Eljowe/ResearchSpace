@@ -123,7 +123,7 @@ Unsupported claims are recorded with paper, claim id, and quote. A rate above 2%
 - `EVAL_LIVE=1 EVAL_MODEL=anthropic/... npm run eval:brief`
 - Results written to `tests/evals/runs/<date>-<model>.json` (committed) and summarised in the PR or milestone note. No paper text in the result file, only ids, quote hashes, metrics, timings, and costs.
 
-**Provider matrix.** Mock is Tier 1 only; OpenCode Go runs both tiers against the chat-completions endpoint, with `gpt-6-luna` as the default model (`gpt-5.6-luna` and `gpt-5.4-nano` offered as hints; all three are verified served by `https://api.openai.com/v1`). The live proof on E01 with `gpt-6-luna` resolved 8/8 claims (100% coverage; 9 exact quotes, 0 fuzzy, 0 orphan) in 2 validation attempts at 4,342 prompt + 5,747 completion tokens over 50 s; its recording is `tests/fixtures/llm/opencode/gpt-6-luna-E01.json`, and the earlier `gpt-5.6-luna` recording stays as history. The native Anthropic transport (`src/services/llm/anthropic.ts`, `/v1/messages`) is on the recorded-fixture tier now (`tests/fixtures/llm/anthropic/`) and joins the live tier once a key is available; the Google transport (`src/services/llm/google.ts`, the Gemini OpenAI-compatible endpoint) is on the recorded-fixture tier too (`tests/fixtures/llm/google/`) and joins the live tier once a key is available; OpenAI and Ollama remain unimplemented.
+**Provider matrix.** Mock is Tier 1 only; OpenCode Go runs both tiers against the chat-completions endpoint, with `gpt-6-luna` as the default model (`gpt-5.6-luna` and `gpt-5.4-nano` offered as hints; all three are verified served by `https://api.openai.com/v1`). The live proof on E01 with `gpt-6-luna` under `brief@2` resolved 9/9 claims (100% coverage; 8 exact quotes, 1 fuzzy, 0 orphan) in 1 validation attempt at 2,519 prompt + 3,720 completion tokens over 32 s; its recording is `tests/fixtures/llm/opencode/gpt-6-luna-E01.json`, and the earlier `gpt-5.6-luna` recording stays as history. The native Anthropic transport (`src/services/llm/anthropic.ts`, `/v1/messages`) is on the recorded-fixture tier now (`tests/fixtures/llm/anthropic/`) and joins the live tier once a key is available; the Google transport (`src/services/llm/google.ts`, the Gemini OpenAI-compatible endpoint) is on the recorded-fixture tier too (`tests/fixtures/llm/google/`) and joins the live tier once a key is available; OpenAI and Ollama remain unimplemented.
 
 Recorded outputs are never hand-edited to make a test pass. If a prompt changes, new recordings are captured for the new `PROMPT_VERSION`; old recordings stay under the old version for comparison.
 
@@ -137,6 +137,8 @@ Recorded outputs are never hand-edited to make a test pass. If a prompt changes,
 6. Merge only when the fixture thresholds in section 3 pass. Never adjust a threshold in the same PR as a prompt change.
 
 Cache keys include the prompt version, so old briefs remain readable and comparable. The UI labels a brief with its version in the details popover.
+
+The current prompt is `brief@2`. v2 keeps v1's interpolation contract, JSON shape, quote rules, and length caps, and defines the four claim kinds: `result` (an outcome the section reports), `method` (how the work is done), `claim` (assertion, argument, definition, expectation, or requirement), and `limitation` (what the work does not establish). Requirements and motivation are never `result`, and an ambiguous sentence is a `claim`. v1 stays in `prompts/` untouched so briefs generated under `brief@1` keep their labels and recordings.
 
 ## 7. Harness
 

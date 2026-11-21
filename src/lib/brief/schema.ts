@@ -2,7 +2,7 @@
  * The brief contract. Every brief crosses an LLM boundary, so it is parsed
  * with these schemas before anything is stored or rendered.
  *
- * Rules encoded here are mirrored in `prompts/brief.v1.md` and enforced again
+ * Rules encoded here are mirrored in `prompts/brief.v2.md` and enforced again
  * by `validateBriefCandidate`:
  * - a claim carries one or more quotes, each a verbatim span of 6-25 words
  *   and 6-300 characters (longer quotes are rejected, never truncated),

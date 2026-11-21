@@ -6,9 +6,9 @@
  * never trusted on return; the validator checks ids, not ranges.
  */
 
-import briefV1Raw from '../../../prompts/brief.v1.md?raw';
+import briefV2Raw from '../../../prompts/brief.v2.md?raw';
 
-export const PROMPT_VERSION = 'brief@1';
+export const PROMPT_VERSION = 'brief@2';
 
 /** Per-section character budget (~3k tokens). Longer sections are truncated. */
 export const SECTION_CHAR_BUDGET = 12_000;
@@ -129,7 +129,7 @@ export function buildBriefPrompt(input: BuildBriefPromptInput): BriefPromptBuild
   ]);
 
   return {
-    prompt: fillTemplate(briefV1Raw, values),
+    prompt: fillTemplate(briefV2Raw, values),
     promptVersion: PROMPT_VERSION,
     truncatedSectionIds,
   };

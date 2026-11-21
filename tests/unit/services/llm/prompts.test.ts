@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import promptSource from '../../../../prompts/brief.v1.md?raw';
+import promptSource from '../../../../prompts/brief.v2.md?raw';
 import {
   PROMPT_VERSION,
   SECTION_CHAR_BUDGET,
@@ -19,11 +19,11 @@ const sections = [
 ];
 
 describe('buildBriefPrompt', () => {
-  it('uses brief@1 and leaves no placeholder behind', () => {
-    expect(PROMPT_VERSION).toBe('brief@1');
+  it('uses brief@2 and leaves no placeholder behind', () => {
+    expect(PROMPT_VERSION).toBe('brief@2');
     const { prompt, promptVersion } = buildBriefPrompt({ source, sections });
 
-    expect(promptVersion).toBe('brief@1');
+    expect(promptVersion).toBe('brief@2');
     expect(prompt).not.toContain('{{');
   });
 
@@ -84,6 +84,19 @@ describe('buildBriefPrompt', () => {
 
     expect(atBudget.truncatedSectionIds).toEqual([]);
     expect(overBudget.truncatedSectionIds).toEqual(['s2']);
+  });
+
+  it('keeps the claim-kind taxonomy and the conservative tiebreak', () => {
+    const { prompt } = buildBriefPrompt({ source, sections });
+
+    // Regression: v1 left the four kinds undefined, so a normative sentence
+    // could be presented as a `result`.
+    expect(prompt).toContain('- `result` - an empirical outcome this section reports');
+    expect(prompt).toContain('- `method` - how the work is done');
+    expect(prompt).toContain('- `claim` - an assertion, argument, definition');
+    expect(prompt).toContain('- `limitation` - something the authors acknowledge');
+    expect(prompt).toContain('When a sentence could be read as either `result` or `claim`');
+    expect(prompt).toContain('Never promote an introduction, background, or motivation sentence');
   });
 
   it('keeps the prompt file ASCII-only', () => {
