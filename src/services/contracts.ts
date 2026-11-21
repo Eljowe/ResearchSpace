@@ -33,9 +33,46 @@ export const appInfoSchema = z.object({
 
 export type AppInfo = z.infer<typeof appInfoSchema>;
 
+/**
+ * Source ids accepted by the file store and by `validate_segment` in
+ * `src-tauri/src/store/paths.rs`: ASCII alphanumerics, `-`, `_`, 1-64 chars.
+ * UUIDv7 ids fit; separators, dots and `..` do not.
+ */
+export const SAFE_STORE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * `store_write` payload; mirrors the `id`/`bytes` arguments in
+ * `src-tauri/src/commands/store.rs`. Tauri sends bytes as a JSON number array,
+ * so `Uint8Array` is the renderer-side shape and `Vec<u8>` is the Rust one.
+ */
+export const storeWritePayloadSchema = z.object({
+  id: z.string().regex(SAFE_STORE_ID),
+  bytes: z.instanceof(Uint8Array),
+});
+
+export type StoreWritePayload = z.infer<typeof storeWritePayloadSchema>;
+
+/** `store_write` response: the file path relative to the app data directory. */
+export const storeWriteResultSchema = z.object({
+  path: z.string().min(1),
+});
+
+export type StoreWriteResult = z.infer<typeof storeWriteResultSchema>;
+
+/** `store_read` response: raw bytes serialised by Tauri as a number array. */
+export const storeReadResultSchema = z
+  .array(z.number().int().min(0).max(255))
+  .transform((values) => Uint8Array.from(values));
+
+/** `store_delete` response: the Rust command returns `()`, which arrives as `null`. */
+export const storeDeleteResultSchema = z.null();
+
 /** Result schemas keyed by command name. Every registered command needs one. */
 export const commandResultSchemas = {
   app_info: appInfoSchema,
+  store_write: storeWriteResultSchema,
+  store_read: storeReadResultSchema,
+  store_delete: storeDeleteResultSchema,
 } satisfies Record<string, z.ZodType>;
 
 /**

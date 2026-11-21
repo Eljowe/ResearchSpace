@@ -5,14 +5,33 @@
 //! commands are thin adapters that validate input and map errors.
 
 pub mod commands;
+pub mod db;
 pub mod error;
+pub mod store;
+
+#[cfg(test)]
+pub(crate) mod testing;
+
+use tauri::Manager;
 
 /// Builds and runs the desktop shell. Returns never on success.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
+        // The database is opened and migrated once, before any command can run.
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            let database = db::Db::open(data_dir.join(db::DB_FILE_NAME))?;
+            app.manage(database);
+            Ok(())
+        })
         // Additional plugins (keychain, updater, ...) are registered here.
-        .invoke_handler(tauri::generate_handler![commands::app::app_info]);
+        .invoke_handler(tauri::generate_handler![
+            commands::app::app_info,
+            commands::store::store_write,
+            commands::store::store_read,
+            commands::store::store_delete,
+        ]);
 
     if let Err(error) = builder.run(tauri::generate_context!()) {
         eprintln!("researchSpace failed to start: {error}");

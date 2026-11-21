@@ -4,5 +4,7 @@
 //! and maps failures to `CommandError`. Long work is enqueued as a job instead.
 
 pub mod app;
+pub mod store;
 
 pub use app::{app_info, AppInfo};
+pub use store::{store_delete, store_read, store_write, StoredFile};

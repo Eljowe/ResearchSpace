@@ -1,0 +1,317 @@
+//! SQLite ownership and schema versioning.
+//!
+//! The database is opened once at startup (see `lib.rs`), migrated, and managed
+//! as Tauri state; commands borrow it through `with_connection`. Connection
+//! pragmas live in `connection`, embedded migrations in `migrate`.
+
+pub mod connection;
+pub mod migrate;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use rusqlite::Connection;
+use thiserror::Error;
+
+pub use migrate::{Migration, MigrationReport, MIGRATIONS};
+
+/// File name of the SQLite database inside the app data directory.
+pub const DB_FILE_NAME: &str = "researchspace.db";
+
+/// Failures below the command layer. Commands map these to `CommandError`.
+#[derive(Debug, Error)]
+pub enum DbError {
+    #[error("the database file could not be accessed: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("SQLite reported an error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("migration failed: {0}")]
+    Migration(String),
+    #[error("{0}")]
+    FutureSchema(String),
+    #[error("{0}")]
+    Config(String),
+    #[error("the database connection is unavailable after an earlier panic")]
+    Lock,
+}
+
+/// The single owned connection to `<app_data_dir>/researchspace.db`.
+///
+/// One mutex-guarded connection is enough for a single-user desktop app and
+/// keeps WAL writers serialised without a pool. Long work belongs in jobs, not
+/// in a held lock.
+pub struct Db {
+    connection: Mutex<Connection>,
+    path: PathBuf,
+}
+
+impl Db {
+    /// Opens (or creates) the database and applies every known migration.
+    pub fn open(path: impl Into<PathBuf>) -> Result<Self, DbError> {
+        Self::open_with_migrations(path, MIGRATIONS)
+    }
+
+    /// Opens the database and applies `migrations`; tests use this to inject a
+    /// broken or extra migration.
+    pub fn open_with_migrations(
+        path: impl Into<PathBuf>,
+        migrations: &[Migration],
+    ) -> Result<Self, DbError> {
+        let path = path.into();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let mut connection = connection::open(&path)?;
+        migrate::apply(&mut connection, &path, migrations)?;
+
+        Ok(Self {
+            connection: Mutex::new(connection),
+            path,
+        })
+    }
+
+    /// Location of the database file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Runs `query` against the connection. The guard is released on return.
+    pub fn with_connection<T>(
+        &self,
+        query: impl FnOnce(&Connection) -> Result<T, DbError>,
+    ) -> Result<T, DbError> {
+        let connection = self.connection.lock().map_err(|_| DbError::Lock)?;
+        query(&connection)
+    }
+
+    /// Highest applied migration, read from `PRAGMA user_version`.
+    pub fn schema_version(&self) -> Result<i64, DbError> {
+        self.with_connection(|connection| {
+            let version: i64 =
+                connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            Ok(version)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TempDir;
+    use rusqlite::params;
+
+    /// Every table named in `docs/DATA-MODEL.md` sections 2 and 3.
+    const DOCUMENTED_TABLES: &[&str] = &[
+        "schema_migrations",
+        "sources",
+        "source_files",
+        "sections",
+        "anchors",
+        "annotations",
+        "briefs",
+        "notes",
+        "note_refs",
+        "collections",
+        "collection_items",
+        "board_nodes",
+        "board_edges",
+        "jobs",
+        "settings",
+        "source_fts",
+        "note_fts",
+    ];
+
+    const DOCUMENTED_TRIGGERS: &[&str] = &[
+        "trg_sources_fts_insert",
+        "trg_sources_fts_update",
+        "trg_sources_fts_delete",
+        "trg_notes_fts_insert",
+        "trg_notes_fts_update",
+        "trg_notes_fts_delete",
+    ];
+
+    fn names_of(db: &Db, kind: &str) -> Vec<String> {
+        db.with_connection(|connection| {
+            let mut statement =
+                connection.prepare("SELECT name FROM sqlite_master WHERE type = ?1 ORDER BY name")?;
+            let names = statement
+                .query_map([kind], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(names)
+        })
+        .expect("sqlite_master should be readable")
+    }
+
+    #[test]
+    fn fresh_database_has_every_documented_table_and_trigger() {
+        let temp = TempDir::new("db-tables");
+        let db = Db::open(temp.join(DB_FILE_NAME)).expect("the database should open");
+
+        let tables = names_of(&db, "table");
+        for expected in DOCUMENTED_TABLES {
+            assert!(
+                tables.iter().any(|name| name == expected),
+                "missing table {expected}; found {tables:?}"
+            );
+        }
+
+        let triggers = names_of(&db, "trigger");
+        for expected in DOCUMENTED_TRIGGERS {
+            assert!(
+                triggers.iter().any(|name| name == expected),
+                "missing trigger {expected}; found {triggers:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn records_migration_one_and_sets_user_version() {
+        let temp = TempDir::new("db-version");
+        let db = Db::open(temp.join(DB_FILE_NAME)).expect("the database should open");
+
+        let rows = db
+            .with_connection(|connection| {
+                let mut statement =
+                    connection.prepare("SELECT version, name FROM schema_migrations ORDER BY version")?;
+                let rows = statement
+                    .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .expect("schema_migrations should be readable");
+
+        assert_eq!(rows, vec![(1, "init".to_string())]);
+        assert_eq!(db.schema_version().expect("user_version should be readable"), 1);
+    }
+
+    #[test]
+    fn second_open_applies_nothing() {
+        let temp = TempDir::new("db-reopen");
+        let path = temp.join(DB_FILE_NAME);
+
+        let first = Db::open(&path).expect("the first open should migrate");
+        let applied_at = first
+            .with_connection(|connection| {
+                let value: String = connection.query_row(
+                    "SELECT applied_at FROM schema_migrations WHERE version = 1",
+                    [],
+                    |row| row.get(0),
+                )?;
+                Ok(value)
+            })
+            .expect("the applied row should be readable");
+        drop(first);
+
+        let second = Db::open(&path).expect("the second open should be a no-op");
+        let (count, applied_at_after) = second
+            .with_connection(|connection| {
+                let count: i64 =
+                    connection.query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+                        row.get(0)
+                    })?;
+                let applied_at: String = connection.query_row(
+                    "SELECT applied_at FROM schema_migrations WHERE version = 1",
+                    [],
+                    |row| row.get(0),
+                )?;
+                Ok((count, applied_at))
+            })
+            .expect("schema_migrations should be readable");
+
+        assert_eq!(count, 1);
+        assert_eq!(applied_at, applied_at_after);
+        assert_eq!(second.schema_version().expect("user_version"), 1);
+    }
+
+    #[test]
+    fn foreign_keys_are_enforced() {
+        let temp = TempDir::new("db-foreign-keys");
+        let db = Db::open(temp.join(DB_FILE_NAME)).expect("the database should open");
+
+        let enabled: i64 = db
+            .with_connection(|connection| {
+                let enabled: i64 =
+                    connection.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
+                Ok(enabled)
+            })
+            .expect("foreign_keys should be readable");
+        assert_eq!(enabled, 1);
+
+        let rejected = db.with_connection(|connection| {
+            connection
+                .execute(
+                    "INSERT INTO source_files (id, source_id, rel_path, sha256, bytes)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params!["file-1", "missing-source", "sources/x/original.pdf", "abc", 10],
+                )
+                .map(|_| ())
+                .map_err(DbError::from)
+        });
+        assert!(
+            matches!(rejected, Err(DbError::Sqlite(_))),
+            "a dangling source_id must violate the foreign key"
+        );
+    }
+
+    #[test]
+    fn fts5_round_trips_sources_and_notes_through_their_triggers() {
+        let temp = TempDir::new("db-fts");
+        let db = Db::open(temp.join(DB_FILE_NAME)).expect("the database should open");
+
+        db.with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO sources (id, csl_json, cite_key, title, authors_text, abstract)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    "src-1",
+                    r#"{"id":"src-1"}"#,
+                    "doe2024",
+                    "Quantum entanglement in lattices",
+                    "Doe, Jane",
+                    "A study of decoherence."
+                ],
+            )?;
+            connection.execute(
+                "UPDATE source_fts SET body = ?1 WHERE source_id = ?2",
+                params!["lattice gauge theory", "src-1"],
+            )?;
+
+            let by_title: String = connection.query_row(
+                "SELECT source_id FROM source_fts WHERE source_fts MATCH 'entanglement'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(by_title, "src-1");
+
+            let by_body: String = connection.query_row(
+                "SELECT source_id FROM source_fts WHERE source_fts MATCH 'gauge'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(by_body, "src-1");
+
+            connection.execute(
+                "INSERT INTO notes (id, title, body_md) VALUES (?1, ?2, ?3)",
+                params!["note-1", "Reading log", "anchor resolution notes"],
+            )?;
+            let note_hit: String = connection.query_row(
+                "SELECT note_id FROM note_fts WHERE note_fts MATCH 'resolution'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(note_hit, "note-1");
+
+            connection.execute("DELETE FROM sources WHERE id = ?1", params!["src-1"])?;
+            let remaining: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM source_fts WHERE source_fts MATCH 'entanglement'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(remaining, 0, "the delete trigger should remove the FTS row");
+
+            Ok(())
+        })
+        .expect("the FTS round trip should succeed");
+    }
+}

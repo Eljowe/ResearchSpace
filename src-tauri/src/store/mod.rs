@@ -1,0 +1,167 @@
+//! File storage under the app data directory.
+//!
+//! Layout (`docs/ARCHITECTURE.md` section 12): `<app_data_dir>/sources/<id>/`
+//! holds one source's files, with paths derived from ids and never from user
+//! file names. `paths` validates ids and resolves them under the root; `atomic`
+//! writes files without exposing partial content.
+
+pub mod atomic;
+pub mod paths;
+
+pub use paths::{source_dir, source_file, validate_segment, SOURCES_DIR};
+
+use std::path::{Path, PathBuf};
+
+use thiserror::Error;
+
+/// Failures below the command layer. Commands map these to `CommandError`.
+#[derive(Debug, Error)]
+pub enum StoreError {
+    #[error("{0}")]
+    Invalid(String),
+    #[error("no stored file at {0}")]
+    NotFound(String),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// Writer for one app data directory. Cheap to construct per command.
+pub struct Store {
+    root: PathBuf,
+}
+
+impl Store {
+    /// Creates `sources/` when missing and canonicalises the root so later
+    /// containment checks compare real paths.
+    pub fn open(root: impl AsRef<Path>) -> Result<Self, StoreError> {
+        let root = root.as_ref();
+        std::fs::create_dir_all(root.join(paths::SOURCES_DIR))?;
+        let root = root.canonicalize()?;
+        Ok(Self { root })
+    }
+
+    /// The canonical app data directory this store writes under.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Writes `bytes` to `sources/<id>/<relative>` atomically.
+    ///
+    /// Returns the path relative to the app data dir, in the form stored in
+    /// `source_files.rel_path` (`sources/<id>/original.pdf`).
+    pub fn write(&self, id: &str, relative: &str, bytes: &[u8]) -> Result<String, StoreError> {
+        let target = paths::source_file(&self.root, id, relative)?;
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        atomic::write(&target, bytes)?;
+        Ok(format!("{}/{}/{}", paths::SOURCES_DIR, id, relative))
+    }
+
+    /// Reads `sources/<id>/<relative>`.
+    pub fn read(&self, id: &str, relative: &str) -> Result<Vec<u8>, StoreError> {
+        let target = paths::source_file(&self.root, id, relative)?;
+        match std::fs::read(&target) {
+            Ok(bytes) => Ok(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(
+                StoreError::NotFound(format!("{}/{}/{}", paths::SOURCES_DIR, id, relative)),
+            ),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Removes `sources/<id>` and everything under it. Idempotent: purging an
+    /// id that has no directory succeeds.
+    pub fn delete_source(&self, id: &str) -> Result<(), StoreError> {
+        let directory = paths::source_dir(&self.root, id)?;
+        match std::fs::remove_dir_all(&directory) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TempDir;
+
+    fn store(prefix: &str) -> (TempDir, Store) {
+        let temp = TempDir::new(prefix);
+        let store = Store::open(temp.path()).expect("the store should open");
+        (temp, store)
+    }
+
+    #[test]
+    fn round_trips_write_read_and_delete() {
+        let (_temp, store) = store("store-round-trip");
+        let id = "0192f3a1-7c4b-7d2e-9f00-1a2b3c4d5e6f";
+
+        let path = store
+            .write(id, "original.pdf", b"%PDF-1.7 bytes")
+            .expect("the write should succeed");
+        assert_eq!(path, format!("sources/{id}/original.pdf"));
+
+        let read = store.read(id, "original.pdf").expect("the read should succeed");
+        assert_eq!(read, b"%PDF-1.7 bytes");
+
+        store.delete_source(id).expect("the delete should succeed");
+        assert!(matches!(
+            store.read(id, "original.pdf"),
+            Err(StoreError::NotFound(_))
+        ));
+        // Purging twice is harmless.
+        store.delete_source(id).expect("a second delete should succeed");
+    }
+
+    #[test]
+    fn writes_replace_existing_content_atomically() {
+        let (_temp, store) = store("store-replace");
+        store.write("src-1", "text.json", b"{\"v\":1}").expect("first write");
+        store.write("src-1", "text.json", b"{\"v\":2}").expect("second write");
+
+        let read = store.read("src-1", "text.json").expect("read");
+        assert_eq!(read, b"{\"v\":2}");
+    }
+
+    #[test]
+    fn rejects_traversal_ids() {
+        let (temp, store) = store("store-traversal");
+
+        for id in ["..", "../escape", "..\\escape", "a/b", "sources/../../etc"] {
+            assert!(
+                matches!(store.write(id, "original.pdf", b"x"), Err(StoreError::Invalid(_))),
+                "accepted id {id}"
+            );
+        }
+
+        // Nothing was written outside the store's sources directory.
+        assert!(!temp.path().join("escape").exists());
+        assert!(!temp.path().join("original.pdf").exists());
+    }
+
+    #[test]
+    fn rejects_absolute_ids() {
+        let (_temp, store) = store("store-absolute");
+
+        for id in ["/etc/passwd", "C:\\Windows\\System32", "\\\\server\\share"] {
+            assert!(
+                matches!(store.write(id, "original.pdf", b"x"), Err(StoreError::Invalid(_))),
+                "accepted id {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_relative_paths_that_climb_out() {
+        let (_temp, store) = store("store-relative");
+
+        for relative in ["../escape.pdf", "nested/../../escape.pdf", ".."] {
+            assert!(
+                matches!(store.write("src-1", relative, b"x"), Err(StoreError::Invalid(_))),
+                "accepted relative path {relative}"
+            );
+        }
+    }
+}

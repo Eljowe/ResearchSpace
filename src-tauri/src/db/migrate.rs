@@ -1,0 +1,278 @@
+//! Embedded, forward-only schema migrations.
+//!
+//! Migration files live in `src-tauri/migrations/NNNN_short_name.sql` and are
+//! compiled in with `include_str!`; nothing is read from disk at runtime. Each
+//! pending migration runs in its own transaction and is recorded in
+//! `schema_migrations`, so a failure leaves neither partial schema nor a row.
+//!
+//! Policy: `docs/DATA-MODEL.md` section 4. A database written by a newer build
+//! is refused rather than migrated down.
+
+use std::path::Path;
+
+use rusqlite::{params, Connection};
+
+use super::DbError;
+
+/// One embedded migration. `version` is the number in the file name.
+#[derive(Debug, Clone, Copy)]
+pub struct Migration {
+    pub version: i64,
+    pub name: &'static str,
+    pub sql: &'static str,
+}
+
+/// Every migration this build knows, in the order they must be applied.
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "init",
+    sql: include_str!("../../migrations/0001_init.sql"),
+}];
+
+/// What a migration run did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrationReport {
+    /// Schema version before the run.
+    pub from_version: i64,
+    /// Schema version after the run.
+    pub to_version: i64,
+    /// Versions applied by this run, ascending; empty when already current.
+    pub applied: Vec<i64>,
+}
+
+/// Brings the database up to the newest known migration.
+///
+/// The caller must have opened a writable connection (`connection::open`).
+/// Pass `db_path` so an upgrade of a database that already holds data can be
+/// backed up before it runs.
+pub fn apply(
+    connection: &mut Connection,
+    db_path: &Path,
+    migrations: &[Migration],
+) -> Result<MigrationReport, DbError> {
+    validate_order(migrations)?;
+
+    let applied = applied_versions(connection)?;
+    let from_version = applied.last().copied().unwrap_or(0);
+
+    let known: Vec<i64> = migrations.iter().map(|migration| migration.version).collect();
+    let newest_known = known.last().copied().unwrap_or(0);
+    if let Some(unknown) = applied.iter().find(|version| !known.contains(version)) {
+        return Err(DbError::FutureSchema(format!(
+            "the database is at schema version {unknown}, which this build does not know"
+        )));
+    }
+    if from_version > newest_known {
+        return Err(DbError::FutureSchema(format!(
+            "the database is at schema version {from_version}, newer than {newest_known}"
+        )));
+    }
+
+    let pending: Vec<&Migration> = migrations
+        .iter()
+        .filter(|migration| !applied.contains(&migration.version))
+        .collect();
+    if pending.is_empty() {
+        return Ok(MigrationReport {
+            from_version,
+            to_version: from_version,
+            applied: Vec::new(),
+        });
+    }
+
+    // A fresh database has nothing worth backing up; an upgrade does.
+    if !applied.is_empty() {
+        let newest_pending = pending
+            .last()
+            .map(|migration| migration.version)
+            .unwrap_or(from_version);
+        backup_before_upgrade(connection, db_path, newest_pending)?;
+    }
+
+    for migration in &pending {
+        apply_one(connection, migration)?;
+    }
+
+    let to_version = pending
+        .last()
+        .map(|migration| migration.version)
+        .unwrap_or(from_version);
+    Ok(MigrationReport {
+        from_version,
+        to_version,
+        applied: pending.iter().map(|migration| migration.version).collect(),
+    })
+}
+
+/// Applies one migration inside a single transaction and records it.
+fn apply_one(connection: &mut Connection, migration: &Migration) -> Result<(), DbError> {
+    let transaction = connection.transaction()?;
+    transaction.execute_batch(migration.sql)?;
+    transaction.execute(
+        "INSERT INTO schema_migrations (version, name) VALUES (?1, ?2)",
+        params![migration.version, migration.name],
+    )?;
+    // DATA-MODEL: `user_version` mirrors the highest applied version as a fast check.
+    transaction.pragma_update(None, "user_version", migration.version)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Versions already recorded, ascending. A database with no `schema_migrations`
+/// table is fresh: migration 1 creates the table itself.
+fn applied_versions(connection: &Connection) -> Result<Vec<i64>, DbError> {
+    if !table_exists(connection, "schema_migrations")? {
+        return Ok(Vec::new());
+    }
+
+    let mut statement =
+        connection.prepare("SELECT version FROM schema_migrations ORDER BY version")?;
+    let versions = statement
+        .query_map([], |row| row.get::<_, i64>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(versions)
+}
+
+fn table_exists(connection: &Connection, name: &str) -> Result<bool, DbError> {
+    let count: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [name],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}
+
+fn validate_order(migrations: &[Migration]) -> Result<(), DbError> {
+    let mut previous = 0;
+    for migration in migrations {
+        if migration.version <= previous {
+            return Err(DbError::Migration(format!(
+                "migration versions must increase: {} follows {previous}",
+                migration.version
+            )));
+        }
+        previous = migration.version;
+    }
+    Ok(())
+}
+
+/// Copies the database to `backups/pre-migration-NNNN.db` before an upgrade,
+/// per DATA-MODEL section 4. The WAL is checkpointed first so a single-file
+/// copy holds every committed page.
+fn backup_before_upgrade(
+    connection: &Connection,
+    db_path: &Path,
+    version: i64,
+) -> Result<(), DbError> {
+    let Some(data_dir) = db_path.parent() else {
+        return Ok(());
+    };
+    let backups = data_dir.join("backups");
+    std::fs::create_dir_all(&backups)?;
+    connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+    let target = backups.join(format!("pre-migration-{version:04}.db"));
+    std::fs::copy(db_path, target)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{connection, Db, DbError};
+    use crate::testing::TempDir;
+
+    const UPGRADE_MIGRATIONS: &[Migration] = &[
+        MIGRATIONS[0],
+        Migration {
+            version: 2,
+            name: "add_note_pins",
+            sql: "CREATE TABLE note_pins (id TEXT PRIMARY KEY);",
+        },
+    ];
+
+    const BROKEN_MIGRATIONS: &[Migration] = &[
+        MIGRATIONS[0],
+        Migration {
+            version: 2,
+            name: "broken",
+            sql: "CREATE TABLE half_written (id TEXT PRIMARY KEY);
+                  INSERT INTO missing_table (id) VALUES ('x');",
+        },
+    ];
+
+    fn manual_versions(connection: &Connection) -> Vec<i64> {
+        applied_versions(connection).expect("schema_migrations should be readable")
+    }
+
+    #[test]
+    fn a_failing_migration_rolls_back_completely() {
+        let temp = TempDir::new("migrate-broken");
+        let path = temp.join("researchspace.db");
+        let mut connection = connection::open(&path).expect("the database should open");
+
+        let error = apply(&mut connection, &path, BROKEN_MIGRATIONS)
+            .expect_err("the broken migration should fail");
+        assert!(matches!(error, DbError::Sqlite(_)), "unexpected error: {error}");
+
+        assert_eq!(manual_versions(&connection), vec![1]);
+
+        let half_exists: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'half_written'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("sqlite_master should be readable");
+        assert_eq!(half_exists, 0, "the partial table should be rolled back");
+
+        let user_version: i64 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("user_version should be readable");
+        assert_eq!(user_version, 1);
+    }
+
+    #[test]
+    fn refuses_a_database_migrated_by_a_newer_build() {
+        let temp = TempDir::new("migrate-newer");
+        let path = temp.join("researchspace.db");
+        drop(Db::open_with_migrations(&path, UPGRADE_MIGRATIONS).expect("the upgrade should work"));
+
+        let error = match Db::open(&path) {
+            Ok(_) => panic!("a newer schema must be refused"),
+            Err(error) => error,
+        };
+        match error {
+            DbError::FutureSchema(message) => assert!(message.contains('2')),
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn backs_up_an_existing_database_before_upgrading_it() {
+        let temp = TempDir::new("migrate-backup");
+        let path = temp.join("researchspace.db");
+        drop(Db::open_with_migrations(&path, MIGRATIONS).expect("the fresh database should open"));
+
+        let report = apply(
+            &mut connection::open(&path).expect("the database should reopen"),
+            &path,
+            UPGRADE_MIGRATIONS,
+        )
+        .expect("the upgrade should work");
+        assert_eq!(report.applied, vec![2]);
+
+        let backup = temp.join("backups").join("pre-migration-0002.db");
+        assert!(backup.is_file(), "an upgrade should back up the database");
+    }
+
+    #[test]
+    fn rejects_migrations_that_are_not_in_ascending_order() {
+        let temp = TempDir::new("migrate-order");
+        let path = temp.join("researchspace.db");
+        let mut connection = connection::open(&path).expect("the database should open");
+
+        let error = apply(&mut connection, &path, &[MIGRATIONS[0], MIGRATIONS[0]])
+            .expect_err("duplicate versions should be refused");
+        assert!(matches!(error, DbError::Migration(_)));
+    }
+}
