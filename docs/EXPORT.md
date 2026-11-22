@@ -162,7 +162,6 @@ Collision handling:
 | Scope | Query | Use |
 |---|---|---|
 | Whole library | all non-deleted sources (`sources_csl_list`, optionally one project) | Backup, moving to another manager |
-| Collection | `collection_items` for collection | Reading list handoff |
 | Selection | explicit ids | Ad-hoc |
 | Cited only | distinct `cite_key` in `note_refs` for chosen notes | Thesis chapter bibliography |
 | Note | keys cited in one note, plus that note as Markdown | Draft handoff |
@@ -171,11 +170,9 @@ A scope is always resolved from the full live library, not from whatever filter
 the library screen is showing. `sources_csl_list` returns one row per live
 source (optionally project-scoped) with the stored `csl_json` and `cite_key`, so:
 
-- **Whole library** is every live source, even ones the current status, tag or
-  collection filter hides.
-- **Selection** is the explicitly selected source ids.
-- **Collection** is that collection's members, including members the current
+- **Whole library** is every live source, even ones the current status or tag
   filter hides.
+- **Selection** is the explicitly selected source ids.
 - **Cited from notes** is every key cited by the chosen notes, including a cited
   paper outside the current filter.
 

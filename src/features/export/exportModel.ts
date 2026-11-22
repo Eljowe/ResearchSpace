@@ -23,12 +23,9 @@ import { renderRIS } from '../../lib/export/ris';
 import type { CslSourceRow, SourceListRow } from '../../services/contracts';
 import { knownKeys } from '../notes/citationPickerModel';
 
-/** What an export covers. `collection` comes from the library's selected collection. */
+/** What an export covers. */
 export type ExportScope =
-  | { kind: 'library' }
-  | { kind: 'selection'; ids: string[] }
-  | { kind: 'cited'; noteIds: string[] }
-  | { kind: 'collection'; ids: string[] };
+  { kind: 'library' } | { kind: 'selection'; ids: string[] } | { kind: 'cited'; noteIds: string[] };
 
 export type ExportFormat =
   'apa' | 'chicago-author-date' | 'chicago-notes' | 'ieee' | 'vancouver' | 'bibtex' | 'ris';
@@ -104,6 +101,8 @@ export function sourceFromRow(row: SourceListRow): Source {
     authors,
     year: row.year,
     venue: row.container ?? '',
+    abstract: row.abstract,
+    url: row.url,
     status:
       row.readingStatus === 'read'
         ? 'read'
@@ -198,8 +197,8 @@ function citedKeysIn(noteIds: readonly string[], notes: readonly Note[]): Set<st
 
 /**
  * The items one scope covers, from any already-mapped item list. Library keeps
- * repository order; selection and collection keep the source order; cited
- * follows the first appearance of each key across the chosen notes.
+ * repository order; selection keeps the source order; cited follows the first
+ * appearance of each key across the chosen notes.
  */
 function scopeItems(
   items: readonly ExportItem[],
@@ -209,8 +208,7 @@ function scopeItems(
   switch (scope.kind) {
     case 'library':
       return [...items];
-    case 'selection':
-    case 'collection': {
+    case 'selection': {
       const ids = new Set(scope.ids);
       return items.filter((item) => item.id !== undefined && ids.has(item.id));
     }

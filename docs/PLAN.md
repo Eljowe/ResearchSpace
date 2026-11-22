@@ -15,7 +15,7 @@ Success signal: after two weeks, the user opens researchSpace before opening the
 ## 3. Core loop
 
 1. Import: drop PDFs, paste DOIs, paste arXiv links. Metadata resolves; duplicates are caught.
-2. Triage: library list with reading status, tags, collections, search.
+2. Triage: library list with reading status, tags, search.
 3. Read: open a paper in the three-pane reader. Generate a brief if absent.
 4. Verify: hover a claim to see its quote; click to jump to the sentence; leave a highlight or note.
 5. Synthesise: write a note that cites papers and specific passages; citations carry the quote.
@@ -43,7 +43,7 @@ If any of those steps needs a settings detour, the first-session goal fails.
 In scope:
 
 - Import PDF/DOI/arXiv/URL; Crossref and arXiv metadata; manual editing; dedupe by SHA-256 and DOI.
-- Library: list, sort, filter, tags, collections, reading status, FTS5 search.
+- Library: list, sort, filter, tags, reading status, FTS5 search.
 - Reader: virtualised PDF, text layer, section rail, zoom/fit, scroll memory.
 - Briefs: schema-validated LLM output, quote grounding, coverage, per-section regeneration, cost accounting.
 - Annotations: highlight, underline, note; anchors to text.
@@ -75,7 +75,7 @@ Durations assume one developer driving agents, 5 productive days per week. They 
 |---|---|---|---|
 | M0 | Skeleton and walking skeleton | 4 | App launches on Windows; SQLite migrates; a PDF imports, hashes, copies to the data dir; pdf.js extraction writes `text.json`/`layout.json`; `normalize()` and section detection pass fixtures |
 | M0.5 | Anchor spike (gate) | 3 | On 10 open-access papers: quote match rate >= 95%, range precision >= 99% (IoU >= 0.5 vs hand labels), 0 silently dropped quotes, resolution p95 < 150 ms per claim; re-anchoring leaves 0 orphans unaccounted; `docs/SPIKE.md` reproduces the numbers with one command |
-| M1 | Library and import breadth | 10 | 20 mixed imports (PDF, DOI, arXiv, URL) with correct metadata for >= 90%; duplicate PDF flagged; tags, collections, reading status, FTS search (< 200 ms on 300 papers); all failure states reachable |
+| M1 | Library and import breadth | 10 | 20 mixed imports (PDF, DOI, arXiv, URL) with correct metadata for >= 90%; duplicate PDF flagged; tags, reading status, FTS search (< 200 ms on 300 papers); all failure states reachable |
 | M2 | Reader and grounded briefs | 12 | Brief generated on 10 papers; median coverage >= 80%; every resolved claim jumps to a visually correct location; per-section regeneration works; cost and tokens stored per paper; provider switch without restart |
 | M3 | Notes and citations | 8 | Note citing 5 papers and 3 passages exports to Markdown + `.bib`; citation renders in APA; clicking a passage reference opens the PDF at the quote; note-paper backlinks work |
 | M4 | Board | 5 | 200 nodes drag at >= 50 fps; positions and edges persist across restart; opening a paper from a node returns to the board at the prior viewport |

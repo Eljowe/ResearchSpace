@@ -87,7 +87,6 @@ describe('scope counts', () => {
       expected: 1,
     },
     { label: 'empty selection', scope: { kind: 'selection', ids: [] }, expected: 0 },
-    { label: 'collection', scope: { kind: 'collection', ids: ['s1', 's4'] }, expected: 2 },
     { label: 'one cited note', scope: { kind: 'cited', noteIds: ['n1'] }, expected: 2 },
     {
       label: 'two notes, shared keys',
@@ -159,20 +158,6 @@ describe('scope resolution', () => {
     expect(built.count).toBe(5);
     expect(built.text.match(/\{okafor2024sparse,/g)).toHaveLength(2);
   });
-
-  it('counts a collection once per paper and ignores unknown ids', () => {
-    const scope: ExportScope = { kind: 'collection', ids: ['s1', 's1', 'missing', 's4'] };
-
-    expect(countFor(scope, sources, notes)).toBe(2);
-    expect(resolveItems(scope, sources, notes).map((item) => item.id)).toEqual(['s1', 's4']);
-  });
-
-  it('builds the same count it showed for the collection scope', () => {
-    const scope: ExportScope = { kind: 'collection', ids: ['s2', 's3'] };
-
-    expect(countFor(scope, sources, notes)).toBe(2);
-    expect(buildExport(scope, sources, notes, 'apa').count).toBe(2);
-  });
 });
 
 describe('sourceFromRow', () => {
@@ -182,6 +167,8 @@ describe('sourceFromRow', () => {
     authors: 'Okafor, Mira; Vaswani, Ashish',
     year: 2024,
     container: 'Transactions on Testing',
+    abstract: 'One sentence about the paper.',
+    url: 'https://example.org/paper',
     readingStatus: 'skimming',
     citeKey: 'okafor2024paper',
     tags: ['ml'],
@@ -196,6 +183,8 @@ describe('sourceFromRow', () => {
       authors: ['Okafor, Mira', 'Vaswani, Ashish'],
       year: 2024,
       venue: 'Transactions on Testing',
+      abstract: 'One sentence about the paper.',
+      url: 'https://example.org/paper',
       status: 'reading',
       tags: ['ml'],
       kind: 'pdf',
@@ -359,18 +348,6 @@ describe('desktop export from stored CSL', () => {
     expect(resolveCslItems(cited, rows, notes).map((item) => item.id)).toEqual(['s1', 's2']);
   });
 
-  it('includes collection members that the current filter hides', () => {
-    const collection = { kind: 'collection' as const, ids: ['s1', 's2', 's3'] };
-
-    expect(countFor(collection, filteredSources, notes)).toBe(1);
-    expect(countForCsl(collection, rows, notes)).toBe(3);
-    expect(resolveCslItems(collection, rows, notes).map((item) => item.id)).toEqual([
-      's1',
-      's2',
-      's3',
-    ]);
-  });
-
   it('includes a selected id the current filter hides', () => {
     const selection = { kind: 'selection' as const, ids: ['s2', 's3'] };
 
@@ -382,7 +359,6 @@ describe('desktop export from stored CSL', () => {
     const scopes: ExportScope[] = [
       { kind: 'library' },
       { kind: 'selection', ids: ['s2', 's3'] },
-      { kind: 'collection', ids: ['s1', 's4'] },
       { kind: 'cited', noteIds: ['n1', 'n2'] },
     ];
 

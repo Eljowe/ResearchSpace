@@ -21,7 +21,6 @@ import {
   type SourceListRow,
   type SourceMetadata,
 } from '../../services/contracts';
-import { addCollectionItem, removeCollectionItem } from '../../services/collections';
 import { duplicateEntry, scanDuplicates } from '../../services/duplicates';
 import { isTauriRuntime } from '../../services/ipc';
 import {
@@ -32,6 +31,7 @@ import {
 } from '../../services/metadata';
 import { checkDuplicate } from '../../services/merge';
 import { listNotes } from '../../services/notes';
+import { addProjectSource } from '../../services/projects';
 import {
   deleteSource,
   listSources,
@@ -39,18 +39,12 @@ import {
   setReadingStatus,
   type ListSourcesQuery,
 } from '../../services/sources';
-import {
-  ExportDialog,
-  type CollectionExportOption,
-  type ExportNotesStatus,
-} from '../export/ExportDialog';
+import { ExportDialog, type ExportNotesStatus } from '../export/ExportDialog';
 import { sourceFromRow } from '../export/exportModel';
-import { AddFromLibrary, AddToProjectButton } from '../projects/AddToProject';
-import { ProjectSelect } from '../projects/ProjectSwitcher';
-import { activeProjectOf, useProjects } from '../projects/projectStore';
+import { AddToProjectButton } from '../projects/AddToProject';
+import { ProjectSelect, visibleProjects } from '../projects/ProjectSwitcher';
+import { activeProjectOf, refreshProjects, useProjects } from '../projects/projectStore';
 import { BacklinksPanel } from './BacklinksPanel';
-import Collections, { type CollectionFilter } from './Collections';
-import { membershipIntent, membershipNotice, type MembershipIntent } from './collectionsModel';
 import { DuplicateDialog } from './DuplicateDialog';
 import ImportButton from './ImportButton';
 import ImportDialog from './ImportDialog';
@@ -71,7 +65,13 @@ import {
   type LibrarySortOrder,
 } from './libraryModel';
 import { type DuplicateEntry } from './mergeModel';
-import { failureLabel, type ImportJob } from './importQueueModel';
+import {
+  failureLabel,
+  filingTargetId,
+  importFiledNotice,
+  projectFilingProblem,
+  type ImportJob,
+} from './importQueueModel';
 import { listenForPdfDrops } from './pdfDrop';
 import { distinctTags, normalizeTags } from './tagModel';
 import './library.css';
@@ -80,7 +80,7 @@ type FilterId = 'all' | ReadingStatus;
 type ListState = 'idle' | 'loading' | 'ready' | 'failed';
 
 const FILTERS: Array<{ id: FilterId; label: string }> = [
-  { id: 'all', label: 'All' },
+  { id: 'all', label: 'Any status' },
   { id: 'unread', label: 'Unread' },
   { id: 'skimming', label: 'Skimming' },
   { id: 'read', label: 'Read' },
@@ -153,7 +153,7 @@ function errorText(caught: unknown): string {
 }
 
 /** Which inline state the Add-by-DOI form shows under the input. */
-type AddProblemKind = 'invalid' | 'not-found' | 'network' | 'desktop';
+type AddProblemKind = 'invalid' | 'not-found' | 'network' | 'desktop' | 'filing';
 
 interface AddProblem {
   kind: AddProblemKind;
@@ -209,11 +209,19 @@ export default function Library() {
   const [doiBusy, setDoiBusy] = useState(false);
   const [doiProblem, setDoiProblem] = useState<AddProblem | null>(null);
   const [doiRetry, setDoiRetry] = useState<BibliographicIdentifier | null>(null);
+  // The project the identifier form files into. It starts on the active project
+  // and follows every active-project switch; an explicit choice holds until then.
+  const [doiTarget, setDoiTarget] = useState<string>(activeProjectId ?? 'none');
   const [duplicateBusy, setDuplicateBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [duplicate, setDuplicate] = useState<DuplicateEntry | null>(null);
+  // The project the duplicate dialog may file the existing paper into; only the
+  // identifier form knows one, so the scan and PDF-import paths pass null.
+  const [duplicateProject, setDuplicateProject] = useState<{ id: string; name: string } | null>(
+    null,
+  );
   // Rows merged into a keeper stay in the shared repository (it has no delete),
   // so the screen hides them for this session.
   const [mergedAway, setMergedAway] = useState<ReadonlySet<string>>(() => new Set());
@@ -229,27 +237,6 @@ export default function Library() {
   // with the last save without rewriting the shared in-memory repository.
   const [tagOverlay, setTagOverlay] = useState<Record<string, string[]>>({});
   const [tagFilter, setTagFilter] = useState<string | null>(null);
-  const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>({
-    collectionId: null,
-    sourceIds: null,
-    collectionName: null,
-    targetId: null,
-    targetName: null,
-    memberIds: new Set<string>(),
-  });
-  // Bumped by "Add papers": the sidebar returns to All papers but keeps its
-  // filing target, so the next row click can still file a paper.
-  const [showAllToken, setShowAllToken] = useState(0);
-
-  // Membership writes go through `services/collections`; the revision makes the
-  // panel reload its counts, and the row/inspector state follows the filter.
-  const [collectionRevision, setCollectionRevision] = useState(0);
-  const [membershipBusy, setMembershipBusy] = useState(false);
-  const [membershipError, setMembershipError] = useState<string | null>(null);
-  const [membershipRetry, setMembershipRetry] = useState<{
-    sourceId: string;
-    intent: MembershipIntent;
-  } | null>(null);
 
   // Notes feed the export's cited-only scope from the notes service, not the
   // browser seed, so a desktop export matches what the Notes screen holds.
@@ -296,6 +283,12 @@ export default function Library() {
     importTrigger.current?.focus();
   }, []);
 
+  // The identifier form's filing target follows the active project. Keeping the
+  // choice in state lets the user override it without touching the switcher.
+  useEffect(() => {
+    setDoiTarget(activeProjectId ?? 'none');
+  }, [activeProjectId]);
+
   const tagsFor = useCallback(
     (source: Source): readonly string[] => tagOverlay[source.id] ?? source.tags,
     [tagOverlay],
@@ -329,21 +322,11 @@ export default function Library() {
       filterLibraryRows(rows, {
         readingStatus: statusFilter === 'all' ? null : statusFilter,
         tag: tagFilter,
-        memberIds: collectionFilter.sourceIds,
       }),
       sort,
       order,
     );
-  }, [
-    scopedSources,
-    tagsFor,
-    statusFor,
-    statusFilter,
-    tagFilter,
-    collectionFilter.sourceIds,
-    sort,
-    order,
-  ]);
+  }, [scopedSources, tagsFor, statusFor, statusFilter, tagFilter, sort, order]);
 
   useEffect(() => {
     if (!isDesktop) return undefined;
@@ -353,7 +336,6 @@ export default function Library() {
 
     const query: ListSourcesQuery = { sort, order, hiddenIds: mergedAway };
     if (statusFilter !== 'all') query.readingStatus = statusFilter;
-    if (collectionFilter.collectionId !== null) query.collectionId = collectionFilter.collectionId;
     if (tagFilter !== null) query.tag = tagFilter;
     if (activeProjectId !== null) query.projectId = activeProjectId;
 
@@ -379,7 +361,6 @@ export default function Library() {
     sort,
     order,
     statusFilter,
-    collectionFilter.collectionId,
     tagFilter,
     mergedAway,
     reloadToken,
@@ -451,6 +432,7 @@ export default function Library() {
   const bottomSpacer = rowWindow.totalHeight - rowWindow.end * LIBRARY_ROW_HEIGHT;
 
   const availableTags = useMemo(() => distinctTags(displayRows, (row) => row.tags), [displayRows]);
+  const doiProjectOptions = visibleProjects(projects);
 
   // Keep an active filter on screen even when its last paper lost the tag, so
   // the row never becomes an invisible filter the user cannot clear.
@@ -458,10 +440,6 @@ export default function Library() {
     if (tagFilter === null || availableTags.includes(tagFilter)) return availableTags;
     return [...availableTags, tagFilter];
   }, [availableTags, tagFilter]);
-
-  const handleCollectionFilter = useCallback((next: CollectionFilter): void => {
-    setCollectionFilter(next);
-  }, []);
 
   const handleTagsSaved = useCallback((sourceId: string, tags: string[]): void => {
     setTagOverlay((previous) => ({ ...previous, [sourceId]: tags }));
@@ -528,16 +506,6 @@ export default function Library() {
     return [...byId.values()];
   }, [liveSources, displayRows]);
 
-  const exportCollection = useMemo<CollectionExportOption | null>(() => {
-    const { collectionId, collectionName, sourceIds } = collectionFilter;
-    if (collectionId === null || collectionName === null) return null;
-    return {
-      id: collectionId,
-      name: collectionName,
-      sourceIds: [...(sourceIds ?? [])],
-    };
-  }, [collectionFilter]);
-
   const selectedRow = displayRows.find((row) => row.id === selectedId) ?? null;
   const selectedLive = liveSources.find((source) => source.id === selectedId);
   const selected =
@@ -550,47 +518,11 @@ export default function Library() {
   const selectedTags = selectedRow?.tags ?? (selected === undefined ? [] : tagsFor(selected));
   const selectedStatus =
     selectedRow?.readingStatus ?? (selected === undefined ? 'unread' : statusFor(selected));
-  const selectedInCollection =
-    selected === undefined ? false : collectionFilter.memberIds.has(selected.id);
 
   const refresh = (message: string | null): void => {
     setSources(repository.listSources());
     setReloadToken((token) => token + 1);
     setNotice(message);
-  };
-
-  const writeMembership = (sourceId: string, intent: MembershipIntent): void => {
-    const { targetId, targetName, memberIds } = collectionFilter;
-    if (targetId === null || targetName === null || membershipBusy) return;
-
-    const before = memberIds.size;
-    setMembershipBusy(true);
-    setMembershipError(null);
-    setMembershipRetry(null);
-    setNotice(null);
-
-    const write =
-      intent === 'add'
-        ? addCollectionItem(targetId, sourceId)
-        : removeCollectionItem(targetId, sourceId);
-
-    void write
-      .then((result) => {
-        setNotice(membershipNotice(intent, targetName, before, result.memberCount));
-        setCollectionRevision((revision) => revision + 1);
-        setReloadToken((token) => token + 1);
-      })
-      .catch((caught: unknown) => {
-        setMembershipError(errorText(caught));
-        setMembershipRetry({ sourceId, intent });
-      })
-      .finally(() => {
-        setMembershipBusy(false);
-      });
-  };
-
-  const handleToggleMembership = (sourceId: string): void => {
-    writeMembership(sourceId, membershipIntent(collectionFilter.memberIds, sourceId));
   };
 
   const handleImported = (result: ImportResult): void => {
@@ -611,6 +543,7 @@ export default function Library() {
 
     if (result.status === 'duplicate') {
       // The dialog offers Open and an idempotent merge into the existing row.
+      setDuplicateProject(null);
       setDuplicate({ kind: 'same-hash', sourceId: result.sourceId });
       refresh(null);
       return;
@@ -701,6 +634,7 @@ export default function Library() {
             `${groups.length} duplicate groups found. Showing the first; run the scan again after merging.`,
           );
         }
+        setDuplicateProject(null);
         setDuplicate(duplicateEntry(group));
       })
       .catch((caught: unknown) => {
@@ -739,15 +673,24 @@ export default function Library() {
   };
 
   // Add by DOI / arXiv: parse what was typed, look it up, and only then write.
-  // Importing the same DOI twice is not an error: the dialog offers to open or
-  // merge the paper the library already holds.
-  const importByIdentifier = (identifier: BibliographicIdentifier): void => {
+  // The optional target files the new paper into that project in the same step.
+  // Importing the same DOI twice is not an error: the dialog offers to open the
+  // paper, link a file, or add the existing paper to that project.
+  const importByIdentifier = (
+    identifier: BibliographicIdentifier,
+    targetProjectId: string | null,
+  ): void => {
     setDoiBusy(true);
     setDoiProblem(null);
     setDoiRetry(null);
     setNotice(null);
 
     const doi = identifier.kind === 'doi' ? identifier.value : undefined;
+    const targetProject =
+      targetProjectId === null
+        ? null
+        : (projects.projects.find((project) => project.id === targetProjectId) ?? null);
+    const targetName = targetProject?.name ?? null;
 
     void (async () => {
       const lookup = await lookupMetadata(identifier);
@@ -756,6 +699,9 @@ export default function Library() {
         const status = await checkDuplicate({ doi });
         if (status.existingSourceId !== null) {
           setDoi('');
+          setDuplicateProject(
+            targetProject === null ? null : { id: targetProject.id, name: targetProject.name },
+          );
           setDuplicate({ kind: 'same-doi', sourceId: status.existingSourceId });
           return;
         }
@@ -769,12 +715,37 @@ export default function Library() {
 
       if (result.status === 'duplicate') {
         setDoi('');
+        setDuplicateProject(
+          targetProject === null ? null : { id: targetProject.id, name: targetProject.name },
+        );
         setDuplicate({ kind: 'same-doi', sourceId: result.sourceId });
         return;
       }
 
       setDoi('');
-      refresh(`Imported “${lookup.csl.title}”.`);
+      if (targetProjectId === null) {
+        refresh(importFiledNotice(lookup.csl.title, null));
+        return;
+      }
+
+      try {
+        await addProjectSource(targetProjectId, result.sourceId);
+        await refreshProjects();
+        refresh(importFiledNotice(lookup.csl.title, targetName));
+      } catch (caught) {
+        // The import succeeded, so it must not be undone: only the membership
+        // failed, and the row action is the next step.
+        refresh(null);
+        setDoiProblem({
+          kind: 'filing',
+          message: projectFilingProblem(
+            lookup.csl.title,
+            targetName ?? 'the project',
+            errorLike(caught).code,
+          ),
+          retry: false,
+        });
+      }
     })()
       .catch((caught: unknown) => {
         const problem = addProblemFor(caught, identifier);
@@ -812,7 +783,7 @@ export default function Library() {
       return;
     }
 
-    importByIdentifier(identifier);
+    importByIdentifier(identifier, filingTargetId(activeProjectId, doiTarget));
   };
 
   const handleSortChange = (next: LibrarySort): void => {
@@ -952,21 +923,6 @@ export default function Library() {
 
       <div className="page__body">
         {notice !== null ? <div className="library-notice">{notice}</div> : null}
-        {membershipError === null ? null : (
-          <div className="library-notice" role="alert">
-            {membershipError}{' '}
-            {membershipRetry === null ? null : (
-              <button
-                type="button"
-                className="btn btn--sm"
-                onClick={() => writeMembership(membershipRetry.sourceId, membershipRetry.intent)}
-                disabled={membershipBusy}
-              >
-                Retry
-              </button>
-            )}
-          </div>
-        )}
         {listError !== null ? (
           <div className="library-notice" role="alert">
             {listError}{' '}
@@ -1055,6 +1011,27 @@ export default function Library() {
             </button>
           </form>
 
+          {doiProjectOptions.length > 0 ? (
+            <label className="doi-target">
+              <span className="field__hint doi-target__label">Add to</span>
+              <select
+                className="input doi-target__select"
+                value={doiTarget}
+                onChange={(event) => setDoiTarget(event.target.value)}
+                aria-label="Project to add the paper to"
+                title="Project to add the paper to"
+                disabled={doiBusy}
+              >
+                <option value="none">No project</option>
+                {doiProjectOptions.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+
           {doiProblem === null ? null : (
             <div className="field__hint" role="alert" style={{ flexBasis: '100%', margin: 0 }}>
               {doiProblem.message}{' '}
@@ -1062,7 +1039,9 @@ export default function Library() {
                 <button
                   type="button"
                   className="btn btn--sm"
-                  onClick={() => importByIdentifier(doiRetry)}
+                  onClick={() =>
+                    importByIdentifier(doiRetry, filingTargetId(activeProjectId, doiTarget))
+                  }
                   disabled={doiBusy}
                 >
                   Retry
@@ -1074,16 +1053,9 @@ export default function Library() {
 
         <div className="library-layout">
           <div className="card library-sidebar">
-            <div style={{ marginBottom: 12 }}>
+            <div className="library-sidebar__block">
               <ProjectSelect />
             </div>
-            <Collections
-              totalSources={isDesktop ? displayRows.length : scopedSources.length}
-              projectId={activeProjectId}
-              refreshToken={collectionRevision}
-              showAllToken={showAllToken}
-              onFilterChange={handleCollectionFilter}
-            />
           </div>
 
           <div className="library-main">
@@ -1135,17 +1107,7 @@ export default function Library() {
                         row={row}
                         selected={selectedId === row.id}
                         onSelect={setSelectedId}
-                        collection={
-                          collectionFilter.targetId === null || collectionFilter.targetName === null
-                            ? null
-                            : {
-                                id: collectionFilter.targetId,
-                                name: collectionFilter.targetName,
-                                member: collectionFilter.memberIds.has(row.id),
-                                busy: membershipBusy,
-                                onToggle: handleToggleMembership,
-                              }
-                        }
+                        projectScoped={activeProjectId !== null}
                       />
                     ))}
                     {bottomSpacer > 0 ? (
@@ -1160,44 +1122,18 @@ export default function Library() {
                 <div className="empty">Loading papers…</div>
               ) : null}
               {listState !== 'loading' && displayRows.length === 0 ? (
-                collectionFilter.collectionId !== null ? (
-                  (collectionFilter.sourceIds?.size ?? 0) === 0 ? (
-                    <div className="empty" role="status">
-                      <p>
-                        &ldquo;{collectionFilter.collectionName ?? 'This collection'}&rdquo; has no
-                        papers yet.
-                      </p>
-                      <p className="field__hint">
-                        Choose All papers to pick a paper, then file it with its collection control.
-                      </p>
-                      <button
-                        type="button"
-                        className="btn btn--sm"
-                        onClick={() => setShowAllToken((token) => token + 1)}
-                      >
-                        Add papers
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="empty">
-                      No papers in this collection match the current filters.
-                    </div>
-                  )
-                ) : activeProject !== undefined && activeProject.sourceCount === 0 ? (
+                activeProject !== undefined && activeProject.sourceCount === 0 ? (
                   <div className="empty" role="status">
-                    <p>This project has no papers yet - import or add from the library.</p>
+                    <p>No papers in “{activeProject.name}” yet.</p>
+                    <p className="field__hint">
+                      Import a PDF, or switch to All projects and use Add to another project on an
+                      existing paper.
+                    </p>
                     <div
                       className="form-row"
                       style={{ justifyContent: 'center', gap: 8, marginTop: 8 }}
                     >
-                      <button type="button" className="btn btn--sm" onClick={() => openImport()}>
-                        Import
-                      </button>
-                      <AddFromLibrary
-                        projectId={activeProject.id}
-                        projectName={activeProject.name}
-                        onAdded={() => setReloadToken((token) => token + 1)}
-                      />
+                      <ImportButton onOpen={() => openImport()} />
                     </div>
                   </div>
                 ) : (
@@ -1285,37 +1221,12 @@ export default function Library() {
                     key={`projects-${selected.id}`}
                     sourceId={selected.id}
                     label={`Add ${selected.title} to a project`}
+                    triggerText={
+                      activeProjectId === null ? 'Add to project' : 'Add to another project'
+                    }
                     showCount
                     onAdded={() => setReloadToken((token) => token + 1)}
                   />
-                </div>
-
-                <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-                  <p className="field__label">Collection</p>
-                  {collectionFilter.targetId === null || collectionFilter.targetName === null ? (
-                    <p className="field__hint">
-                      Select a collection in the sidebar to file this paper.
-                    </p>
-                  ) : (
-                    <div className="form-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="btn btn--sm"
-                        aria-pressed={selectedInCollection}
-                        disabled={membershipBusy}
-                        onClick={() => handleToggleMembership(selected.id)}
-                      >
-                        {selectedInCollection
-                          ? `Remove from ${collectionFilter.targetName}`
-                          : `Add to ${collectionFilter.targetName}`}
-                      </button>
-                      <span className="field__hint" style={{ margin: 0, alignSelf: 'center' }}>
-                        {selectedInCollection
-                          ? `In ${collectionFilter.targetName}.`
-                          : `Not in ${collectionFilter.targetName}.`}
-                      </span>
-                    </div>
-                  )}
                 </div>
 
                 <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
@@ -1382,7 +1293,6 @@ export default function Library() {
           sources={exportSources}
           notes={notes}
           selectedIds={selectedId === null ? [] : [selectedId]}
-          collection={exportCollection}
           notesStatus={notesStatus}
           notesError={notesError}
           onClose={closeExport}
@@ -1396,7 +1306,10 @@ export default function Library() {
           defaultProjectId={activeProjectId}
           onFinished={handleImportFinished}
           onProblem={(message) => setNotice(message)}
-          onDuplicate={(sourceId) => setDuplicate({ kind: 'same-hash', sourceId })}
+          onDuplicate={(sourceId) => {
+            setDuplicateProject(null);
+            setDuplicate({ kind: 'same-hash', sourceId });
+          }}
           onOpen={(sourceId) => {
             closeImport();
             navigate(`/reader/${sourceId}`);
@@ -1417,6 +1330,8 @@ export default function Library() {
           }}
           onMerged={handleMerged}
           onLinked={() => refresh('PDF linked to the existing paper.')}
+          project={duplicateProject}
+          onAdded={() => setReloadToken((token) => token + 1)}
         />
       ) : null}
     </div>

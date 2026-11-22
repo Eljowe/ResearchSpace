@@ -63,26 +63,24 @@ export function ReadingStatusControl({ status, onChange, disabled }: ReadingStat
   );
 }
 
-/** The row's collection toggle, built by the library for the active collection. */
-export interface RowCollectionControl {
-  id: string;
-  name: string;
-  /** True when the paper is a member of this collection. */
-  member: boolean;
-  busy: boolean;
-  onToggle: (sourceId: string) => void;
-}
-
 export interface PaperRowProps {
   row: LibraryRow;
   selected: boolean;
   onSelect: (id: string) => void;
-  /** Null when the library shows All papers and there is nothing to file into. */
-  collection?: RowCollectionControl | null;
+  /**
+   * True when the table is scoped to an active project: the paper is already in
+   * that project, so its row action offers another one.
+   */
+  projectScoped?: boolean;
 }
 
 /** One fixed-height library row; the table renders only the visible window. */
-export default function PaperRow({ row, selected, onSelect, collection = null }: PaperRowProps) {
+export default function PaperRow({
+  row,
+  selected,
+  onSelect,
+  projectScoped = false,
+}: PaperRowProps) {
   return (
     <tr
       className="library-row"
@@ -113,35 +111,6 @@ export default function PaperRow({ row, selected, onSelect, collection = null }:
               {row.container ?? 'Unknown venue'}
             </span>
           </span>
-          {collection === null ? null : (
-            <button
-              type="button"
-              className={collection.member ? 'chip chip--static chip--active' : 'chip chip--static'}
-              style={{
-                cursor: collection.busy ? 'progress' : 'pointer',
-              }}
-              aria-pressed={collection.member}
-              aria-label={
-                collection.member
-                  ? `Remove ${row.title.length > 0 ? row.title : 'this paper'} from ${collection.name}`
-                  : `Add ${row.title.length > 0 ? row.title : 'this paper'} to ${collection.name}`
-              }
-              title={
-                collection.member
-                  ? `In ${collection.name}; click to remove`
-                  : `Add to ${collection.name}`
-              }
-              disabled={collection.busy}
-              onClick={(event) => {
-                event.stopPropagation();
-                collection.onToggle(row.id);
-              }}
-            >
-              <span className="truncate" style={{ maxWidth: 160 }}>
-                {collection.member ? `In ${collection.name}` : `Add to ${collection.name}`}
-              </span>
-            </button>
-          )}
         </div>
       </td>
       <td className="library-table__cell--authors" style={{ paddingTop: 8, paddingBottom: 8 }}>
@@ -196,7 +165,14 @@ export default function PaperRow({ row, selected, onSelect, collection = null }:
           >
             {selected ? 'Editing' : 'Edit'}
           </button>
-          <AddToProjectButton sourceId={row.id} label={`Add ${row.title} to a project`} compact />
+          <AddToProjectButton
+            sourceId={row.id}
+            label={`Add ${row.title} to a project`}
+            title={`Add ${row.title} to a project`}
+            triggerText={projectScoped ? 'Add to another project' : 'Add to project'}
+            compact
+            align="end"
+          />
         </div>
       </td>
     </tr>

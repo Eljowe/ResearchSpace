@@ -39,21 +39,13 @@ import {
 } from './exportModel';
 import './export.css';
 
-type ScopeKind = 'library' | 'selection' | 'cited' | 'collection';
+type ScopeKind = 'library' | 'selection' | 'cited';
 
 type Phase =
   | { status: 'idle' }
   | { status: 'running' }
   | { status: 'done'; result: ExportRunResult }
   | { status: 'failed'; code: string; message: string };
-
-/** The library's selected collection, as the dialog needs it. */
-export interface CollectionExportOption {
-  id: string;
-  name: string;
-  /** Source ids the collection covers (its subtree, as the library filter does). */
-  sourceIds: readonly string[];
-}
 
 /** Where the notes list stands, so the cited scope can say why it is disabled. */
 export type ExportNotesStatus = 'loading' | 'ready' | 'failed';
@@ -63,8 +55,6 @@ export interface ExportDialogProps {
   notes: readonly Note[];
   /** Rows the library screen has selected; empty disables the selection scope. */
   selectedIds: readonly string[];
-  /** The active collection, or null when the library shows all papers. */
-  collection?: CollectionExportOption | null;
   /** Project whose live sources the desktop read is scoped to; absent means all. */
   projectId?: string;
   notesStatus?: ExportNotesStatus;
@@ -83,7 +73,6 @@ export function ExportDialog({
   sources,
   notes,
   selectedIds,
-  collection = null,
   projectId,
   notesStatus = 'ready',
   notesError = null,
@@ -190,11 +179,8 @@ export function ExportDialog({
   const scope = useMemo<ExportScope>(() => {
     if (scopeKind === 'selection') return { kind: 'selection', ids: [...selectedIds] };
     if (scopeKind === 'cited') return { kind: 'cited', noteIds: notes.map((note) => note.id) };
-    if (scopeKind === 'collection') {
-      return { kind: 'collection', ids: collection === null ? [] : [...collection.sourceIds] };
-    }
     return { kind: 'library' };
-  }, [scopeKind, selectedIds, notes, collection]);
+  }, [scopeKind, selectedIds, notes]);
 
   const countScope = useCallback(
     (next: ExportScope): number => {
@@ -208,20 +194,6 @@ export function ExportDialog({
   const totalSources = desktop ? (cslRows?.length ?? 0) : sources.length;
 
   const scopeChoices = useMemo(() => {
-    const collectionCount =
-      collection === null ? 0 : countScope({ kind: 'collection', ids: [...collection.sourceIds] });
-
-    const collectionHint =
-      collection === null
-        ? 'Select a collection in the library sidebar first.'
-        : collection.sourceIds.length === 0
-          ? `"${collection.name}" has no papers yet.`
-          : collectionCount === 0
-            ? `None of "${collection.name}" papers are live in the library.`
-            : desktop
-              ? `Only the papers in "${collection.name}", even outside the current filter.`
-              : `Only the papers in "${collection.name}".`;
-
     const citedHint =
       notesStatus === 'loading'
         ? 'Loading notes…'
@@ -252,13 +224,6 @@ export function ExportDialog({
         disabled: selectedIds.length === 0,
       },
       {
-        kind: 'collection' as const,
-        label: collection === null ? 'Collection' : `Collection: ${collection.name}`,
-        hint: collectionHint,
-        count: collectionCount,
-        disabled: collection === null || collection.sourceIds.length === 0 || collectionCount === 0,
-      },
-      {
         kind: 'cited' as const,
         label: 'Cited from notes',
         hint: citedHint,
@@ -266,7 +231,7 @@ export function ExportDialog({
         disabled: notesStatus !== 'ready' || notes.length === 0,
       },
     ];
-  }, [desktop, notes, notesStatus, notesError, selectedIds, collection, countScope]);
+  }, [desktop, notes, notesStatus, notesError, selectedIds, countScope]);
 
   const chooseScope = (next: ScopeKind): void => {
     setScopeKind(next);

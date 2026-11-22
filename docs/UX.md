@@ -24,18 +24,20 @@
 
 The shell is constant: title bar with app mark, primary nav (Library, Board, Notes), a search field, the project chip, and a settings button. The search field opens the command palette with `Ctrl+K`.
 
+The top-bar status pill is a model menu. It lists the models this machine can actually run: the installed local (Ollama) tags, the models of providers with a stored key, and Mock. The current choice carries a check, and each row names its basis as a compact note (`installed`, `subscription`, the list price such as `$3 / $15 per 1M`, or `no price listed`). Choosing a row saves provider and model together through the settings store, so the shell and every screen follow without a reload. The menu also offers `Model settings…`, and it has loading (`Checking what you can use…`), empty (Mock only) and failed (one sentence with `Try again`) states.
+
 ## 3. Library
 
 ```
 +--------------------------------------------------------------------------+
 | researchSpace    Library   Board   Notes          [Search papers  Ctrl+K] |
 +-------------------+------------------------------------------------------+
-| COLLECTIONS       |  All papers (128)            [Import v]   Sort: Added |
-|  All papers   128 |  [Search in library...]      Status: Any  Tag: Any   |
-|  Starred       12 |  +------------------------------------------------+  |
-|  Read later     9 |  | [ ] Attention Is All You Need       2017  o read |  |
-|  Transformer    34|  |     Vaswani, Shazeer, Parmar...     arXiv  86%   |  |
-|  Methods        21|  | [ ] BERT: Pre-training of Deep...  2019  o skim |  |
+| PROJECTS          |  All papers (128)            [Import v]   Sort: Added |
+|  All projects  128 |  [Search in library...]      Status: Any  Tag: Any   |
+|  Thesis         34 |  +------------------------------------------------+  |
+|  Grant          12 |  | [ ] Attention Is All You Need       2017  o read |  |
+|  Reading list    9 |  |     Vaswani, Shazeer, Parmar...     arXiv  86%   |  |
+|                   |  | [ ] BERT: Pre-training of Deep...  2019  o skim |  |
 |                   |  |     Devlin, Chang, Lee...           ACL    78%!  |  |
 | TAGS              |  | [ ] Estimating the Reproducibility 2015  o new  |  |
 |  #theory      (14)|  |     Open Science Collaboration      Science  --  |  |
@@ -46,22 +48,27 @@ The shell is constant: title bar with app mark, primary nav (Library, Board, Not
 
 - Row: checkbox, title (one line, ellipsis), authors (one line), year, venue, reading-status dot, coverage badge or `--`.
 - Coverage `< 80%` shows amber with `!`; clicking opens the coverage panel.
-- Selected row shows a right-side inspector when the window is >= 1280 px; below that, the inspector is a drawer. Inspector: metadata, abstract, tags, collections, reading status, actions (Open, Generate brief, Export citation, Delete).
+- Selected row shows a right-side inspector when the window is >= 1280 px; below that, the inspector is a drawer. Inspector: metadata, abstract, tags, reading status, actions (Open, Generate brief, Export citation, Delete).
 - Delete is in the inspector only. It opens an inline confirmation: “Delete “<title>”? Its notes and briefs stay; the PDF stays on disk.” Cancel keeps the paper; confirming soft-deletes it, clears the selection, drops the row and its counts, and shows a notice naming the paper. A failure stays inline in the inspector.
-- Sorting: Added, Title, Year, Last read. Filters combine: status, tag, collection, has PDF, metadata incomplete.
-- Bulk actions on selection: add to collection, tag, set status, export, delete.
+- Sorting: Added, Title, Year, Last read. Filters combine: status, tag, has PDF, metadata incomplete.
+- Bulk actions on selection: tag, set status, export, delete.
+- Add by DOI / arXiv: the form sits in the toolbar with a "Project to add the paper to" select. It starts on the active project and follows active-project switches; an explicit choice holds until the next switch, and `No project` is the first, explicit way to leave the paper unfiled. A successful import says `Imported “<title>” into “<project>”.`; with `No project` it says `Imported “<title>”.`. If the paper imports but cannot join the project, the paper stays in the library and the form's problem line names the failure and the row's project action as the next step.
+- Duplicate dialog: when the Add by DOI / arXiv form hits a paper already in the library, the dialog keeps the form's project and offers `Add to <project>` beside Open (and beside Link file for a same-DOI paper), so one paper can join several projects in one click; adding twice reports `Already in <project>.` and never creates a second membership. The "Find duplicates" scan passes no project and shows no such action.
+- Collections are dormant in v1; the tables and commands remain for a future release.
+- Reading-status chip: `Any status` (rather than `All`) so it does not read as `All papers` or `All projects`; its value is unchanged.
 
 ### 3.1 Project switcher
 
 Projects scope the library, notes, board and search without splitting the data; a paper can be in several projects. v1 runs as one implicit library; this is the v2 design (PLAN section 8, TASKS M7).
 
-- Placement: a project select at the top of the library rail, above COLLECTIONS, and the same control as a global chip in the top bar that shows the active project on every screen. Both open one menu: the live project list, "All projects", and "Manage projects" (create, rename, archive).
-- Default and scope: "All projects" is the initial state and shows everything. Choosing a project scopes the library list (member papers only), the collections tree (that project's collections plus the unfiled ones), the notes list, the board canvas and search.
+- Placement: the project list at the top of the library rail, and the same projects as a global chip in the top bar that shows the active project on every screen. The rail is the full list — `All projects` plus one row per project carrying its paper count and rename/archive icons, and a `+ New project` row; the chip opens the same projects as a menu.
+- Default and scope: "All projects" is the initial state and shows everything. Choosing a project scopes the library list (member papers only), the notes list, the board canvas and search.
 - Persistence: the active project id is stored in settings as `projects.activeId` and restored on launch; an archived or missing project falls back to "All projects" with a one-line notice.
-- Keyboard: the chip is a button with `aria-haspopup="listbox"`; arrow keys move in the menu, `Enter` selects, `Esc` closes and returns focus. The rail select is a native `<select>` in the tab order (nav, then project, then collections). Both announce the change in a live region ("Project: Thesis, 34 papers").
+- Keyboard: the chip is a button with `aria-haspopup="listbox"`; arrow keys move in the menu, `Enter` selects, `Esc` closes and returns focus. The rail rows are buttons in the tab order (nav, then the project rows and their icons). Both announce the change in a live region ("Project: Thesis, 34 papers").
 - Search: results are scoped to the active project; the results header carries an "All projects" toggle that widens the same query without switching the active project.
 - Briefs: unaffected. A brief hangs off a source and its content hash, so switching projects never regenerates or re-prices one; the same brief shows in every project the paper belongs to.
-- Empty state: "This project has no papers yet - import or add from the library." Two actions: Import (opens the dialog with this project preselected) and Add from library (opens a picker over all papers).
+- Row action: a library row reads `Add to project` while All projects is shown and `Add to another project` while a project scopes the table, because the paper is already in that project; both open the same menu of every project with its count.
+- Empty state: `No papers in “<name>” yet.` with `Import` (opens the dialog with this project preselected) and a hint that papers can also be added from another project: switch to All projects and use a row's `Add to another project`.
 
 ## 4. Import
 
@@ -122,6 +129,8 @@ Three panes, resizable, widths persisted per window size. Minimum window 1100 px
 ```
 
 Status: `/reader` and `/reader/src-001` render the offline stub document so the claim-to-highlight interaction works without a file. A routed library paper opens its stored PDF through the pdf.js viewer; when the stored file cannot be read, the document pane shows the typed reason instead of the sample text. The browser preview cannot read stored files and says so, pointing at the desktop app.
+
+`/reader` without a paper is the chooser. It lists only the active project's papers and names the scope under the heading; the `Project` select switches between a project and `All papers`, and the top bar and rail follow the same switch. `Import…` opens the import dialog with the active project preselected, and `Add from library…` lists papers that are already in the library but not in the project yet, each with one `Add`. A paper joins the project on import or on Add, and the scoped list refreshes in place; with no project active the add action is disabled and says "Choose a project first."
 
 ### 5.1 Rail
 
@@ -268,8 +277,10 @@ Empty query shows recent searches and suggested tags. No results: "No matches fo
 
 - Canvas pan with drag on empty space or space+drag; zoom with wheel+Ctrl; minimap bottom-right; fit view `0`.
 - Node click selects; double-click opens the paper or note; `Enter` opens the selected node. Node drag is local until drop, then one debounced update.
+- A paper card reads as a small content-sized record: kicker, a title of at most two lines, a two-line summary of the abstract (absent when the paper has none), first author and year, then a quiet gray origin line. A title-only card is compact; the summary and origin line grow the card instead of leaving an empty band. After a rename the origin line reads `was: <previous title>`; otherwise it carries the paper's URL, or `doi:<doi>` when only a DOI is known.
+- `Rename` on a paper or group card swaps the title for an inline field: Enter or blur saves, Escape cancels, and clearing the field returns the live library title (the stored rename is emptied, not defaulted).
 - Edge creation: drag from a node handle to another node; choose relation in a small menu. Edge label editable inline.
-- Groups are resizable frames; dragging a group moves its children.
+- Groups are resizable frames; dragging a group moves its children. Dropping a card inside a group frame joins it; the frame tints and outlines while a dragged card is over it, and dropping outside every group leaves the group. The group foot's `Add cards…` opens a searchable picker and is the keyboard path to the same membership. A member card shows `In “<group>”` with `Remove from group` to reverse it. The frame reads `N cards`, or `N hidden` while collapsed.
 - Deleted papers render as a placeholder node until removed, so the board never silently loses layout.
 
 ## 12. Settings and providers
@@ -291,7 +302,7 @@ Tabs: Providers, Models, Reading, Storage, Appearance, Privacy, About.
 +--------------------------------------------------------------------------+
 ```
 
-Providers tab per provider: key status ("Stored in Windows Credential Manager"), model list with context and price, "Test connection", default model. Missing key shows an inline field with "Save to keychain"; the key is never displayed after save, only "Replace". Under the model field, a billing line states the same basis as the brief: the list price per 1M input/output tokens for a listed hosted model, the subscription line for OpenCode Go, the local line for Mock and Local (Ollama), or "No list price is known for this model."
+Providers tab per provider: key status ("Stored in Windows Credential Manager"), model list with context and price, "Test connection", default model. Missing key shows an inline field with "Save to keychain"; the key is never displayed after save, only "Replace". The model is chosen from a selector of that provider's known model ids, from the same registry the request path uses; the first id is the provider default and is marked `(default)` when the list has more than one. Local (Ollama) lists the models the running server already holds first, labelled `installed`, then the suggested tags labelled with their approximate download size (`qwen3:4b — about 2.5 GB`); choosing a tag that is not installed makes the local card offer its download. A final `Custom model id…` entry reveals a text field, so an id outside the list stays possible (Mock has no such entry). Switching provider preselects that provider's default, so a model id from another provider is never carried over. Under the selector, a billing line states the same basis as the brief: the list price per 1M input/output tokens for a listed hosted model, the subscription line for OpenCode Go, the local line for Mock and Local (Ollama), or "No list price is known for this model." The same provider-and-model switch is available from the top-bar pill without opening Settings.
 
 **Local (Ollama).** A card, not a key form: Local shows no key fields and no "Save to keychain". It has a model selector (default `qwen3:4b`; the running server's installed models are listed first, and the suggested tags `qwen3:8b`, `gemma3:4b` and `llama3.2:3b` carry their approximate download size) and one "Set up local model" action. Both that action and a model download first open a modal info dialog: it names the two downloads (the runtime, about 180 MB on macOS and about 1.5-1.6 GB on Windows and Linux, once, from GitHub; the model, `<model>`, about its size, once, from the Ollama registry), the free space to have (about 7 GB for a 4B model including working room on Windows and Linux, less on macOS, more for a larger model) and the few minutes it takes, and says the app then starts a private server on this machine. It also says there is no separate Ollama install and no API key, the runtime is not bundled with the installer, paper text never leaves the computer, a cancelled download resumes by starting setup again, and the files live under the app's local data folder and can be removed there. "Start setup" (primary) begins it; "Not now", Cancel and Esc close the dialog and download nothing; focus moves into the dialog and back to the trigger, and it is a `role="dialog"` with `aria-modal="true"`. The install stage's paragraph on the card is one sentence about the one action and that nothing is bundled, because the sizes and caveats now live in the dialog. Setup runs through visible stages: runtime download with byte progress and Cancel, automatic private server start, model pull with progress and Cancel, then Ready with the endpoint, who serves it (your installed Ollama or the app's private one) and the installed models. An Ollama already running on `127.0.0.1:11434` is used as-is, without the runtime download or a server start, and the model pulls into that install's store. A failed step shows one plain sentence and "Try again"; browser mode says local models need the desktop app. A 4B model needs roughly 4-5 GB of RAM, and the first generation waits while the model loads into memory.
 
@@ -359,16 +370,23 @@ Single-letter shortcuts are ignored while an input, textarea, select, or content
 |---|---|---|---|
 | Library | Illustration-free text, "Import your first papers", drop zone button | Skeleton rows; import queue visible | DB open failure: full-screen with data dir path and "Open folder" |
 | Reader | No paper: return to library | Page skeleton, "Extracting page 3 of 15" | PDF parse error code + "Re-import" |
+| Reader chooser | Project with no papers: "No papers in <name> yet." with Import… and Add from library… in the header; no papers at all: "No papers yet. Import one in the Library."; search with no match: "No papers match ..." + Clear search; add panel with nothing left: "No other papers in the library." | Skeleton rows while the scoped list or the add panel loads | One sentence with Retry; a failed Add leaves its row and offers Retry |
 | Brief | Model selector, cost estimate, Generate | Streaming text with a subtle caret, coverage "pending" | Error code, retry, switch model, regenerate section |
 | Hosted key missing | Provider-issue block with "Use local model instead"; "Add key" stays in Settings | — | Rejected key: the same block and actions, with "Try again" |
 | Search | Recent searches, tags | Inline spinner in input, results skeleton | "Search index unavailable" + rebuild action |
 | Notes | "Write your first note" + create | Autosave indicator | "Could not save" with retry and local draft copy |
-| Board | Drop papers here / add from library | Imported nodes fade in | Layout load failure: "Start with an empty board" |
+| Board | Drop papers here / add from library; title-only cards are compact and a summary or origin line grows them | Imported nodes fade in | Layout load failure: "Start with an empty board" |
+| Board group membership | Empty group: "Drop cards here, or use Add cards…"; when every card already belongs: "Every card is already in this group." | Dragging over a frame highlights it; the picker filters as you type | A failed membership write keeps the card on screen and the board's Retry banner appears |
+| Board card size | A paper with no summary or origin is a compact title-only card | A summary or origin line grows the card without an empty band | — (title and summary clamp to two lines, so the foot never clips) |
+| Board card rename | No stored rename: the live library title shows, with the URL/DOI as the origin line | Enter or blur saves the name; the write joins the board's 250 ms debounce | A failed save keeps the typed name on screen and the notice above the canvas offers Retry |
 | Export | Nothing selected: disabled with reason | Progress per format | Per-item errors listed; successful files still written |
-| Local runtime download | Sizes disclosed, "Set up local model" | "Downloading the runtime", byte progress, Cancel | Fixed sentence for network, checksum or disk failure, "Try again" |
+| Library, Add by DOI / arXiv | `No project` is the first choice when no project is active; otherwise the select names the active project | "Adding…" with the Add button and the project select disabled | Inline problem line for an invalid, missing, unreachable or desktop-only lookup; a network failure adds Retry; a project filing failure keeps the paper and names the row's project action |
+| Duplicate dialog | No project action for the "Find duplicates" scan | Action buttons disabled while one runs | Error code + Retry re-runs the same action (merge, link, or `Add to <project>`) |
+| Local runtime download | "Set up local model" opens the info dialog (both downloads, free space to have); "Start setup" begins | "Downloading the runtime", byte progress, Cancel | Fixed sentence for network, checksum or disk failure, "Try again" |
 | Local server start | — | "Starting the local server" while it warms up | Fixed sentence, "Try again"; may name a port conflict |
-| Local model pull | "Download <model>" | "Downloading <model>", byte progress, Cancel | Fixed sentence, "Try again"; a cancelled pull restarts from the same action |
+| Local model pull | "Download <model>" opens the same info dialog, then pulls | "Downloading <model>", byte progress, Cancel | Fixed sentence, "Try again"; a cancelled pull restarts from the same action |
 | Local model, ready or external | "Ready" line with endpoint, who serves it (your installed Ollama or the app's private one), installed models, "Check again" | — | — |
+| Model menu (top bar) | Only Mock: "No API keys yet. Add one, or set up the local model, in Settings." | "Checking what you can use…" | One sentence with "Try again"; a failed switch keeps the menu open with the same retry |
 
 ## 17. Design tokens
 

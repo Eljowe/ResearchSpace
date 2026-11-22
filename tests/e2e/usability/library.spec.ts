@@ -180,9 +180,9 @@ test('flow 2: status filter, sort, selection, keyboard', async ({ page }) => {
   await statusFilter.getByRole('button', { name: 'Read', exact: true }).click();
   await expect(rows).toHaveCount(4);
   console.log('flow2: status chip filter narrowed rows to 4');
-  await statusFilter.getByRole('button', { name: 'All', exact: true }).click();
+  await statusFilter.getByRole('button', { name: 'Any status', exact: true }).click();
   await expect(rows).toHaveCount(6);
-  console.log('flow2: status chip filter restored all 6 rows');
+  console.log('flow2: the "Any status" chip restored all 6 rows');
 
   const firstTitle = rows.first().locator('.source-title');
   await expect(firstTitle).toHaveText(SWITCH_TITLE);
@@ -275,46 +275,6 @@ test('flow 4: add and remove a tag', async ({ page }) => {
   expect(errors, errors.join('\n')).toEqual([]);
 });
 
-test('flow 5: create a collection, file a paper, view it, remove it', async ({ page }) => {
-  test.setTimeout(90_000);
-  const errors = trackErrors(page);
-
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
-
-  const rows = page.locator('tbody tr.library-row');
-  const collections = page.getByRole('region', { name: 'Collections' });
-
-  await page.getByRole('textbox', { name: 'New collection' }).fill('Usability');
-  await page.getByRole('button', { name: 'Create', exact: true }).click();
-
-  const emptyState = page.locator('.table-wrap .empty').filter({ hasText: 'has no papers yet' });
-  await expect(emptyState).toBeVisible();
-
-  await page.getByRole('button', { name: 'Add papers' }).click();
-  await expect(rows).toHaveCount(6);
-  await page.getByRole('button', { name: `Add ${SWITCH_TITLE} to Usability` }).click();
-  await expect(page.getByText('Added to "Usability".')).toBeVisible();
-
-  const collectionButton = collections.getByRole('button', { name: /^Usability/ });
-  await expect(collectionButton).toContainText('1');
-  await collectionButton.click();
-
-  await expect(rows).toHaveCount(1);
-  await expect(page.getByRole('link', { name: SWITCH_TITLE })).toBeVisible();
-  await expect(page.getByText('1 paper in "Usability"')).toBeVisible();
-
-  await shoot(page, 'collection-view.png');
-  await scanOddities(page, 'flow5');
-
-  await page.getByRole('button', { name: `Remove ${SWITCH_TITLE} from Usability` }).click();
-  await expect(emptyState).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Add papers' })).toBeVisible();
-  console.log('flow5: removing the only member showed the empty state with Add papers');
-
-  expect(errors, errors.join('\n')).toEqual([]);
-});
-
 test('flow 6: import dialog modes, URL error, Escape', async ({ page }) => {
   test.setTimeout(90_000);
   const errors = trackErrors(page);
@@ -395,7 +355,7 @@ test('flow 8: export dialog scopes, count, format, Escape', async ({ page }) => 
   const dialog = page.getByRole('dialog', { name: 'Export references' });
   await expect(dialog).toBeVisible();
 
-  for (const label of ['Whole library', 'Selection', 'Collection', 'Cited from notes']) {
+  for (const label of ['Whole library', 'Selection', 'Cited from notes']) {
     await expect(dialog.getByText(label, { exact: true })).toBeVisible();
   }
 

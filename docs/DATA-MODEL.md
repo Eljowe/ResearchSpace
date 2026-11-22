@@ -62,7 +62,7 @@ CREATE INDEX ix_sources_year  ON sources(year);
 CREATE INDEX ix_sources_status ON sources(reading_status) WHERE deleted_at IS NULL;
 ```
 
-`csl_json` is authoritative for bibliographic data. `title`, `authors_text`, `year`, `container`, `doi`, `arxiv_id`, `url`, `abstract` are derived columns written by `syncSourceColumns(csl)` in the same transaction; they exist for sorting, filtering, duplicate checks, and FTS. Never update them without updating `csl_json`. Tags are a JSON array rather than a join table because the target is 300 papers and tag filtering via `json_each` is fast at that size; revisit only if tags become first-class entities.
+`csl_json` is authoritative for bibliographic data. `title`, `authors_text`, `year`, `container`, `doi`, `arxiv_id`, `url`, `abstract` are derived columns written by `syncSourceColumns(csl)` in the same transaction; they exist for sorting, filtering, duplicate checks, and FTS. `abstract` and `url` are stored from the CSL record and exposed read-only on `sources_list` for display (the board card's summary and origin line). Never update them without updating `csl_json`. Tags are a JSON array rather than a join table because the target is 300 papers and tag filtering via `json_each` is fast at that size; revisit only if tags become first-class entities.
 
 ### source_files
 ```sql
@@ -229,6 +229,9 @@ A passage ref owns at most one anchor: `anchors.owner_kind = 'note_ref'`, `ancho
 `anchors.owner_id` is not a foreign key, so cleanup is explicit: deleting a ref deletes its anchor, and a note's cascade through `note_refs` takes those anchors with it (the note refresh path in `db::note_refs` does the same for rows a body no longer cites).
 
 ### collections
+
+The `collections` and `collection_items` tables are retained but unused by the UI in v1.
+
 ```sql
 CREATE TABLE collections (
   id         TEXT PRIMARY KEY,
