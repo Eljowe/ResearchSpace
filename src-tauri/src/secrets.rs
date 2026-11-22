@@ -1,10 +1,11 @@
 //! OS keychain access for LLM provider API keys.
 //!
-//! Windows Credential Manager stores one credential per provider: the service
-//! name is `researchSpace` and the account is the provider id (`opencode`,
-//! `anthropic`, `openai`, `google`, `ollama`). Keys never enter SQLite or
-//! settings; `key_status` reports only presence and the last four characters so
-//! the UI can show `saved - ends 1234`.
+//! The OS keychain stores one credential per provider: Windows Credential
+//! Manager, macOS Keychain, or the freedesktop Secret Service on Linux. The
+//! service name is `researchSpace` and the account is the provider id
+//! (`opencode`, `anthropic`, `openai`, `google`, `ollama`). Keys never enter
+//! SQLite or settings; `key_status` reports only presence and the last four
+//! characters so the UI can show `saved - ends 1234`.
 //!
 //! `read_key` is the one path that returns the secret itself: the renderer's
 //! provider HTTP client asks for it at generation time through `llm_key_get`.
@@ -239,7 +240,7 @@ mod tests {
         assert!(matches!(empty, SecretsError::Keychain(_)));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn status_of_a_never_set_provider_is_absent() {
         let store = test_store();
@@ -262,7 +263,7 @@ mod tests {
         assert!(matches!(unknown, SecretsError::UnknownProvider(ref id) if id == "huggingface"));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn reads_a_stored_key_verbatim() {
         let store = test_store();
@@ -281,7 +282,7 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn reading_an_absent_key_is_a_typed_missing_error() {
         let store = test_store();
@@ -294,7 +295,7 @@ mod tests {
         assert!(!missing.to_string().contains("sk-"));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn saves_reports_and_deletes_a_key() {
         let store = test_store();
@@ -327,7 +328,7 @@ mod tests {
         assert!(!after.present);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn overwriting_a_key_reports_the_new_tail() {
         let store = test_store();

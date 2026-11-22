@@ -20,6 +20,10 @@ Design phase, November 2026. These documents are the specification for the code 
 - Search everything offline with SQLite FTS5.
 - Export cited-only or whole-library bibliographies in APA, Chicago, IEEE, or Vancouver, plus BibTeX/RIS.
 
+## Installers
+
+Release builds are Windows MSI and NSIS, a universal macOS `.app` in a `.dmg`, and Linux `.deb` and AppImage bundles; one configuration produces all three, built per-platform by `.github/workflows/release.yml` on a `v*` tag. They are unsigned today, and macOS/Linux are preview artifacts until they have been tested on their own OS. Build commands, prerequisites, signing status, and platform limits are in `docs/DISTRIBUTION.md`.
+
 ## Documents
 
 | File | Contents |
@@ -30,6 +34,7 @@ Design phase, November 2026. These documents are the specification for the code 
 | `docs/UX.md` | Screens, wireframes, reader interaction, keyboard map, states, tokens, accessibility |
 | `docs/EXPORT.md` | CSL-JSON pivot, field mappings, citation-js usage, note export, key collisions |
 | `docs/EVALS.md` | 13-paper fixture set (5 producers), labelling, metrics, prompt regression workflow |
+| `docs/DISTRIBUTION.md` | Platform installers, local build commands, signing status, feature parity |
 | `docs/DECISIONS.md` | ADR-001 to ADR-010 |
 | `TASKS.md` | Agent-sized tasks M0-M6 with acceptance checks and dependencies |
 | `AGENTS.md` | Conventions every agent must follow before writing code |

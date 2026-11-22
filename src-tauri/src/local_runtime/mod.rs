@@ -1,11 +1,14 @@
-//! The portable Ollama runtime: download, verify, unpack, and report progress.
+//! The bundled Ollama runtime for Windows: download, verify, unpack, and report
+//! progress.
 //!
-//! The app does not require a separate Ollama install. On first local use the
-//! renderer calls `local_runtime_install`; this module downloads the pinned
-//! Windows CLI archive from the official GitHub release, checks its exact byte
-//! count and SHA-256, and unpacks it under
-//! `<app_local_data_dir>/runtime/ollama/<version>/`, recording the executable's
-//! path in `installed.json`.
+//! The bundled runtime is Windows-only. On Windows the app needs no separate
+//! Ollama install: on first local use the renderer calls
+//! `local_runtime_install`, and this module downloads the pinned CLI archive
+//! from the official GitHub release, checks its exact byte count and SHA-256,
+//! and unpacks it under `<app_local_data_dir>/runtime/ollama/<version>/`,
+//! recording the executable's path in `installed.json`. On macOS and Linux the
+//! install reports that the bundled runtime is unsupported, and the app uses an
+//! external Ollama on the default port instead.
 //!
 //! The archive is about 1.6 GB, so the work runs on a dedicated thread and
 //! progress is published in a process-wide state that the command layer reads.
@@ -32,13 +35,18 @@ pub mod models;
 pub mod service;
 
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Read, Seek, Write};
+use std::io::{self, Read, Seek};
+#[cfg(any(windows, test))]
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(any(windows, test))]
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+#[cfg(any(windows, test))]
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -65,18 +73,23 @@ pub const MARKER_FILE: &str = "installed.json";
 pub const OLLAMA_EXE: &str = "ollama.exe";
 
 /// GitHub redirects the asset to `objects.githubusercontent.com`.
+#[cfg(windows)]
 const MAX_REDIRECTS: usize = 10;
 /// The download itself may take minutes; the connect step is bounded tighter.
+#[cfg(windows)]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Total budget for one archive download, so a stalled socket fails instead of hanging.
+#[cfg(windows)]
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(3600);
 /// Progress is published at most about this often.
 const PROGRESS_STEP: u64 = 1_048_576;
 /// Bytes read from the socket per iteration.
+#[cfg(any(windows, test))]
 const COPY_BUFFER: usize = 256 * 1024;
 /// How deep to look for `ollama.exe` after extraction.
 const MAX_SEARCH_DEPTH: u8 = 8;
 
+#[cfg(windows)]
 const USER_AGENT: &str = concat!("researchSpace/", env!("CARGO_PKG_VERSION"));
 
 const DOWNLOAD_FAILED: &str = "The local model runtime could not be downloaded. Check your connection and free disk space, then try again.";
@@ -85,6 +98,8 @@ const EXTRACT_FAILED: &str =
     "The local model runtime could not be unpacked. Check free disk space, then try again.";
 const INSTALL_FAILED: &str =
     "The local model runtime could not be installed. Check free disk space, then try again.";
+#[cfg(not(windows))]
+const UNSUPPORTED_PLATFORM: &str = "The bundled local model runtime ships for Windows only. Install Ollama yourself and the app will use the server on the default port.";
 
 /// The URL for the pinned release, built from [`OLLAMA_VERSION`].
 pub fn archive_url() -> String {
@@ -216,6 +231,11 @@ enum RuntimeError {
     UnsafeEntry,
     #[error("the marker could not be written")]
     Marker,
+    /// The pinned archive only ships Windows executables, so macOS and Linux
+    /// install through an external Ollama instead.
+    #[cfg(not(windows))]
+    #[error("the bundled runtime is not available on this platform")]
+    Unsupported,
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -230,6 +250,8 @@ impl RuntimeError {
             Self::Checksum => CHECKSUM_FAILED,
             Self::Archive | Self::UnsafeEntry => EXTRACT_FAILED,
             Self::Marker | Self::Io(_) => INSTALL_FAILED,
+            #[cfg(not(windows))]
+            Self::Unsupported => UNSUPPORTED_PLATFORM,
         }
     }
 }
@@ -410,7 +432,16 @@ fn cleanup_partial(data_dir: &Path) {
     let _ = fs::remove_dir_all(root.join(OLLAMA_VERSION));
 }
 
+/// Downloads and verifies the pinned archive into `dest`. The pinned archive is
+/// a Windows build, so other platforms refuse instead of fetching 1.6 GB they
+/// cannot run.
+#[cfg(not(windows))]
+fn download_archive(_dest: &Path) -> Result<(), RuntimeError> {
+    Err(RuntimeError::Unsupported)
+}
+
 /// Downloads and verifies the pinned archive into `dest`.
+#[cfg(windows)]
 fn download_archive(dest: &Path) -> Result<(), RuntimeError> {
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
@@ -445,6 +476,7 @@ fn download_archive(dest: &Path) -> Result<(), RuntimeError> {
 
 /// Streams `reader` into `dest`, verifying the byte count and SHA-256. On any
 /// failure the part file is deleted, so a retry never resumes from bad bytes.
+#[cfg(any(windows, test))]
 fn receive_to_file<R: Read>(
     reader: &mut R,
     dest: &Path,
@@ -469,6 +501,7 @@ fn receive_to_file<R: Read>(
     outcome
 }
 
+#[cfg(any(windows, test))]
 fn write_verified<R: Read>(
     reader: &mut R,
     dest: &Path,
@@ -521,12 +554,14 @@ fn write_verified<R: Read>(
 
 /// A writer that hashes and counts what passes through it, so the 1.6 GB
 /// archive is never read twice.
+#[cfg(any(windows, test))]
 struct HashingWriter<W> {
     inner: W,
     hasher: Sha256,
     written: u64,
 }
 
+#[cfg(any(windows, test))]
 impl<W> HashingWriter<W> {
     fn new(inner: W) -> Self {
         Self {
@@ -542,6 +577,7 @@ impl<W> HashingWriter<W> {
     }
 }
 
+#[cfg(any(windows, test))]
 impl<W: Write> Write for HashingWriter<W> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         let count = self.inner.write(buffer)?;
@@ -742,6 +778,7 @@ fn slash_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+#[cfg(any(windows, test))]
 fn to_hex(bytes: impl AsRef<[u8]>) -> String {
     let mut hex = String::with_capacity(bytes.as_ref().len() * 2);
     for byte in bytes.as_ref() {
@@ -1252,6 +1289,22 @@ mod tests {
             "https://github.com/ollama/ollama/releases/download/v0.40.17/ollama-windows-amd64.zip"
         );
         assert!(url.contains(OLLAMA_VERSION));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn refuses_the_bundled_download_off_windows() {
+        let temp = TempDir::new("runtime-unsupported");
+        let dest = temp.path().join("part.zip");
+
+        let result = download_archive(&dest);
+
+        assert!(matches!(result, Err(RuntimeError::Unsupported)));
+        assert!(!dest.exists(), "no part file must be written");
+        assert_eq!(
+            RuntimeError::Unsupported.user_message(),
+            UNSUPPORTED_PLATFORM
+        );
     }
 
     #[test]

@@ -4,7 +4,7 @@ Conventions for humans and AI agents working in this repository. Read this file,
 
 ## 1. Stack and versions
 
-Windows 10/11 x64 is the primary target; WebView2 is assumed present. macOS/Linux are untested in v1.
+Windows 10/11 x64 is the primary target; WebView2 is assumed present. macOS 11+ (universal) and Linux (WebKitGTK 4.1) bundles build from the same configuration, unsigned, through `.github/workflows/release.yml`; `docs/DISTRIBUTION.md` is the reference. macOS/Linux are untested in v1.
 
 | Layer | Choice |
 |---|---|
@@ -37,6 +37,9 @@ Commands marked † arrive with the milestone shown in brackets and are not part
 | `npm run tauri dev` † | Full desktop app with Rust backend [M0] |
 | `npm run build` | `tsc --noEmit` then Vite production build |
 | `npm run tauri build` † | Windows installer (MSI/NSIS) [M0] |
+| `npm run installer:windows` † | Windows release build: MSI + NSIS [M6-11] |
+| `npm run installer:macos` † | macOS release build: `.app` + `.dmg` (host architecture) [M6-11] |
+| `npm run installer:linux` † | Linux release build: `.deb` + AppImage [M6-11] |
 | `npm test` | Vitest unit + integration tests, single run |
 | `npm run test:watch` | Vitest watch |
 | `npm run test:e2e` † | Playwright against `npm run dev` with mocked IPC [M1] |
@@ -83,6 +86,7 @@ tests/
   e2e/                     Playwright specs
   fixtures/                Committed manifests; PDFs gitignored
 scripts/                   Fixture fetch, release helpers
+.github/workflows/         Release builds per platform (tags v*)
 ```
 
 Rules: `src/lib/**` may import only from `src/lib/**`. `src/services/**` may import `lib` and Tauri APIs. Components import services through hooks in `src/features/*/api.ts`, never `invoke` directly. Rust commands may call `db`, `store`, `jobs`, `ingest`; the reverse is forbidden.

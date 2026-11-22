@@ -14,9 +14,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
-# OS keychain access for provider API keys. Windows Credential Manager is the
-# only v1 backend; keys never enter SQLite, settings, logs, or the renderer.
-keyring = { version = "3", default-features = false, features = ["windows-native"] }
 # `bundled` compiles SQLite with FTS5 and JSON1, so no system SQLite is required.
 rusqlite = { version = "0.43", features = ["bundled"] }
 # Metadata lookup. The default TLS feature is rustls in reqwest 0.13; no
@@ -36,3 +33,18 @@ uuid = { version = "1", features = ["v7"] }
 # deflate codec (zlib-rs backend) is enabled: the archive uses deflate, and the
 # default feature set would pull in bzip2, lzma, zstd, AES, and zopfli.
 zip = { version = "7.4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+# OS keychain access for provider API keys, one backend per platform: Windows
+# Credential Manager, macOS Keychain, and the freedesktop Secret Service on Linux.
+# Keys never enter SQLite, settings, logs, or the renderer.
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+# `sync-secret-service` is the blocking Secret Service client; it needs the
+# libdbus-1 development headers at build time on Linux.
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+
