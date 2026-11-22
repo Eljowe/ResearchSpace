@@ -1,3 +1,4 @@
+/* Hallmark · v2.0.0 · theme: studio (by request) · genre: editorial · scope: app · shape: app screen · date: 2026-11-22 */
 /*
  * Notes screen additions.
  *
@@ -17,6 +18,26 @@
   white-space: nowrap;
 }
 
+/* Gate 40: the title field is the note's first line, so it carries a rule,
+ * not a box; --line-field clears 3:1 on both grounds and the text stays --fg. */
+input.notes__title-input {
+  border-bottom: 1px solid var(--line-field);
+}
+
+input.notes__title-input:focus-visible {
+  outline: 1px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.notes__list-title {
+  color: var(--fg);
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: var(--display-weight);
+  letter-spacing: var(--tracking-display);
+  line-height: 1.1;
+}
+
 .notes__placeholder {
   display: flex;
   flex-direction: column;
@@ -24,7 +45,7 @@
   gap: 8px;
   padding: 16px 14px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -32,7 +53,7 @@
   margin-top: 5px;
   overflow: hidden;
   color: var(--muted-2);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -62,7 +83,7 @@
 .notes__save-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: 1px;
   background: var(--success);
 }
 
@@ -93,7 +114,7 @@
   border: none;
   background: transparent;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 550;
 }
 
@@ -103,13 +124,14 @@
 
 .note-editor__mode-btn[aria-pressed='true'] {
   background: var(--accent-soft);
-  color: var(--accent-strong);
+  box-shadow: inset 0 -2px 0 var(--accent);
+  color: var(--fg);
 }
 
 .note-editor__hint,
 .note-editor__footnote {
   color: var(--muted-2);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .note-editor__footnote {
@@ -129,7 +151,7 @@
   border-radius: var(--radius-md);
   background: var(--panel-2);
   color: var(--fg);
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 
@@ -146,12 +168,12 @@
   flex: 1;
   min-height: 260px;
   overflow-y: auto;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
+  padding: 16px 18px;
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--fg);
-  font-size: 13px;
+  font-size: 16px;
   line-height: 1.65;
 }
 
@@ -160,9 +182,10 @@
 .notes__preview h3,
 .notes__preview h4 {
   margin: 1.1em 0 0.4em;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  line-height: 1.3;
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--tracking-display);
+  line-height: 1.1;
   text-wrap: balance;
 }
 
@@ -230,8 +253,11 @@
 }
 
 .notes__preview a {
-  color: var(--accent);
+  color: var(--fg);
   text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
 .notes__snackbar {
@@ -248,7 +274,7 @@
   background: var(--panel);
   box-shadow: var(--shadow-card);
   color: var(--fg);
-  font-size: 12px;
+  font-size: 13px;
   transform: translateX(-50%);
 }
 
@@ -303,7 +329,7 @@
 
 .citation-picker__title {
   color: var(--fg);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   line-height: 1.35;
 }
@@ -314,20 +340,20 @@
   align-items: baseline;
   gap: 6px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .citation-picker__key {
   margin-left: auto;
-  color: var(--accent-strong);
+  color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .citation-picker__empty,
 .citation-picker__hint {
   color: var(--muted-2);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .citation-picker__locator {
@@ -336,7 +362,7 @@
   align-items: center;
   gap: 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .citation-picker__locator input {
@@ -355,13 +381,13 @@
   border-radius: var(--radius-md);
   background: var(--warning-soft);
   color: var(--fg);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
 .citation-picker__duplicate code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .notes__search {
@@ -401,7 +427,7 @@
   background: transparent;
   color: var(--fg);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12.5px;
   text-align: left;
   cursor: pointer;
 }
@@ -412,9 +438,10 @@
 }
 
 .note-refs__key {
-  color: var(--accent-strong);
-  font-family: var(--font-sans);
-  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .note-refs__locator {
@@ -431,6 +458,6 @@
 .note-editor__error-text {
   margin: 4px 0;
   color: var(--danger);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
 }

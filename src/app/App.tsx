@@ -45,9 +45,9 @@ const NAV: NavItem[] = [
 
 function readTheme(): Theme {
   try {
-    return window.localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark';
+    return window.localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 
@@ -103,7 +103,7 @@ function Shell() {
     const section = NAV.find((item) =>
       item.to === '/' ? location.pathname === '/' : location.pathname.startsWith(item.to),
     );
-    document.title = section === undefined ? 'researchSpace' : `${section.label} · researchSpace`;
+    document.title = section === undefined ? 'researchSpace' : `${section.label} — researchSpace`;
   }, [location.pathname]);
 
   const submitSearch = (event: FormEvent<HTMLFormElement>): void => {
@@ -115,7 +115,7 @@ function Shell() {
   const providerId = llmSettings?.provider ?? 'mock';
   const model = llmSettings?.model ?? '';
   const status = topbarStatusLabel(providerId, model);
-  const statusTitle = `${providerLabelForId(providerId)} · ${effectiveModelLabel(
+  const statusTitle = `${providerLabelForId(providerId)} — ${effectiveModelLabel(
     providerId,
     model,
   )}`;
@@ -141,6 +141,7 @@ function Shell() {
                 aria-label={item.label}
               >
                 <Icon size={19} />
+                <span className="rail__label">{item.label}</span>
               </NavLink>
             );
           })}
@@ -154,6 +155,7 @@ function Shell() {
             aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
           >
             {theme === 'dark' ? <SunIcon size={18} /> : <MoonIcon size={18} />}
+            <span className="rail__label">Theme</span>
           </button>
         </div>
       </aside>

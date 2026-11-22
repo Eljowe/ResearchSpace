@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark light" />
+    <meta name="color-scheme" content="light dark" />
     <title>researchSpace</title>
     <script>
       (function () {
@@ -25,7 +25,7 @@
             box = document.createElement('div');
             box.id = 'boot-error';
             box.style.cssText =
-              'position:fixed;inset:0;z-index:2147483647;background:#7a1a1a;color:#fff;' +
+              'position:fixed;inset:0;z-index:2147483647;background:oklch(48% 0.17 25);color:oklch(97.2% 0.006 215);' +
               'font:16px/1.5 system-ui,sans-serif;padding:24px;white-space:pre-wrap;overflow:auto;';
             (document.body || document.documentElement).appendChild(box);
           }
@@ -56,9 +56,9 @@
        * it: it ticks `#boot-splash-status` and, on `?error=E_...`, replaces the
        * boot block with the failure surface.
        *
-       * Values are hardcoded from src/styles/tokens.css (the inline style cannot
-       * import the token file); the splash window is always dark, as declared on
-       * <html data-theme="dark">.
+       * Values are hardcoded from the Studio palette in src/styles/tokens.css
+       * (the inline style cannot import the token file); the splash paints the
+       * light proof-paper Studio, matching the default theme.
        */
       *,
       *::before,
@@ -66,11 +66,27 @@
         box-sizing: border-box;
       }
 
+      @font-face {
+        font-family: 'Hedvig Letters Serif';
+        src: url('/fonts/hedvig-letters-serif-latin.woff2') format('woff2');
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+      }
+
+      @font-face {
+        font-family: 'Geist';
+        src: url('/fonts/geist-latin.woff2') format('woff2');
+        font-weight: 400 500;
+        font-style: normal;
+        font-display: swap;
+      }
+
       html,
       body {
         margin: 0;
         padding: 0;
-        background: #0a0b0d;
+        background: oklch(97.2% 0.006 215);
       }
 
       #boot-splash {
@@ -80,18 +96,10 @@
         height: 100vh;
         padding: 26px 24px;
         overflow: hidden;
-        /* Soft accent glow behind the mark over a vertical lift of #0a0b0d. */
-        background:
-          radial-gradient(44% 32% at 50% 29%, rgba(122, 162, 247, 0.13), transparent 72%),
-          linear-gradient(180deg, #111317 0%, #0a0b0d 64%);
-        color: #e9edf2;
-        font-family:
-          'Segoe UI Variable Text',
-          'Segoe UI',
-          system-ui,
-          -apple-system,
-          sans-serif;
-        font-size: 14px;
+        background: oklch(97.2% 0.006 215);
+        color: oklch(16% 0.032 250);
+        font-family: 'Geist', ui-sans-serif, system-ui, sans-serif;
+        font-size: 16px;
         line-height: 1.5;
         text-align: center;
         user-select: none;
@@ -123,7 +131,6 @@
         width: 80px;
         height: 80px;
         overflow: visible;
-        filter: drop-shadow(0 12px 20px rgba(122, 162, 247, 0.15));
       }
 
       /* The three sheets fan out around their lower edge; the drift moves them. */
@@ -158,25 +165,25 @@
       }
 
       .boot-splash__card {
-        stroke: #2f353f;
+        stroke: oklch(56% 0.014 232);
         stroke-width: 1;
       }
 
       .boot-splash__sheet--back .boot-splash__card {
-        fill: #1c222f;
+        fill: oklch(94% 0.009 215);
       }
 
       .boot-splash__sheet--mid .boot-splash__card {
-        fill: #293449;
+        fill: oklch(90.5% 0.011 215);
       }
 
       .boot-splash__card--front {
-        fill: #7aa2f7;
+        fill: oklch(68% 0.172 50);
         stroke: none;
       }
 
       .boot-splash__ink {
-        fill: #08111f;
+        fill: oklch(16% 0.032 250);
       }
 
       .boot-splash__title {
@@ -187,21 +194,18 @@
 
       .boot-splash__name {
         margin: 0;
-        color: #e9edf2;
-        font-size: 23px;
-        font-weight: 650;
-        line-height: 1.15;
-        letter-spacing: 0.012em;
+        color: oklch(16% 0.032 250);
+        font-family: 'Hedvig Letters Serif', ui-serif, Georgia, serif;
+        font-size: 32px;
+        font-weight: 400;
+        line-height: 1.05;
+        letter-spacing: -0.022em;
       }
 
       .boot-splash__version {
-        padding: 2px 8px 3px;
-        border: 1px solid #22262e;
-        border-radius: 9px;
-        background: rgba(16, 18, 22, 0.72);
-        color: #929ba8;
-        font-size: 11px;
-        font-weight: 600;
+        color: oklch(49% 0.018 240);
+        font-size: 12px;
+        font-weight: 400;
         font-variant-numeric: tabular-nums;
       }
 
@@ -216,10 +220,9 @@
       }
 
       .boot-splash__track {
-        height: 4px;
+        height: 2px;
         overflow: hidden;
-        border-radius: 6px;
-        background: rgba(34, 38, 46, 0.78);
+        background: oklch(84% 0.01 225);
       }
 
       /* CSS-only boot progress: one ease-out run from 15% to 100%, held. */
@@ -227,8 +230,7 @@
         width: 100%;
         height: 100%;
         border-radius: inherit;
-        background: linear-gradient(90deg, #7aa2f7, #a6c0ff);
-        box-shadow: 0 0 10px rgba(122, 162, 247, 0.4);
+        background: oklch(68% 0.172 50);
         transform: scaleX(0.15);
         transform-origin: left center;
         animation: boot-splash-progress 1.2s ease-out both;
@@ -238,47 +240,47 @@
         display: inline-flex;
         align-items: center;
         gap: 8px;
-        margin: 14px 0 0;
-        color: #929ba8;
-        font-size: 12.5px;
-        letter-spacing: 0.01em;
+        margin: 16px 0 0;
+        color: oklch(49% 0.018 240);
+        font-size: 13.5px;
+        letter-spacing: 0;
       }
 
       .boot-splash__status--error {
         display: block;
         max-width: 340px;
         margin: 0;
-        color: #e28282;
-        font-size: 12.5px;
+        color: oklch(48% 0.17 25);
+        font-size: 13.5px;
         line-height: 1.5;
       }
 
       .boot-splash__hint {
         max-width: 340px;
         margin: 0;
-        color: #7d8795;
-        font-size: 12px;
+        color: oklch(52% 0.016 238);
+        font-size: 13px;
         line-height: 1.45;
       }
 
       .boot-splash__pulse {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: #7aa2f7;
+        width: 8px;
+        height: 2px;
+        border-radius: 0;
+        background: oklch(68% 0.172 50);
         animation: boot-splash-pulse 900ms ease-in-out infinite;
       }
 
       .boot-splash__pulse--ready {
         animation: none;
-        background: #a6c0ff;
+        background: oklch(68% 0.172 50);
       }
 
       .boot-splash__tagline {
         margin: 16px 0 0;
-        color: #7d8795;
-        font-size: 11.5px;
-        letter-spacing: 0.015em;
+        color: oklch(49% 0.018 240);
+        font-size: 13px;
+        letter-spacing: 0;
       }
 
       /* Failure surface injected into #boot-splash by SplashPage. */
@@ -298,13 +300,13 @@
         height: 32px;
         margin-top: 2px;
         padding: 0 10px;
-        border: 1px solid #7a555b;
-        border-radius: 9px;
-        background: #15181d;
-        color: #e39596;
+        border: 1px solid oklch(16% 0.032 250);
+        border-radius: 2px;
+        background: oklch(99% 0.004 215);
+        color: oklch(16% 0.032 250);
         font-family: inherit;
-        font-size: 11.5px;
-        font-weight: 550;
+        font-size: 13px;
+        font-weight: 500;
         white-space: nowrap;
         cursor: pointer;
         transition:
@@ -314,13 +316,17 @@
       }
 
       .boot-splash__exit:hover:not(:disabled) {
-        border-color: #e28282;
-        background: rgba(226, 130, 130, 0.14);
+        border-color: oklch(48% 0.17 25);
+        background: oklch(94% 0.009 215);
+      }
+
+      .boot-splash__exit:focus-visible {
+        outline: 2px solid oklch(52% 0.15 48);
+        outline-offset: 1px;
       }
 
       .boot-splash__exit:active:not(:disabled) {
         transform: translateY(1px);
-        opacity: 0.92;
       }
 
       @keyframes boot-splash-in {

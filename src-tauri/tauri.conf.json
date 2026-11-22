@@ -22,7 +22,7 @@
         "fullscreen": false,
         "visible": false,
         "dragDropEnabled": true,
-        "backgroundColor": "#0a0b0d"
+        "backgroundColor": "#f1f7f8"
       },
       {
         "label": "splash",
@@ -37,7 +37,7 @@
         "visible": true,
         "focus": true,
         "skipTaskbar": true,
-        "backgroundColor": "#0a0b0d"
+        "backgroundColor": "#f1f7f8"
       }
     ],
     "security": {

@@ -1,82 +1,151 @@
-/* Design tokens. Dark is the default; light is an override on [data-theme]. */
+/* Hallmark Studio material for the app. Light proof paper by default; the
+ * after-hours mode is the same material with an ink ground. */
+@font-face {
+  font-family: 'Hedvig Letters Serif';
+  src: url('/fonts/hedvig-letters-serif-latin.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist';
+  src: url('/fonts/geist-latin.woff2') format('woff2');
+  font-weight: 400 500;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
-  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  /* Studio faces and the one fixed app scale. */
+  --font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
+  --font-body: var(--font-sans);
+  --font-display: 'Hedvig Letters Serif', ui-serif, Georgia, serif;
+  --font-serif: var(--font-display);
   --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, ui-monospace, monospace;
-  --font-serif: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  --display-weight: 400;
+  --tracking-display: -0.022em;
 
-  --radius-sm: 6px;
-  --radius-md: 9px;
-  --radius-lg: 13px;
+  /* Printed shape: hairline corners, never pills. */
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 3px;
+  --radius-pill: 2px;
+  --rule-hair: 1px;
 
-  --bg: #0a0b0d;
-  --panel: #101216;
-  --panel-2: #15181d;
-  --rail: #0d0f12;
-  --line: #22262e;
-  --line-strong: #2f353f;
-  /* Field outlines clear 3:1 against every dark surface (panel/bg/panel-2). */
-  --line-field: #616874;
-  --fg: #e9edf2;
-  --muted: #929ba8;
-  --muted-2: #7d8795;
-  --accent: #7aa2f7;
-  --accent-strong: #a6c0ff;
-  --accent-fg: #08111f;
-  --accent-soft: rgba(122, 162, 247, 0.12);
-  --accent-line: rgba(122, 162, 247, 0.36);
-  --success: #5ac99c;
-  --success-soft: rgba(90, 201, 156, 0.12);
-  --warning: #d8b45f;
-  --warning-soft: rgba(216, 180, 95, 0.12);
-  --danger: #e28282;
-  --page-bg: #12151a;
-  --page-fg: #dfe4ea;
-  /* PDF paper keeps its own light surface in both themes, like a print sheet. */
-  --pdf-paper: #ffffff;
-  --pdf-ink: #16181c;
-  /* Scrim under overlay surfaces (splash boot layer). */
-  --backdrop: rgba(4, 6, 9, 0.62);
-  --highlight: rgba(122, 162, 247, 0.2);
-  --highlight-line: rgba(122, 162, 247, 0.6);
-  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.32);
-  --shadow-page: 0 18px 50px rgba(0, 0, 0, 0.35);
-  --grid-line: rgba(255, 255, 255, 0.045);
-  --grid-dot: rgba(255, 255, 255, 0.09);
+  --dur-micro: 90ms;
+  --dur-short: 140ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1);
+
+  /* Studio palette: cool proof paper, blue-black ink, one cadmium orange. */
+  --color-paper: oklch(97.2% 0.006 215);
+  --color-paper-2: oklch(94% 0.009 215);
+  --color-paper-3: oklch(90.5% 0.011 215);
+  --color-paper-hi: oklch(99% 0.004 215);
+  --color-ink: oklch(16% 0.032 250);
+  --color-ink-2: oklch(34% 0.022 245);
+  --color-muted: oklch(49% 0.018 240);
+  --color-rule: oklch(84% 0.01 225);
+  --color-accent: oklch(68% 0.172 50);
+  --color-accent-ink: oklch(16% 0.032 250);
+  --color-focus: oklch(52% 0.15 48);
+  --color-dot: color-mix(in oklab, var(--color-ink) 18%, transparent);
+  --color-mark: color-mix(in oklab, var(--color-ink) 58%, transparent);
+
+  /* App contract. These names are read by base.css and the feature files. */
+  --bg: var(--color-paper);
+  --panel: var(--color-paper-hi);
+  --panel-2: var(--color-paper-2);
+  --rail: var(--color-paper-2);
+  --line: var(--color-rule);
+  --line-strong: oklch(56% 0.014 232);
+  --line-field: var(--color-muted);
+  --fg: var(--color-ink);
+  --muted: var(--color-muted);
+  --muted-2: oklch(52% 0.016 238);
+  --accent: var(--color-accent);
+  --accent-strong: var(--color-focus);
+  --accent-fg: var(--color-accent-ink);
+  --accent-soft: color-mix(in oklab, var(--color-accent) 12%, transparent);
+  --accent-line: color-mix(in oklab, var(--color-accent) 70%, transparent);
+  --success: oklch(45% 0.1 160);
+  --success-soft: color-mix(in oklab, var(--success) 10%, transparent);
+  --warning: oklch(48% 0.1 75);
+  --warning-soft: color-mix(in oklab, var(--warning) 10%, transparent);
+  --danger: oklch(48% 0.17 25);
+  --page-bg: var(--color-paper-hi);
+  --page-fg: var(--color-ink);
+  /* PDF paper keeps its own near-white surface in both modes, like print. */
+  --pdf-paper: oklch(99.4% 0.002 215);
+  --pdf-ink: var(--color-ink);
+  --backdrop: color-mix(in oklab, var(--color-ink) 38%, transparent);
+  --highlight: color-mix(in oklab, var(--color-accent) 20%, transparent);
+  --highlight-line: color-mix(in oklab, var(--color-accent) 55%, transparent);
+  --shadow-sheet:
+    1px 2px 0 color-mix(in oklab, var(--color-ink) 7%, transparent),
+    10px 18px 36px -14px color-mix(in oklab, var(--color-ink) 30%, transparent);
+  --shadow-card: none;
+  --shadow-page: var(--shadow-sheet);
+  --grid-line: color-mix(in oklab, var(--color-ink) 6%, transparent);
+  --grid-dot: color-mix(in oklab, var(--color-ink) 16%, transparent);
 }
 
 [data-theme='light'] {
   color-scheme: light;
+}
 
-  --bg: #f5f5f2;
-  --panel: #ffffff;
-  --panel-2: #eff0ec;
-  --rail: #eceee9;
-  --line: #dfdfd9;
-  --line-strong: #cbcdc5;
-  /* #7b838f measures 3.50:1 on --bg, 3.34:1 on --panel-2 (WCAG sRGB). */
-  --line-field: #7b838f;
-  --fg: #16181c;
-  --muted: #5c6470;
-  --muted-2: #656d7a;
-  --accent: #2f5fd0;
-  --accent-strong: #1d4ab4;
-  --accent-fg: #ffffff;
-  --accent-soft: rgba(47, 95, 208, 0.09);
-  --accent-line: rgba(47, 95, 208, 0.3);
-  --success: #1d7a55;
-  --success-soft: rgba(29, 122, 85, 0.1);
-  --warning: #8a6516;
-  --warning-soft: rgba(138, 101, 22, 0.1);
-  --danger: #b23b3b;
-  --page-bg: #fffefa;
-  --page-fg: #23262b;
-  --highlight: rgba(47, 95, 208, 0.13);
-  --highlight-line: rgba(47, 95, 208, 0.45);
-  --shadow-card: 0 8px 20px rgba(20, 24, 30, 0.08);
-  --shadow-page: 0 16px 40px rgba(20, 24, 30, 0.1);
-  --grid-line: rgba(20, 24, 30, 0.06);
-  --grid-dot: rgba(20, 24, 30, 0.12);
-  --backdrop: rgba(22, 26, 32, 0.38);
+/* After hours: ink ground, paper type, the same one orange. */
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --color-paper: oklch(18% 0.02 250);
+  --color-paper-2: oklch(24% 0.02 250);
+  --color-paper-3: oklch(28% 0.02 250);
+  --color-paper-hi: oklch(21.5% 0.02 250);
+  --color-ink: oklch(94% 0.006 215);
+  --color-ink-2: oklch(80% 0.01 225);
+  --color-muted: oklch(73% 0.012 230);
+  --color-rule: oklch(33% 0.018 245);
+  --color-accent: oklch(68% 0.172 50);
+  --color-accent-ink: oklch(16% 0.032 250);
+  --color-focus: oklch(68% 0.15 50);
+  --color-dot: color-mix(in oklab, var(--color-ink) 16%, transparent);
+  --color-mark: color-mix(in oklab, var(--color-ink) 62%, transparent);
+
+  --bg: oklch(18% 0.02 250);
+  --panel: oklch(21.5% 0.02 250);
+  --panel-2: oklch(24% 0.02 250);
+  --rail: oklch(20% 0.02 250);
+  --line: oklch(33% 0.018 245);
+  --line-strong: oklch(50% 0.02 245);
+  --line-field: oklch(60% 0.018 240);
+  --fg: oklch(94% 0.006 215);
+  --muted: oklch(73% 0.012 230);
+  --muted-2: oklch(66% 0.014 235);
+  --accent: oklch(68% 0.172 50);
+  --accent-strong: oklch(68% 0.15 50);
+  --accent-fg: oklch(16% 0.032 250);
+  --accent-soft: color-mix(in oklab, var(--color-accent) 16%, transparent);
+  --accent-line: color-mix(in oklab, var(--color-accent) 55%, transparent);
+  --success: oklch(72% 0.1 160);
+  --success-soft: color-mix(in oklab, var(--success) 14%, transparent);
+  --warning: oklch(78% 0.1 75);
+  --warning-soft: color-mix(in oklab, var(--warning) 14%, transparent);
+  --danger: oklch(70% 0.14 25);
+  --page-bg: oklch(22% 0.018 250);
+  --page-fg: oklch(92% 0.006 215);
+  --pdf-paper: oklch(99.4% 0.002 215);
+  --pdf-ink: oklch(16% 0.032 250);
+  --backdrop: color-mix(in oklab, oklch(5% 0.01 250) 66%, transparent);
+  --highlight: color-mix(in oklab, var(--color-accent) 28%, transparent);
+  --highlight-line: color-mix(in oklab, var(--color-accent) 65%, transparent);
+  --shadow-sheet:
+    1px 2px 0 color-mix(in oklab, oklch(4% 0.01 250) 55%, transparent),
+    12px 22px 40px -16px color-mix(in oklab, oklch(2% 0.01 250) 62%, transparent);
+  --shadow-card: none;
+  --shadow-page: var(--shadow-sheet);
+  --grid-line: color-mix(in oklab, var(--color-ink) 5%, transparent);
+  --grid-dot: color-mix(in oklab, var(--color-ink) 13%, transparent);
 }
