@@ -15,6 +15,7 @@ import { sampleArticle, sampleArticleText } from '../../db/seed';
 import { buildDocIndex } from '../../lib/anchor/docIndex';
 import { normalizeNoteRefLocator, type NoteRefSource } from '../../lib/anchor/noteRef';
 import { anchorFromSelection } from '../../lib/anchor/fromSelection';
+import { rectsForRange } from '../../lib/anchor/rects';
 import { resolveQuote } from '../../lib/anchor/resolve';
 import type { AnchorMatch, DocIndex } from '../../lib/anchor/types';
 import { anchorsForClaim } from '../../lib/brief/coverage';
@@ -79,8 +80,8 @@ import {
   type PdfDocument,
 } from '../../services/pdf/render';
 import type { ExtractionResult } from '../../services/pdf/schema';
-import { PdfToolbar } from './PdfToolbar';
-import { PdfViewer, type PdfViewerHandle } from './PdfViewer';
+import { PdfToolbar, type PdfFindBarProps } from './PdfToolbar';
+import { PdfViewer, type FindHighlight, type PdfViewerHandle } from './PdfViewer';
 import type { TextSelectionSnapshot } from './PageCanvas';
 import {
   BriefPane,
@@ -100,6 +101,7 @@ import { SelectionToolbar, type CiteNoteChoice, type CiteSaved } from './Selecti
 import { appendCiteMarker, citeNoteBody, citeNoteTitle, recentCiteNotes } from './citeModel';
 import { providerLabelForId } from './briefAckModel';
 import { generateDisabledReason, providerChipLabel } from './briefPaneModel';
+import { findInText, nextIndex } from './findModel';
 import { announcementFor, jumpScrollTarget } from './jumpTarget';
 import {
   BRIEF_WIDTH,
@@ -438,6 +440,147 @@ function ReaderArticle() {
     lookup: sourceLookup,
     pdfStatus: pdfState.status,
   });
+
+  /* ------------------------------------------------------------ find */
+
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  /** The query matching runs on; trails `findQuery` by the debounce. */
+  const [findDebouncedQuery, setFindDebouncedQuery] = useState('');
+  const [findActiveIndex, setFindActiveIndex] = useState(-1);
+
+  // Typing is cheap to keep; matching a long paper is not, so wait for a pause.
+  useEffect(() => {
+    if (findQuery === findDebouncedQuery) return undefined;
+    const timer = window.setTimeout(() => setFindDebouncedQuery(findQuery), 150);
+    return () => window.clearTimeout(timer);
+  }, [findDebouncedQuery, findQuery]);
+
+  /** The text find runs over: extracted PDF text, or the offline stub article. */
+  const findText = useMemo(() => {
+    if (pdfState.status === 'ready') return pdfState.extraction?.docText ?? '';
+    return documentView === 'stub' ? sampleArticleText : '';
+  }, [documentView, pdfState]);
+
+  const findMatches = useMemo(
+    () => (findOpen ? findInText(findText, findDebouncedQuery) : []),
+    [findDebouncedQuery, findOpen, findText],
+  );
+
+  // A new result set (new query or document) starts at the first match.
+  useEffect(() => {
+    setFindActiveIndex(findMatches.length > 0 ? 0 : -1);
+  }, [findMatches]);
+
+  const openFind = useCallback(() => {
+    setFindOpen(true);
+  }, []);
+
+  const closeFind = useCallback(() => {
+    setFindOpen(false);
+    setFindQuery('');
+    setFindDebouncedQuery('');
+    setFindActiveIndex(-1);
+    // Put the caret back on the document; the bar unmounts on this render, so
+    // wait one frame for the toolbar to settle.
+    window.requestAnimationFrame(() => {
+      if (pdfState.status === 'ready') viewerRef.current?.focusDocument();
+      else stubScrollRef.current?.focus();
+    });
+  }, [pdfState.status]);
+
+  const handleFindQueryChange = useCallback((query: string) => {
+    setFindQuery(query);
+  }, []);
+
+  const handleFindNext = useCallback(() => {
+    setFindActiveIndex((current) => nextIndex(current, findMatches.length, 'next'));
+  }, [findMatches.length]);
+
+  const handleFindPrevious = useCallback(() => {
+    setFindActiveIndex((current) => nextIndex(current, findMatches.length, 'previous'));
+  }, [findMatches.length]);
+
+  /** Centre the current match: a PDF rect through the viewer, or a stub sentence. */
+  useEffect(() => {
+    if (!findOpen || findActiveIndex < 0) return;
+    const match = findMatches[findActiveIndex];
+    if (match === undefined) return;
+
+    if (pdfState.status === 'ready') {
+      const layout = pdfState.extraction?.layout;
+      if (layout === undefined) return;
+      const rects = rectsForRange(layout, match.start, match.end);
+      const rect = rects[0];
+      const viewer = viewerRef.current;
+      if (rect === undefined || viewer === null) return;
+
+      const metrics = viewer.getJumpMetrics(rect.page);
+      viewer.setScrollTop(
+        jumpScrollTarget({
+          rectTopOnPage: rect.y,
+          pageTop: metrics.pageTop,
+          scale: metrics.scale,
+          viewportHeight: metrics.viewportHeight,
+        }),
+      );
+      return;
+    }
+
+    if (documentView !== 'stub') return;
+    const sentence = STUB.sentences.find(
+      (candidate) => match.start < candidate.end && match.end > candidate.start,
+    );
+    if (sentence === undefined) return;
+    window.requestAnimationFrame(() => {
+      stubScrollRef.current
+        ?.querySelector<HTMLElement>(`[data-stub-start="${sentence.start}"]`)
+        ?.scrollIntoView({
+          block: 'center',
+          behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        });
+    });
+  }, [documentView, findActiveIndex, findMatches, findOpen, pdfState]);
+
+  /** Page rectangles for the PDF matches; the current one paints stronger. */
+  const findHighlights = useMemo<FindHighlight[]>(() => {
+    if (!findOpen || pdfState.status !== 'ready' || pdfState.extraction === null) return [];
+    const layout = pdfState.extraction.layout;
+    return findMatches.map((match, index) => ({
+      rects: rectsForRange(layout, match.start, match.end),
+      current: index === findActiveIndex,
+    }));
+  }, [findActiveIndex, findMatches, findOpen, pdfState]);
+
+  /** Stub sentence starts covering a match, with the current match separate. */
+  const findSentenceMarks = useMemo(() => {
+    const all = new Set<number>();
+    const current = new Set<number>();
+    if (!findOpen) return { all, current };
+
+    findMatches.forEach((match, index) => {
+      for (const sentence of STUB.sentences) {
+        if (match.start < sentence.end && match.end > sentence.start) {
+          all.add(sentence.start);
+          if (index === findActiveIndex) current.add(sentence.start);
+        }
+      }
+    });
+    return { all, current };
+  }, [findActiveIndex, findMatches, findOpen]);
+
+  const findBar: PdfFindBarProps = {
+    open: findOpen,
+    query: findQuery,
+    activeIndex: findActiveIndex,
+    total: findMatches.length,
+    onOpen: openFind,
+    onClose: closeFind,
+    onQueryChange: handleFindQueryChange,
+    onNext: handleFindNext,
+    onPrevious: handleFindPrevious,
+  };
+
   const [annotations, setAnnotations] = useState<AnnotationRecord[]>([]);
   const [annotationsLoading, setAnnotationsLoading] = useState(false);
   const [annotationError, setAnnotationError] = useState<string | null>(null);
@@ -1008,6 +1151,10 @@ function ReaderArticle() {
     setRegenerateFailure(null);
     setPulseKey(0);
     setAnnouncement('');
+    setFindOpen(false);
+    setFindQuery('');
+    setFindDebouncedQuery('');
+    setFindActiveIndex(-1);
   }, [effectiveSourceId]);
 
   /** One mock per reader session: document mode rotates its sentence picks. */
@@ -2077,7 +2224,26 @@ function ReaderArticle() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.defaultPrevented) return;
+
+      // Ctrl/Cmd+F opens in-document find, but never steals the key from a
+      // field the user is typing in.
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+        if (shouldIgnoreShortcut(event.target)) return;
+        event.preventDefault();
+        openFind();
+        return;
+      }
+
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+      // Find owns Escape while it is open, even when focus is in its input.
+      if (findOpen && event.key === 'Escape') {
+        event.preventDefault();
+        closeFind();
+        return;
+      }
+
       if (shouldIgnoreShortcut(event.target)) return;
 
       if (event.key === '?') {
@@ -2173,8 +2339,8 @@ function ReaderArticle() {
         setActiveId((previous) => {
           const index = entries.findIndex((entry) => entry.claim.id === previous);
           const offset = event.key === 'j' ? 1 : -1;
-          const nextIndex = (index + offset + entries.length) % entries.length;
-          return entries[nextIndex]?.claim.id ?? previous;
+          const nextClaimIndex = (index + offset + entries.length) % entries.length;
+          return entries[nextClaimIndex]?.claim.id ?? previous;
         });
         return;
       }
@@ -2205,11 +2371,14 @@ function ReaderArticle() {
     activeId,
     briefClaims,
     briefOpen,
+    closeFind,
     entries,
+    findOpen,
     handleClaimActivate,
     handleToggleBrief,
     handleToggleNotes,
     notesOpen,
+    openFind,
     openNoteComposer,
     pdfState.status,
     restoreJump,
@@ -2699,6 +2868,8 @@ function ReaderArticle() {
               initialPage={initialPage}
               memoryKey={`researchSpace.reader.scroll.${sourceId ?? pdfState.fileName}`}
               status={statusText}
+              find={findBar}
+              findHighlights={findHighlights}
               onOpenFile={handleOpenFile}
               onPageChange={handlePdfPageChange}
             />
@@ -2710,6 +2881,7 @@ function ReaderArticle() {
                 scale={1}
                 disabled
                 status={statusText}
+                find={findBar}
                 onOpenFile={handleOpenFile}
               />
               {documentView === 'stub' ? (
@@ -2751,6 +2923,10 @@ function ReaderArticle() {
                             range !== undefined &&
                             stubFocus.start < range.end &&
                             stubFocus.end > range.start;
+                          const isFound =
+                            range !== undefined && findSentenceMarks.all.has(range.start);
+                          const isCurrentFind =
+                            range !== undefined && findSentenceMarks.current.has(range.start);
                           return (
                             <span
                               key={`${paragraph.id}-${index}`}
@@ -2758,11 +2934,14 @@ function ReaderArticle() {
                                 'doc__sentence',
                                 isActive ? 'doc__sentence--active' : '',
                                 isCited ? 'doc__sentence--focus' : '',
+                                isFound ? 'doc__sentence--find' : '',
+                                isCurrentFind ? 'doc__sentence--find-current' : '',
                               ]
                                 .filter((name) => name.length > 0)
                                 .join(' ')}
                               data-claim-highlight={isActive ? 'true' : undefined}
                               data-cited-passage={isCited ? 'true' : undefined}
+                              data-found={isFound ? 'true' : undefined}
                               data-stub-start={range?.start}
                               title={
                                 isActive

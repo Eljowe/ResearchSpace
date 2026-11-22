@@ -1,6 +1,22 @@
-import { useId, type ChangeEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ChangeEvent, type ReactNode } from 'react';
 import { UploadIcon } from '../../components/Icons';
 import { MAX_READER_SCALE, MIN_READER_SCALE } from '../../lib/readerViewport';
+import { findStatusLabel } from './findModel';
+import './find-bar.css';
+
+/** Find bar state the toolbar renders; the reader owns the search itself. */
+export interface PdfFindBarProps {
+  open: boolean;
+  query: string;
+  /** Zero-based index of the current match; -1 when there is none. */
+  activeIndex: number;
+  total: number;
+  onOpen: () => void;
+  onClose: () => void;
+  onQueryChange: (query: string) => void;
+  onNext: () => void;
+  onPrevious: () => void;
+}
 
 export interface PdfToolbarProps {
   page: number;
@@ -9,6 +25,7 @@ export interface PdfToolbarProps {
   /** Disables zoom and fit controls when no document is loaded. */
   disabled?: boolean;
   status?: ReactNode;
+  find?: PdfFindBarProps | undefined;
   onOpenFile?: (file: File) => void;
   onFitWidth?: () => void;
   onFitPage?: () => void;
@@ -17,8 +34,84 @@ export interface PdfToolbarProps {
 }
 
 /**
- * Document toolbar: page indicator, 50-400% zoom, fit width/page and the local
- * PDF picker. The extraction status line sits at the end and is a live region.
+ * Compact in-document search row: query, live match count, Previous/Next and
+ * Close. It mounts only while open, so its effect focuses the input exactly
+ * when the bar appears. Enter cycles forward, Shift+Enter back, Escape closes.
+ */
+function FindBar({ find }: { find: PdfFindBarProps }): ReactNode {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, []);
+
+  const label = findStatusLabel(find.activeIndex, find.total);
+  const showLabel = find.query.trim().length > 0;
+
+  return (
+    <div className="pdf-find" role="search" aria-label="Find in document">
+      <input
+        ref={inputRef}
+        type="search"
+        role="searchbox"
+        className="pdf-find__input"
+        aria-label="Find in document"
+        placeholder="Find in document"
+        autoComplete="off"
+        spellCheck={false}
+        value={find.query}
+        onChange={(event) => find.onQueryChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            if (event.shiftKey) find.onPrevious();
+            else find.onNext();
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            find.onClose();
+          }
+        }}
+      />
+      <span className="pdf-find__count" role="status" aria-live="polite">
+        {showLabel ? label : ''}
+      </span>
+      <button
+        type="button"
+        className="btn btn--ghost btn--sm pdf-find__icon"
+        title="Previous match (Shift+Enter)"
+        aria-label="Previous match"
+        onClick={find.onPrevious}
+      >
+        ↑
+      </button>
+      <button
+        type="button"
+        className="btn btn--ghost btn--sm pdf-find__icon"
+        title="Next match (Enter)"
+        aria-label="Next match"
+        onClick={find.onNext}
+      >
+        ↓
+      </button>
+      <button
+        type="button"
+        className="btn btn--ghost btn--sm pdf-find__icon"
+        title="Close find (Esc)"
+        aria-label="Close find"
+        onClick={find.onClose}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Document toolbar: page indicator, 50-400% zoom, fit width/page, in-document
+ * find and the local PDF picker. The extraction status line sits at the end and
+ * is a live region.
  */
 export function PdfToolbar({
   page,
@@ -26,6 +119,7 @@ export function PdfToolbar({
   scale,
   disabled = false,
   status,
+  find,
   onOpenFile,
   onFitWidth,
   onFitPage,
@@ -100,6 +194,19 @@ export function PdfToolbar({
       </div>
 
       <span className="toolbar__spacer" />
+
+      {find === undefined ? null : find.open ? (
+        <FindBar find={find} />
+      ) : (
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          title="Find in document (Ctrl+F)"
+          onClick={find.onOpen}
+        >
+          Find
+        </button>
+      )}
 
       {status !== undefined ? (
         <span className="pdf-toolbar__status" role="status">

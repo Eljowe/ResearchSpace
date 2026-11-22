@@ -19,6 +19,7 @@ import {
   fitWidthScale,
   pageAtScrollTop,
   pageTopOffsets,
+  rectToViewport,
   topForPage,
   visiblePageRange,
   type ReaderScrollMemory,
@@ -26,13 +27,26 @@ import {
 import type { PdfDocument } from '../../services/pdf/render';
 import type { AnnotationPaint } from './AnnotationLayer';
 import { PageCanvas, type PageSize, type TextSelectionSnapshot } from './PageCanvas';
-import { PdfToolbar } from './PdfToolbar';
+import { PdfToolbar, type PdfFindBarProps } from './PdfToolbar';
 
 const PAGE_GAP = 12;
 const PAGE_MARGIN_Y = 16;
 /** Total horizontal chrome subtracted from the scroll viewport for fit width. */
 const PAGE_H_PADDING = 48;
 const ZOOM_STEP = 0.1;
+/** Matches painted per render; the current match is always included. */
+const FIND_PAINT_CAP = 50;
+
+/** One find match's page rectangles; `current` paints the stronger treatment. */
+export interface FindHighlight {
+  rects: readonly AnchorRect[];
+  current: boolean;
+}
+
+interface PageFindMarks {
+  rects: AnchorRect[];
+  current: boolean;
+}
 
 export interface PdfViewerProps {
   doc: PdfDocument;
@@ -48,6 +62,10 @@ export interface PdfViewerProps {
   onSelectAnnotation?: ((id: string) => void) | undefined;
   /** Reports a finished text selection inside a page. */
   onTextSelected?: ((selection: TextSelectionSnapshot) => void) | undefined;
+  /** In-document find controls rendered by the toolbar. */
+  find?: PdfFindBarProps | undefined;
+  /** Current find matches as page rectangles, painted by the viewer. */
+  findHighlights?: readonly FindHighlight[] | undefined;
   /** Increments to replay the highlight pulse on the target rects. */
   pulseKey?: number | undefined;
   /** Deep-link page (`?page=4`); wins over scroll memory. */
@@ -81,6 +99,8 @@ export interface PdfViewerHandle {
   setScrollTop(top: number): void;
   /** Geometry `jumpScrollTarget` needs for one page. */
   getJumpMetrics(page: number): JumpMetrics;
+  /** Put keyboard focus back on the document (used when Find closes). */
+  focusDocument(): void;
 }
 
 interface PendingInitial {
@@ -122,6 +142,38 @@ function writeMemory(key: string, memory: ReaderScrollMemory): void {
 }
 
 /**
+ * Find rectangles for one page. Like `AnchorOverlay`, it converts page points
+ * to CSS pixels with the shared `rectToViewport`; the ink is decorative, so the
+ * layer is hidden from assistive tech.
+ */
+function FindMarks({
+  marks,
+  scale,
+}: {
+  marks: readonly PageFindMarks[];
+  scale: number;
+}): ReactNode {
+  if (marks.length === 0) return null;
+
+  return (
+    <div className="pdf-find-layer" aria-hidden="true">
+      {marks.flatMap((mark, markIndex) =>
+        mark.rects.map((rect, rectIndex) => {
+          const box = rectToViewport(rect, { scale, pageOriginY: 0 });
+          return (
+            <span
+              key={`${markIndex}-${rectIndex}`}
+              className={mark.current ? 'pdf-find-mark pdf-find-mark--current' : 'pdf-find-mark'}
+              style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+            />
+          );
+        }),
+      )}
+    </div>
+  );
+}
+
+/**
  * Windowed continuous PDF view.
  *
  * Every page keeps a stable slot in the scroll content, but only the visible
@@ -139,6 +191,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     selectedAnnotationId,
     onSelectAnnotation,
     onTextSelected,
+    find,
+    findHighlights,
     pulseKey,
     initialPage,
     memoryKey,
@@ -343,6 +397,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     };
   }, []);
 
+  const focusDocument = useCallback((): void => {
+    scrollRef.current?.focus();
+  }, []);
+
   useImperativeHandle(
     ref,
     () => ({
@@ -353,10 +411,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       getScrollTop,
       setScrollTop: scrollToOffset,
       getJumpMetrics,
+      focusDocument,
     }),
     [
       fitPage,
       fitWidth,
+      focusDocument,
       getFitWidthScale,
       getJumpMetrics,
       getScrollTop,
@@ -516,6 +576,49 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     return map;
   }, [annotations, doc.numPages]);
 
+  /**
+   * Find matches split onto their pages and capped for painting: the current
+   * match is always kept, and other matches only while one of their pages is in
+   * the mounted window. The whole set is capped so a one-letter query cannot
+   * paint thousands of spans.
+   */
+  const findPaintsByPage = useMemo(() => {
+    const map = new Map<number, PageFindMarks[]>();
+    if (findHighlights === undefined || findHighlights.length === 0) return map;
+
+    const firstPage = pageWindow.first;
+    const lastPage = pageWindow.last;
+    let painted = 0;
+
+    for (const highlight of findHighlights) {
+      if (painted >= FIND_PAINT_CAP) break;
+
+      const byPage = new Map<number, AnchorRect[]>();
+      for (const rect of highlight.rects) {
+        if (rect.page < 1 || rect.page > doc.numPages) continue;
+        const list = byPage.get(rect.page) ?? [];
+        list.push(rect);
+        byPage.set(rect.page, list);
+      }
+      if (byPage.size === 0) continue;
+
+      const visible =
+        highlight.current ||
+        [...byPage.keys()].some((page) => page >= firstPage && page <= lastPage);
+      if (!visible) continue;
+
+      for (const [page, rects] of byPage) {
+        if (!highlight.current && (page < firstPage || page > lastPage)) continue;
+        const list = map.get(page) ?? [];
+        list.push({ rects, current: highlight.current });
+        map.set(page, list);
+      }
+      painted += 1;
+    }
+
+    return map;
+  }, [doc.numPages, findHighlights, pageWindow.first, pageWindow.last]);
+
   return (
     <div className="pdf-viewer">
       <PdfToolbar
@@ -523,6 +626,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         pageCount={doc.numPages}
         scale={scale}
         status={status}
+        find={find}
         onOpenFile={onOpenFile}
         onFitWidth={fitWidth}
         onFitPage={fitPage}
@@ -555,20 +659,23 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
                 style={{ top, width, height }}
               >
                 {mounted ? (
-                  <PageCanvas
-                    doc={doc}
-                    pageNumber={pageNumber}
-                    scale={scale}
-                    width={width}
-                    height={height}
-                    rects={rectsByPage.get(pageNumber) ?? []}
-                    annotations={annotationPaintsByPage.get(pageNumber) ?? []}
-                    selectedAnnotationId={selectedAnnotationId}
-                    onSelectAnnotation={onSelectAnnotation}
-                    pulseKey={pulseKey}
-                    onTextSelected={onTextSelected}
-                    onMeasured={handleMeasured}
-                  />
+                  <>
+                    <PageCanvas
+                      doc={doc}
+                      pageNumber={pageNumber}
+                      scale={scale}
+                      width={width}
+                      height={height}
+                      rects={rectsByPage.get(pageNumber) ?? []}
+                      annotations={annotationPaintsByPage.get(pageNumber) ?? []}
+                      selectedAnnotationId={selectedAnnotationId}
+                      onSelectAnnotation={onSelectAnnotation}
+                      pulseKey={pulseKey}
+                      onTextSelected={onTextSelected}
+                      onMeasured={handleMeasured}
+                    />
+                    <FindMarks marks={findPaintsByPage.get(pageNumber) ?? []} scale={scale} />
+                  </>
                 ) : (
                   <span className="pdf-page-slot__placeholder" aria-hidden="true">
                     {pageNumber}

@@ -1,0 +1,85 @@
+/*
+ * In-document find (UX 15).
+ *
+ * One compact row in the document toolbar, plus the page and stub highlights
+ * it drives. The bar is not modal: it never traps focus, and Escape returns to
+ * the document.
+ */
+
+.pdf-find {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pdf-find__input {
+  width: clamp(120px, 18vw, 190px);
+  height: 26px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+}
+
+.pdf-find__input::placeholder {
+  color: var(--muted-2);
+}
+
+.pdf-find__input:focus,
+.pdf-find__input:focus-visible {
+  border-color: var(--accent-strong);
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+.pdf-find__count {
+  min-width: 56px;
+  color: var(--muted-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pdf-find__icon {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* PDF pages: the current match strong, the rest faint. */
+.pdf-find-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.pdf-find-mark {
+  position: absolute;
+  border-radius: 2px;
+  background: var(--highlight);
+}
+
+.pdf-find-mark--current {
+  background: var(--highlight-line);
+  outline: 1px solid var(--highlight-line);
+  box-shadow: 0 0 0 1px var(--highlight-line);
+}
+
+/* Stub article: whole sentences that contain a match. */
+.doc__sentence.doc__sentence--find {
+  background: var(--highlight);
+  border-radius: 3px;
+}
+
+.doc__sentence.doc__sentence--find-current {
+  background: var(--highlight-line);
+  box-shadow: 0 0 0 2px var(--highlight-line);
+}

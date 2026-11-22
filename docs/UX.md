@@ -342,6 +342,7 @@ Only shortcuts wired in this build are listed; the reader's `?` sheet lists the 
 | `o` | Open the selected paper in the reader (library) |
 | `Ctrl+K` | Focus the search box in the top bar |
 | `/` | Focus the search box in the top bar (reader) |
+| `Ctrl+F` | Open in-document Find in the reader |
 | `n` | Open the notes margin and focus the Note title field (reader) |
 | `b` | Show or hide the brief pane (reader) |
 | `m` | Show or hide the notes pane (reader) |
