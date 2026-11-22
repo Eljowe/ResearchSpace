@@ -16,7 +16,8 @@ use tauri::State;
 
 use crate::db::anchors::AnchorRect;
 use crate::db::briefs::{
-    self, BriefCacheKey, BriefRecord, BriefUsage, CoverageStats, NewBrief, NewBriefAnchor,
+    self, BriefCacheKey, BriefRecord, BriefUsage, CoverageStats, MonthUsage, NewBrief,
+    NewBriefAnchor,
 };
 use crate::db::Db;
 use crate::error::CommandError;
@@ -329,6 +330,17 @@ pub fn briefs_list(
         .map_err(database_error)?;
 
     Ok(BriefsListResult { briefs })
+}
+
+/// Usage of stored briefs in the current UTC month, by model.
+///
+/// The aggregation reads `briefs.tokens_in` / `briefs.tokens_out`, written by
+/// `brief_save`; rows with both counters at zero are skipped. See
+/// `db::briefs::usage_for_month` for the source and ordering.
+#[tauri::command]
+pub fn brief_usage_month(db: State<'_, Db>) -> Result<MonthUsage, CommandError> {
+    db.with_connection(briefs::current_month_usage)
+        .map_err(database_error)
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type JSX } from 'react';
 import { HashRouter, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BoardIcon,
@@ -16,6 +16,7 @@ import { waitForFirstContent } from './firstPaint';
 import SplashPage from '../features/splash/SplashPage';
 import { ProjectChip } from '../features/projects/ProjectSwitcher';
 import { announceAppReady } from '../services/appReady';
+import { FOCUS_SEARCH_EVENT } from './searchFocus';
 import { getLlmSettings, subscribeLlmSettings } from '../services/settings';
 import type { LlmSettings } from '../services/contracts';
 import {
@@ -91,16 +92,27 @@ function Shell() {
     }
   }, [theme]);
 
+  /** The one place that moves focus to the shell's search box. */
+  const focusSearch = useCallback((): void => {
+    searchRef.current?.focus();
+  }, []);
+
+  // Ctrl+K and the reader's `/` both land here; the reader only asks for the
+  // focus through `FOCUS_SEARCH_EVENT`, so the logic is not copied.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        searchRef.current?.focus();
+        focusSearch();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+    window.addEventListener(FOCUS_SEARCH_EVENT, focusSearch);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener(FOCUS_SEARCH_EVENT, focusSearch);
+    };
+  }, [focusSearch]);
 
   // The shell commits before the lazy route chunk resolves, so hold the splash
   // until `.content` has painted real content, then hand over to Rust. The

@@ -1,14 +1,24 @@
 /**
- * Brief prompt assembly. The current prompt text lives in `prompts/brief.v3.md`;
- * this module only interpolates the delimited variables documented there.
+ * Brief prompt assembly. The hosted prompt text lives in `prompts/brief.v3.md`;
+ * the local sentence-citation profile lives in `prompts/brief.local.v1.md`.
+ * This module only interpolates the delimited variables documented there.
  *
  * Section character ranges are passed through as context for the model and are
  * never trusted on return; the validator checks ids, not ranges.
  */
 
+import briefLocalV1Raw from '../../../prompts/brief.local.v1.md?raw';
 import briefV3Raw from '../../../prompts/brief.v3.md?raw';
+import type { LocalSentenceIndex } from '../../lib/brief/citations';
+import { splitSentences } from '../../lib/text/sentences';
 
 export const PROMPT_VERSION = 'brief@3';
+
+/** Version of the local profile that asks for sentence numbers instead of quotes. */
+export const LOCAL_PROMPT_VERSION = 'brief-local@1';
+
+/** Standard prompts for quote text; local numbers sentences the app copies. */
+export type BriefPromptProfile = 'standard' | 'local';
 
 /** Per-section character budget (~3k tokens). Longer sections are truncated. */
 export const SECTION_CHAR_BUDGET = 12_000;
@@ -39,6 +49,23 @@ export interface BuildBriefPromptInput {
    * with a small context window (a local model) passes its own smaller value.
    */
   sectionCharBudget?: number;
+  /** Prompt shape to build; defaults to `standard`, which quotes verbatim. */
+  profile?: BriefPromptProfile;
+}
+
+/**
+ * Numbered sentences for one local-profile section. The citation resolver
+ * consumes the same entries the prompt rendered, so a number can never drift
+ * from the sentence it names.
+ */
+export interface LocalSectionIndexEntry extends LocalSentenceIndex {
+  /** Original `docText` offsets, end-exclusive. */
+  charStart: number;
+  charEnd: number;
+  /** True when the section text was cut in the middle for this prompt. */
+  truncated: boolean;
+  /** Sentences before the `[truncated]` line; rendering only. */
+  headSentenceCount: number;
 }
 
 export interface BriefPromptBuild {
@@ -46,6 +73,32 @@ export interface BriefPromptBuild {
   promptVersion: string;
   /** Ids of sections that were cut in the middle, in input order. */
   truncatedSectionIds: string[];
+  /** Local profile only: the numbered sentences the prompt rendered. */
+  localIndex?: readonly LocalSectionIndexEntry[];
+}
+
+interface VisibleParts {
+  head: string;
+  tail: string;
+  truncated: boolean;
+}
+
+/**
+ * The head and tail a section keeps. The marker counts against the budget so
+ * an overlong section never expands the prompt beyond the per-section cap; the
+ * standard renderer and the local sentence index both split through here.
+ */
+function visibleParts(text: string, charBudget: number): VisibleParts {
+  if (text.length <= charBudget) return { head: text, tail: '', truncated: false };
+
+  const keep = charBudget - TRUNCATION_MARKER.length;
+  const head = Math.ceil(keep / 2);
+  const tail = keep - head;
+  return {
+    head: text.slice(0, head),
+    tail: text.slice(text.length - tail),
+    truncated: true,
+  };
 }
 
 interface TruncatedText {
@@ -54,17 +107,52 @@ interface TruncatedText {
 }
 
 function truncateMiddle(text: string, charBudget: number): TruncatedText {
-  if (text.length <= charBudget) return { text, truncated: false };
+  const parts = visibleParts(text, charBudget);
+  if (!parts.truncated) return { text, truncated: false };
+  return { text: `${parts.head}${TRUNCATION_MARKER}${parts.tail}`, truncated: true };
+}
 
-  // The marker counts against the budget so an overlong section never expands
-  // the prompt beyond the per-section cap.
-  const keep = charBudget - TRUNCATION_MARKER.length;
-  const head = Math.ceil(keep / 2);
-  const tail = keep - head;
+interface LocalSectionSentences {
+  sentences: string[];
+  headSentenceCount: number;
+  truncated: boolean;
+}
+
+/**
+ * Split a section into the sentences the local prompt shows. A truncated
+ * section is split either side of the marker and the marker is dropped; the
+ * head sentences are numbered first, then the tail.
+ */
+function localSectionSentences(text: string, charBudget: number): LocalSectionSentences {
+  const parts = visibleParts(text, charBudget);
+  const headSentences = splitSentences(parts.head);
+  const tailSentences = parts.truncated ? splitSentences(parts.tail) : [];
   return {
-    text: `${text.slice(0, head)}${TRUNCATION_MARKER}${text.slice(text.length - tail)}`,
-    truncated: true,
+    sentences: [...headSentences, ...tailSentences],
+    headSentenceCount: headSentences.length,
+    truncated: parts.truncated,
   };
+}
+
+/**
+ * The numbered sentences of every section, in the order the local prompt shows
+ * them. The same entries drive the renderer and the citation resolver.
+ */
+export function buildLocalSectionIndex(
+  sections: readonly BriefPromptSection[],
+  sectionCharBudget: number = SECTION_CHAR_BUDGET,
+): LocalSectionIndexEntry[] {
+  return sections.map((section) => {
+    const local = localSectionSentences(section.text, sectionCharBudget);
+    return {
+      sectionId: section.id,
+      charStart: section.charStart,
+      charEnd: section.charEnd,
+      sentences: local.sentences,
+      truncated: local.truncated,
+      headSentenceCount: local.headSentenceCount,
+    };
+  });
 }
 
 function formatAuthors(authors: readonly string[] | undefined): string {
@@ -113,30 +201,63 @@ function renderSections(sections: readonly BriefPromptSection[], charBudget: num
     .join('\n\n');
 }
 
+/** One local section: id, range, then `[n] sentence` lines with the cut marked. */
+function renderLocalSection(entry: LocalSectionIndexEntry): string {
+  const lines = [`## id: ${entry.sectionId}`, `${entry.charStart}-${entry.charEnd}`];
+  entry.sentences.forEach((sentence, position) => {
+    if (entry.truncated && position === entry.headSentenceCount) lines.push('[truncated]');
+    lines.push(`[${position + 1}] ${sentence}`);
+  });
+  if (entry.truncated && entry.headSentenceCount >= entry.sentences.length) {
+    lines.push('[truncated]');
+  }
+  return lines.join('\n');
+}
+
+function renderLocalSections(index: readonly LocalSectionIndexEntry[]): string {
+  if (index.length === 0) return '(no sections were supplied)';
+  return index.map(renderLocalSection).join('\n\n');
+}
+
+/** The prompt version a profile is stored under; absent means the standard one. */
+export function promptVersionForProfile(profile: BriefPromptProfile | undefined): string {
+  return profile === 'local' ? LOCAL_PROMPT_VERSION : PROMPT_VERSION;
+}
+
 /**
  * Build the user turn for a brief request. The returned `promptVersion` is
  * stored on the brief row and in the cache key.
  *
  * Rendering is defined by the prompt file's interpolation contract; section
- * text is inserted last so a quote can never trigger another placeholder.
+ * text is inserted last so a quote can never trigger another placeholder. The
+ * local profile additionally returns the numbered sentence index it rendered.
  */
 export function buildBriefPrompt(input: BuildBriefPromptInput): BriefPromptBuild {
+  const profile = input.profile ?? 'standard';
   const charBudget = input.sectionCharBudget ?? SECTION_CHAR_BUDGET;
   const truncatedSectionIds = input.sections
     .filter((section) => section.text.length > charBudget)
     .map((section) => section.id);
 
+  const localIndex =
+    profile === 'local' ? buildLocalSectionIndex(input.sections, charBudget) : undefined;
   const values = new Map<string, string>([
     ['TITLE', formatTitle(input.source.title)],
     ['AUTHORS', formatAuthors(input.source.authors)],
     ['YEAR', formatYear(input.source.year)],
     ['BUDGET_NOTE', budgetNote(charBudget)],
-    ['SECTIONS', renderSections(input.sections, charBudget)],
+    [
+      'SECTIONS',
+      localIndex === undefined
+        ? renderSections(input.sections, charBudget)
+        : renderLocalSections(localIndex),
+    ],
   ]);
 
-  return {
-    prompt: fillTemplate(briefV3Raw, values),
-    promptVersion: PROMPT_VERSION,
+  const build: BriefPromptBuild = {
+    prompt: fillTemplate(localIndex === undefined ? briefV3Raw : briefLocalV1Raw, values),
+    promptVersion: promptVersionForProfile(profile),
     truncatedSectionIds,
   };
+  return localIndex === undefined ? build : { ...build, localIndex };
 }

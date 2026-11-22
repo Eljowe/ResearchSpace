@@ -40,6 +40,7 @@ import {
 import {
   briefProvenance,
   briefSectionLabel,
+  canUseLocalFallback,
   costEstimateTitle,
   elapsedLabel,
   formatCostEstimate,
@@ -113,6 +114,11 @@ export interface BriefPaneProps {
   /** Shown above a ready brief whose section could not be regenerated. */
   regenerateFailure?: BriefRegenerateFailure;
   onGenerate: () => void;
+  /**
+   * Explicit switch to the local model, offered only when the configured
+   * provider has no usable key. Absent when the reader has no local path.
+   */
+  onUseLocalModel?: () => void;
   onClaimActivate: (claimId: string) => void;
   onRegenerateSection: (sectionId: string) => void;
 }
@@ -167,6 +173,7 @@ export function BriefPane({
   sectionTitles,
   regenerateFailure,
   onGenerate,
+  onUseLocalModel,
   onClaimActivate,
   onRegenerateSection,
 }: BriefPaneProps) {
@@ -483,14 +490,26 @@ export function BriefPane({
             </button>
             {state.disabledReason === null ? (
               providerIssue !== undefined ? (
-                <p className="field__hint" role="status">
-                  <span className="meta-line">
-                    <span>
-                      <strong>{providerIssue.code}</strong>
+                <>
+                  <p className="field__hint" role="status">
+                    <span className="meta-line">
+                      <span>
+                        <strong>{providerIssue.code}</strong>
+                      </span>
+                      <span>{providerIssue.reason}</span>
                     </span>
-                    <span>{providerIssue.reason}</span>
-                  </span>
-                </p>
+                  </p>
+                  {canUseLocalFallback(providerIssue.code) && onUseLocalModel !== undefined ? (
+                    <>
+                      <button type="button" className="btn btn--sm" onClick={onUseLocalModel}>
+                        Use local model instead
+                      </button>
+                      <p className="field__hint">
+                        Runs on this machine. If it is not set up yet, Settings opens the setup.
+                      </p>
+                    </>
+                  ) : null}
+                </>
               ) : (
                 <p className="field__hint">
                   {provider.id === 'mock'
@@ -548,7 +567,11 @@ export function BriefPane({
         {state.status === 'failed' ? (
           <div className="brief-failed" role="alert">
             <p className="reader-pane-state__code mono">{state.error.code}</p>
-            <p>{errorMessage(state.error)}</p>
+            <p>
+              {state.error.code === 'E_LLM_BUDGET'
+                ? state.error.message
+                : errorMessage(state.error)}
+            </p>
             {issueLines.length > 0 ? (
               <div className="brief-failed__issues" role="alert">
                 <ul className="brief-failed__issues-list">
@@ -570,10 +593,20 @@ export function BriefPane({
               <button type="button" className="btn btn--primary" onClick={requestGenerate}>
                 Retry
               </button>
+              {canUseLocalFallback(state.error.code) && onUseLocalModel !== undefined ? (
+                <button type="button" className="btn btn--sm" onClick={onUseLocalModel}>
+                  Use local model instead
+                </button>
+              ) : null}
               <Link className="btn btn--sm" to="/settings">
                 Switch model
               </Link>
             </div>
+            {canUseLocalFallback(state.error.code) && onUseLocalModel !== undefined ? (
+              <p className="field__hint">
+                Runs on this machine. If it is not set up yet, Settings opens the setup.
+              </p>
+            ) : null}
           </div>
         ) : null}
 

@@ -79,6 +79,12 @@ export interface PromptBudget {
   maxOutputTokens: number;
 }
 
+/**
+ * `local` asks for one prompt profile rather than another: the local prompt and
+ * per-section runner will follow; absent means the standard brief prompt.
+ */
+export type PromptProfile = 'local';
+
 export interface LlmProvider {
   readonly id: ProviderId;
   readonly label: string;
@@ -91,4 +97,9 @@ export interface LlmProvider {
    * and output budget, e.g. a local model. Absent means the shared defaults.
    */
   readonly promptBudget?: PromptBudget;
+  /**
+   * `local` selects the numbered-sentence prompt and citation resolver; absent
+   * means the standard brief prompt.
+   */
+  readonly promptProfile?: PromptProfile;
 }

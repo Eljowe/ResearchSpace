@@ -12,6 +12,7 @@
  */
 
 import { appInfo, isTauriRuntime } from './ipc';
+import { backfillSourceBodies } from './search';
 
 let announced = false;
 
@@ -29,6 +30,16 @@ export async function announceAppReady(): Promise<void> {
   } catch {
     // Startup is not lost: the Rust hard cap reveals the main window anyway.
   }
+
+  // One sweep per launch so papers imported before body indexing became
+  // searchable are picked up. Fire and forget: startup never waits, and errors
+  // can carry an id but never paper text, so only the message length is logged.
+  void backfillSourceBodies().catch((error: unknown) => {
+    console.warn(
+      'researchSpace: source body backfill failed',
+      error instanceof Error ? error.message.length : 0,
+    );
+  });
 }
 
 /** Test seam: lets a later case announce again. */

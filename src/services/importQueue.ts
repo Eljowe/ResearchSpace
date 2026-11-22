@@ -35,11 +35,20 @@ import { checkPdfDensity, isLikelyScanned, type PdfCounts } from './pdf/diagnost
 import { extractPaper } from './pdf/extract';
 import { loadPdfJsHandle } from './pdf/render';
 import type { ExtractionResult } from './pdf/schema';
+import { indexSourceBody } from './search';
 import { createBrowserByteStore, createByteStore, type FileStore, type PickedFile } from './store';
 import { importFromUrl } from './urlImport';
 
 /** Called once per job that reached a final state. */
 export type QueueFinishedListener = (job: ImportJob) => void;
+
+/** What one post-import extraction yields: the text and the density warning. */
+export interface ImportAnalysis {
+  /** The paper's `docText`; indexed for search when non-empty. */
+  text: string;
+  /** M6-01 scan warning, when the density check says so. */
+  warning?: ImportWarning;
+}
 
 /** Seams for tests and for the browser fallback. */
 export interface ImportQueueDeps {
@@ -50,14 +59,17 @@ export interface ImportQueueDeps {
   /** URL import; defaults to `services/urlImport.importFromUrl`. */
   importUrl?: (url: string) => Promise<UrlImportResult>;
   /**
-   * Density check for one successful import. Defaults to extracting the PDF and
-   * calling `pdf_density_check`; a thrown error is swallowed (a warning must
-   * never turn a successful import into a failure).
+   * One extraction per successful import, reused for the density warning and
+   * the search body. Defaults to extracting the PDF and calling
+   * `pdf_density_check`; a thrown error is swallowed (diagnostics and indexing
+   * must never turn a successful import into a failure).
    */
-  checkDensity?: (
-    sourceId: string,
-    file: PickedFile | undefined,
-  ) => Promise<ImportWarning | undefined>;
+  analyze?: (sourceId: string, file: PickedFile | undefined) => Promise<ImportAnalysis | undefined>;
+  /**
+   * Persists and indexes the extracted text. Defaults to the desktop
+   * `source_fts_body_set` command, a no-op in a plain browser.
+   */
+  indexBody?: (sourceId: string, text: string) => Promise<void>;
   /** Notification for each finished job, including failures and duplicates. */
   onFinished?: QueueFinishedListener;
 }
@@ -144,23 +156,31 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
   let running = false;
   let disposed = false;
 
-  /** The M6-01 density check after an import; never throws. */
-  const densityOf =
-    deps.checkDensity ??
-    (async (sourceId: string, file: PickedFile | undefined) => {
+  /** One extraction after an import: the density warning and the body text. */
+  const analyzeImport =
+    deps.analyze ??
+    (async (
+      sourceId: string,
+      file: PickedFile | undefined,
+    ): Promise<ImportAnalysis | undefined> => {
       try {
         const bytes = file?.bytes ?? (await byteStore.read(sourceId));
         if (bytes.byteLength === 0) return undefined;
         const pdfjs = await loadPdfJsHandle();
         const extraction = await extractPaper(bytes, { pdfjs });
         const density = await checkPdfDensity(sourceId, countsOf(extraction));
-        return isLikelyScanned(density) ? 'scanned' : undefined;
+        return {
+          text: extraction.docText,
+          ...(isLikelyScanned(density) ? { warning: 'scanned' as const } : {}),
+        };
       } catch {
-        // Diagnostics is best effort: an unreadable file or a failed check must
-        // not change the import's outcome.
+        // Diagnostics and indexing are best effort: an unreadable file or a
+        // failed check must not change the import's outcome.
         return undefined;
       }
     });
+
+  const indexBodyText = deps.indexBody ?? indexSourceBody;
 
   const notify = (): void => {
     for (const listener of listeners) listener(jobs);
@@ -220,8 +240,19 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
           const outcome = await run(started);
           apply(outcome);
           if (outcome.type === 'imported') {
-            const warning = await densityOf(outcome.sourceId, files.get(jobId));
-            if (warning !== undefined) apply({ type: 'warned', jobId, reason: warning });
+            const analysis = await analyzeImport(outcome.sourceId, files.get(jobId));
+            if (analysis?.warning !== undefined) {
+              apply({ type: 'warned', jobId, reason: analysis.warning });
+            }
+            if (analysis !== undefined && analysis.text.length > 0) {
+              try {
+                await indexBodyText(outcome.sourceId, analysis.text);
+              } catch {
+                // Best effort: a failed index write must not turn a successful
+                // import into a failed job. The launch backfill heals stored
+                // text; a body that never reached the store stays absent.
+              }
+            }
           }
         } catch (error) {
           apply({ type: 'failed', jobId, errorCode: errorCodeOf(error) });

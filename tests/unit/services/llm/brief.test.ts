@@ -9,9 +9,11 @@ import type {
 } from '../../../../src/services/llm/provider';
 import {
   DEFAULT_MAX_OUTPUT_TOKENS,
+  LOCAL_BRIEF_SYSTEM_PROMPT,
   generateBrief,
   type BriefGenerationCode,
 } from '../../../../src/services/llm/brief';
+import { LOCAL_PROMPT_VERSION } from '../../../../src/services/llm/prompts';
 import { createMockProvider } from '../../../../src/services/llm/mock';
 import { validBrief } from '../../brief/fixtures';
 
@@ -44,6 +46,7 @@ interface ScriptedProvider {
 function scriptedProvider(
   results: CompletionResult[],
   promptBudget?: PromptBudget,
+  promptProfile?: 'local',
 ): ScriptedProvider {
   const requests: CompletionRequest[] = [];
   const queue = [...results];
@@ -60,6 +63,7 @@ function scriptedProvider(
       return next;
     },
     ...(promptBudget === undefined ? {} : { promptBudget }),
+    ...(promptProfile === undefined ? {} : { promptProfile }),
   };
 
   return { provider, requests };
@@ -315,5 +319,106 @@ describe('generateBrief', () => {
     expect(sentence).toContain('output limit');
     expect(sentence).toContain('larger output budget');
     expect(sentence).not.toContain(code);
+  });
+});
+
+describe('generateBrief local profile', () => {
+  function localAnswer(): Record<string, unknown> {
+    return {
+      tldr: 'Sparse routing cuts compute without losing accuracy.',
+      sections: [
+        {
+          sectionId: 's1',
+          summary: 'The method routes each token to two experts.',
+          claims: [{ id: 'c1', text: 'Each token uses two experts.', kind: 'method', cites: [1] }],
+        },
+        {
+          sectionId: 's2',
+          summary: 'The results hold across model sizes.',
+          claims: [
+            { id: 'c2', text: 'Gains hold across all three sizes.', kind: 'result', cites: [1] },
+          ],
+        },
+      ],
+      terms: [],
+      openQuestions: [],
+    };
+  }
+
+  it('copies the cited sentences into quotes and reports the local version', async () => {
+    const { provider, requests } = scriptedProvider(
+      [{ text: JSON.stringify(localAnswer()), usage: { inputTokens: 40, outputTokens: 20 } }],
+      undefined,
+      'local',
+    );
+
+    const result = await generateBrief(provider, { source, sections });
+
+    expect(requests[0]?.system).toBe(LOCAL_BRIEF_SYSTEM_PROMPT);
+    expect(requests[0]?.user).toContain(
+      '[1] We use sparse routing with a top two policy on every token.',
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.promptVersion).toBe(LOCAL_PROMPT_VERSION);
+    expect(result.value.promptVersion).toBe('brief-local@1');
+    expect(result.value.brief.sections[0]?.claims[0]?.quotes).toEqual([
+      { text: 'We use sparse routing with a top two policy on every token.' },
+    ]);
+    expect(result.value.brief.sections[1]?.claims[0]?.quotes).toEqual([
+      { text: 'Gains hold across all three model sizes studied in this work.' },
+    ]);
+  });
+
+  it('asks the retry turn for cites, not quote text', async () => {
+    const { provider, requests } = scriptedProvider(
+      [
+        { text: 'not json at all', usage: { inputTokens: 10, outputTokens: 5 } },
+        { text: JSON.stringify(localAnswer()) },
+      ],
+      undefined,
+      'local',
+    );
+
+    const result = await generateBrief(provider, { source, sections });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.user).toContain('Your previous output failed validation:');
+    expect(requests[1]?.user).toContain(
+      'cites must list 1-3 sentence numbers shown in that section',
+    );
+    expect(requests[1]?.user.startsWith(requests[0]?.user ?? '')).toBe(true);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.attempts).toBe(2);
+  });
+
+  it('merges a five-word cited sentence with the next before validation', async () => {
+    const text = 'Sparse routing saves much compute. Each token visits two experts in the model.';
+    const answer = {
+      tldr: 'Sparse routing saves compute.',
+      sections: [
+        {
+          sectionId: 's1',
+          summary: 'The method routes tokens to experts.',
+          claims: [
+            { id: 'c1', text: 'Each token visits two experts.', kind: 'method', cites: [1] },
+          ],
+        },
+      ],
+      terms: [],
+      openQuestions: [],
+    };
+    const { provider } = scriptedProvider([{ text: JSON.stringify(answer) }], undefined, 'local');
+
+    const result = await generateBrief(provider, {
+      source,
+      sections: [{ id: 's1', charStart: 0, charEnd: text.length, text }],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.brief.sections[0]?.claims[0]?.quotes[0]?.text).toBe(
+      'Sparse routing saves much compute. Each token visits two experts in the model.',
+    );
   });
 });

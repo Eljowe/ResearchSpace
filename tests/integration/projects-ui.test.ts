@@ -167,15 +167,15 @@ describe('scoped browser queries', () => {
   it('scopes search hits to members and unfiled notes', async () => {
     const thesis = await createProject('Thesis');
 
-    expect((await searchAll('Attention', 50, thesis.id)).every((hit) => hit.kind === 'note')).toBe(
-      true,
-    );
+    expect(
+      (await searchAll('Attention', 50, thesis.id)).hits.every((hit) => hit.kind === 'note'),
+    ).toBe(true);
     await addProjectSource(thesis.id, 'src-002');
-    const hits = await searchAll('Attention', 50, thesis.id);
-    expect(hits.some((hit) => hit.kind === 'source' && hit.id === 'src-002')).toBe(true);
+    const response = await searchAll('Attention', 50, thesis.id);
+    expect(response.hits.some((hit) => hit.kind === 'source' && hit.id === 'src-002')).toBe(true);
 
-    expect(await searchAll('Attention', 50, 'missing')).toEqual([]);
-    expect((await searchAll('Attention', 50)).length).toBeGreaterThan(0);
+    expect((await searchAll('Attention', 50, 'missing')).hits).toEqual([]);
+    expect((await searchAll('Attention', 50)).hits.length).toBeGreaterThan(0);
   });
 
   it('files new notes under the active project and keeps unfiled notes shared', async () => {

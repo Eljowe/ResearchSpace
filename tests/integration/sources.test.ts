@@ -9,11 +9,20 @@ import {
 import { cslItemSchema } from '../../src/lib/csl/schema';
 import type { CslItem } from '../../src/lib/csl/types';
 import {
+  commandResultSchemas,
+  sourceDeletePayloadSchema,
+  sourceDeleteResultSchema,
+  sourceReadingStatusSetPayloadSchema,
   updateSourceMetadataPayloadSchema,
   updateSourceMetadataResultSchema,
   type UpdateSourceMetadataResult,
 } from '../../src/services/contracts';
-import { updateSourceMetadata } from '../../src/services/sources';
+import {
+  deleteSource,
+  resetBrowserReadingStatus,
+  setReadingStatus,
+  updateSourceMetadata,
+} from '../../src/services/sources';
 
 const validCsl: CslItem = {
   id: 'src-1',
@@ -225,5 +234,78 @@ describe('browser metadata fallback', () => {
     });
 
     await expect(promise).rejects.toMatchObject({ code: 'E_VALIDATION' });
+  });
+});
+
+describe('source_delete contracts', () => {
+  it('registers the command result and parses the payload and result', () => {
+    expect(commandResultSchemas).toHaveProperty('source_delete');
+    expect(sourceDeletePayloadSchema.parse({ sourceId: '  src-001  ' })).toEqual({
+      sourceId: 'src-001',
+    });
+    expect(sourceDeleteResultSchema.parse({ sourceId: 'src-001' })).toEqual({
+      sourceId: 'src-001',
+    });
+  });
+
+  it.each([
+    ['an empty id', { sourceId: '   ' }],
+    ['a missing id', {}],
+    ['a non-string id', { sourceId: 42 }],
+  ])('rejects %s', (_label, payload) => {
+    expect(sourceDeletePayloadSchema.safeParse(payload).success).toBe(false);
+  });
+});
+
+describe('source reading status payload', () => {
+  it('keeps manual optional and accepts both booleans', () => {
+    expect(
+      sourceReadingStatusSetPayloadSchema.parse({ sourceId: 'src-001', status: 'read' }),
+    ).toEqual({ sourceId: 'src-001', status: 'read' });
+    expect(
+      sourceReadingStatusSetPayloadSchema.parse({
+        sourceId: 'src-001',
+        status: 'unread',
+        manual: true,
+      }),
+    ).toEqual({ sourceId: 'src-001', status: 'unread', manual: true });
+    expect(
+      sourceReadingStatusSetPayloadSchema.safeParse({
+        sourceId: 'src-001',
+        status: 'unread',
+        manual: 'yes',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('writes a manual downgrade and keeps the automatic rule monotonic', async () => {
+    resetBrowserReadingStatus();
+    // The seed row starts read, so unread is a real downgrade.
+    expect((await setReadingStatus('src-001', 'unread')).readingStatus).toBe('read');
+    expect((await setReadingStatus('src-001', 'unread', { manual: true })).readingStatus).toBe(
+      'unread',
+    );
+    expect((await setReadingStatus('src-001', 'skimming')).readingStatus).toBe('skimming');
+
+    resetBrowserReadingStatus();
+  });
+
+  it('rejects an unknown source in browser mode', async () => {
+    await expect(setReadingStatus('missing', 'read')).rejects.toMatchObject({
+      code: 'E_NOT_FOUND',
+    });
+  });
+});
+
+describe('deleteSource browser fallback', () => {
+  it('refuses with a typed validation error instead of pretending', async () => {
+    await expect(deleteSource('src-001')).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+      message: expect.stringContaining('desktop app'),
+    });
+  });
+
+  it('rejects a blank id before any boundary', async () => {
+    await expect(deleteSource('   ')).rejects.toMatchObject({ code: 'E_VALIDATION' });
   });
 });

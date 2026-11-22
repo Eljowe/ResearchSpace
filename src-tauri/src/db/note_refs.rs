@@ -4,22 +4,22 @@
 //! `[@key, p. 12]`) and reconciled into `note_refs` by `note_refs_sync`; the
 //! citation picker can also save a passage explicitly with `save_passage_ref`.
 //!
-//! ## Passage resolution split
+//! ## Passage resolution
 //!
-//! M3-01 (text selection) has not shipped, so a passage citation has no
-//! selected text yet. The honest split is:
+//! The reader resolves a text selection with `src/lib/anchor/fromSelection.ts`
+//! and hands the result to `save_passage_ref`. When an anchor is supplied it is
+//! written in the same transaction as the ref and linked through
+//! `note_refs.anchor_id`, so a passage citation always jumps to its rectangles.
+//! The anchor keeps the quote, the prefix/suffix context and the resolved
+//! offsets; `note_refs.page` mirrors the anchor page for list queries.
 //!
-//! - this module persists what it has: the cite key, locator and quote, with
-//!   `anchor_id` and `page` NULL. A row with `anchor_id IS NULL` is **pending**.
-//! - the renderer resolves a pending row against the PDF on open with
-//!   `src/lib/anchor/resolve.ts`; the `anchors` table stays the renderer's
-//!   responsibility (the shipped CHECK only accepts exact/fuzzy/context/orphan,
-//!   so writing a fake `manual` anchor row here would be a lie).
+//! A ref saved without an anchor (a typed `[@key, p. 12]` marker, or a picker
+//! save before the selection resolves) keeps `anchor_id` and `page` NULL and is
+//! **pending**: the reader says so rather than inventing a jump.
 //!
-//! `prefix`/`suffix` are accepted by `save_passage_ref` for the future
-//! resolver but are not persisted: `note_refs` has no columns for them and the
-//! renderer owns the anchor row that will. The quote alone is enough to show the
-//! citation and to seed a later resolution.
+//! A ref owns at most one anchor (`owner_kind = 'note_ref'`, `quote_index = 0`);
+//! re-saving the same passage replaces it. Deleting a ref deletes its anchor,
+//! because `anchors.owner_id` is not a foreign key.
 //!
 //! Repeats never duplicate: `note_refs_sync` and `save_passage_ref` upsert on
 //! `(note_id, source_id, locator)`, with NULL locators compared null-safely.
@@ -31,12 +31,14 @@ use serde::Serialize;
 use thiserror::Error;
 use uuid::Uuid;
 
+use super::anchors::{self, AnchorRect, AnchorRow, NewAnchor};
 use super::DbError;
 
 /// One `note_refs` row, serialised to the renderer.
 ///
-/// Mirrors `noteRefRecordSchema` in `src/services/contracts.ts`. `anchor_id` and
-/// `page` stay null until the renderer has anchored the passage.
+/// Mirrors `noteRefRecordSchema` in `src/services/contracts.ts`. `anchor` is the
+/// resolved passage when the reader supplied one; a pending ref keeps both
+/// `anchor_id` and `page` null.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteRefRow {
@@ -49,6 +51,18 @@ pub struct NoteRefRow {
     pub page: Option<i64>,
     pub anchor_id: Option<String>,
     pub created_at: String,
+    pub anchor: Option<AnchorRow>,
+}
+
+/// The resolved selection a passage save can attach to its ref.
+#[derive(Debug, Clone)]
+pub struct NewPassageAnchor<'a> {
+    pub page: i64,
+    pub rects: &'a [AnchorRect],
+    pub char_start: i64,
+    pub char_end: i64,
+    pub method: &'a str,
+    pub confidence: f64,
 }
 
 /// Failures from a note-ref write. A missing or deleted note is `NotFound`;
@@ -90,7 +104,17 @@ fn row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRefRow> {
         page: row.get(6)?,
         anchor_id: row.get(7)?,
         created_at: row.get(8)?,
+        anchor: None,
     })
+}
+
+/// Loads the anchor a resolved ref points at; a pending ref keeps none.
+fn attach_anchor(connection: &Connection, mut row: NoteRefRow) -> Result<NoteRefRow, DbError> {
+    row.anchor = match row.anchor_id.as_deref() {
+        Some(id) => anchors::get_anchor(connection, id)?,
+        None => None,
+    };
+    Ok(row)
 }
 
 fn collapse_whitespace(text: &str) -> String {
@@ -236,7 +260,9 @@ pub fn list_note_refs(connection: &Connection, note_id: &str) -> Result<Vec<Note
     let refs = statement
         .query_map(named_params! { ":note_id": note_id }, row_from_row)?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(refs)
+    refs.into_iter()
+        .map(|row| attach_anchor(connection, row))
+        .collect()
 }
 
 /// One ref by id, or `None` when the row is gone.
@@ -248,15 +274,44 @@ pub fn get_note_ref(connection: &Connection, id: &str) -> Result<Option<NoteRefR
             row_from_row,
         )
         .optional()?;
-    Ok(row)
+
+    match row {
+        Some(row) => Ok(Some(attach_anchor(connection, row)?)),
+        None => Ok(None),
+    }
+}
+
+/// Drops the anchor a ref owns; `anchors.owner_id` is not a foreign key.
+fn delete_note_ref_anchor(connection: &Connection, ref_id: &str) -> Result<usize, DbError> {
+    let removed = connection.execute(
+        "DELETE FROM anchors WHERE owner_kind = 'note_ref' AND owner_id = :owner_id",
+        named_params! { ":owner_id": ref_id },
+    )?;
+    Ok(removed)
 }
 
 /// Removes every ref of one note and returns how many rows were deleted.
 pub fn delete_note_refs_for_note(connection: &Connection, note_id: &str) -> Result<usize, DbError> {
-    let deleted = connection.execute(
+    let transaction = connection.unchecked_transaction()?;
+
+    {
+        let mut statement =
+            transaction.prepare("SELECT id FROM note_refs WHERE note_id = :note_id")?;
+        let ids = statement
+            .query_map(named_params! { ":note_id": note_id }, |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for id in ids {
+            delete_note_ref_anchor(&transaction, &id)?;
+        }
+    }
+
+    let deleted = transaction.execute(
         "DELETE FROM note_refs WHERE note_id = :note_id",
         named_params! { ":note_id": note_id },
     )?;
+    transaction.commit()?;
     Ok(deleted)
 }
 
@@ -359,6 +414,7 @@ pub fn note_refs_sync(
     }
 
     for id in existing.values() {
+        delete_note_ref_anchor(&transaction, id)?;
         transaction.execute(
             "DELETE FROM note_refs WHERE id = :id",
             named_params! { ":id": id },
@@ -369,19 +425,27 @@ pub fn note_refs_sync(
     Ok(list_note_refs(connection, note_id)?)
 }
 
-/// Persists one passage citation the picker saved.
+/// Persists one passage citation the picker or the reader selection saved.
 ///
-/// The row is deliberately unresolved: `page` and `anchor_id` are null and the
-/// quote is whatever the renderer had (today the locator, until M3-01 supplies
-/// selected text). The renderer resolves it on open; see the module docs.
+/// With an `anchor` the resolved passage is written in the same transaction and
+/// linked through `note_refs.anchor_id` (and its page mirrored into
+/// `note_refs.page`), so the ref always jumps to its rectangles. A ref owns at
+/// most one anchor: re-saving the same passage replaces the old one.
+///
+/// Without an `anchor` the row stays pending, exactly as before: a typed
+/// `[@key, p. 12]` marker or a save whose selection never resolved. An existing
+/// anchored row keeps its anchor when a later plain save overwrites only the
+/// quote.
+#[allow(clippy::too_many_arguments)]
 pub fn save_passage_ref(
     connection: &Connection,
     note_id: &str,
     source_id: &str,
     quote: &str,
     locator: Option<&str>,
-    _prefix: Option<&str>,
-    _suffix: Option<&str>,
+    prefix: Option<&str>,
+    suffix: Option<&str>,
+    anchor: Option<&NewPassageAnchor<'_>>,
 ) -> Result<NoteRefRow, NoteRefError> {
     let transaction = connection.unchecked_transaction()?;
 
@@ -431,6 +495,43 @@ pub fn save_passage_ref(
             id
         }
     };
+
+    if let Some(anchor) = anchor {
+        // One anchor per ref, at quote_index 0: a re-save replaces the old row
+        // instead of tripping the unique owner index.
+        delete_note_ref_anchor(&transaction, &id)?;
+        let stored = anchors::insert_anchor(
+            &transaction,
+            &NewAnchor {
+                source_id,
+                section_id: None,
+                owner_kind: "note_ref",
+                owner_id: &id,
+                quote_index: 0,
+                quote,
+                prefix: prefix.unwrap_or(""),
+                suffix: suffix.unwrap_or(""),
+                page: Some(anchor.page),
+                rects: anchor.rects,
+                method: anchor.method,
+                confidence: anchor.confidence,
+                char_start: Some(anchor.char_start),
+                char_end: Some(anchor.char_end),
+            },
+        )?;
+
+        transaction.execute(
+            "UPDATE note_refs
+                SET anchor_id = :anchor_id,
+                    page = :page
+              WHERE id = :id",
+            named_params! {
+                ":anchor_id": stored.id,
+                ":page": anchor.page,
+                ":id": id,
+            },
+        )?;
+    }
 
     transaction.commit()?;
 
@@ -485,6 +586,36 @@ mod tests {
         db.with_connection(|connection| Ok(note_refs_sync(connection, note_id, body, &keys)))
             .expect("the connection should be available")
             .expect("the sync should succeed")
+    }
+
+    fn rects() -> Vec<AnchorRect> {
+        vec![
+            AnchorRect {
+                page: 2,
+                x: 72.0,
+                y: 100.0,
+                w: 220.0,
+                h: 12.0,
+            },
+            AnchorRect {
+                page: 2,
+                x: 72.0,
+                y: 116.0,
+                w: 180.0,
+                h: 12.0,
+            },
+        ]
+    }
+
+    fn anchor_count(db: &Db, ref_id: &str) -> i64 {
+        db.with_connection(|connection| {
+            Ok(connection.query_row(
+                "SELECT COUNT(*) FROM anchors WHERE owner_kind = 'note_ref' AND owner_id = ?1",
+                params![ref_id],
+                |row| row.get(0),
+            )?)
+        })
+        .expect("the anchor count should run")
     }
 
     #[test]
@@ -599,6 +730,7 @@ mod tests {
                     Some("p. 4"),
                     None,
                     None,
+                    None,
                 ))
             })
             .expect("the connection should be available")
@@ -634,6 +766,7 @@ mod tests {
                     Some("p. 4"),
                     None,
                     None,
+                    None,
                 ))
             })
             .expect("the connection should be available")
@@ -649,6 +782,7 @@ mod tests {
                     Some("p. 4"),
                     None,
                     None,
+                    None,
                 ))
             })
             .expect("the connection should be available")
@@ -660,6 +794,231 @@ mod tests {
             .with_connection(|connection| list_note_refs(connection, "note-1"))
             .expect("the list should succeed");
         assert_eq!(refs.len(), 1);
+    }
+
+    #[test]
+    fn an_anchored_save_writes_one_anchor_and_lists_it() {
+        let (_temp, db) = open("note-refs-anchored");
+        insert_source(&db, "src-1", "okafor2024sparse");
+        insert_note(&db, "note-1");
+        let rects = rects();
+
+        let saved = db
+            .with_connection(|connection| {
+                Ok(save_passage_ref(
+                    connection,
+                    "note-1",
+                    "src-1",
+                    "Routing is stable.",
+                    Some("p. 4"),
+                    Some("we show that "),
+                    Some(" across seeds"),
+                    Some(&NewPassageAnchor {
+                        page: 2,
+                        rects: &rects,
+                        char_start: 10,
+                        char_end: 28,
+                        method: "exact",
+                        confidence: 1.0,
+                    }),
+                ))
+            })
+            .expect("the connection should be available")
+            .expect("the anchored save should succeed");
+
+        assert_eq!(saved.page, Some(2));
+        let anchor = saved
+            .anchor
+            .as_ref()
+            .expect("the ref should carry its anchor");
+        assert_eq!(saved.anchor_id.as_deref(), Some(anchor.id.as_str()));
+        assert_eq!(anchor.owner_kind, "note_ref");
+        assert_eq!(anchor.owner_id, saved.id);
+        assert_eq!(anchor.quote_index, 0);
+        assert_eq!(anchor.quote, "Routing is stable.");
+        assert_eq!(anchor.page, Some(2));
+        assert_eq!(anchor.rects, rects);
+        assert_eq!(anchor.char_start, Some(10));
+        assert_eq!(anchor.char_end, Some(28));
+        assert_eq!(anchor.method, "exact");
+        assert_eq!(anchor.confidence, 1.0);
+        assert_eq!(anchor.prefix, "we show that ");
+        assert_eq!(anchor.suffix, " across seeds");
+        assert_eq!(anchor_count(&db, &saved.id), 1);
+
+        let listed = db
+            .with_connection(|connection| list_note_refs(connection, "note-1"))
+            .expect("the list should run");
+        assert_eq!(listed.len(), 1);
+        let listed_anchor = listed[0]
+            .anchor
+            .as_ref()
+            .expect("the listed ref should carry its anchor");
+        assert_eq!(listed_anchor.id, anchor.id);
+        assert_eq!(listed_anchor.rects, rects);
+
+        let fetched = db
+            .with_connection(|connection| get_note_ref(connection, &saved.id))
+            .expect("the read should run")
+            .expect("the ref should exist");
+        assert_eq!(fetched.anchor, saved.anchor);
+    }
+
+    #[test]
+    fn a_pending_save_keeps_no_anchor() {
+        let (_temp, db) = open("note-refs-pending");
+        insert_source(&db, "src-1", "okafor2024sparse");
+        insert_note(&db, "note-1");
+
+        let saved = db
+            .with_connection(|connection| {
+                Ok(save_passage_ref(
+                    connection,
+                    "note-1",
+                    "src-1",
+                    "p. 4",
+                    Some("p. 4"),
+                    None,
+                    None,
+                    None,
+                ))
+            })
+            .expect("the connection should be available")
+            .expect("the pending save should succeed");
+
+        assert_eq!(saved.page, None);
+        assert_eq!(saved.anchor_id, None);
+        assert_eq!(saved.anchor, None);
+        assert_eq!(anchor_count(&db, &saved.id), 0);
+    }
+
+    #[test]
+    fn resaving_a_passage_replaces_its_anchor() {
+        let (_temp, db) = open("note-refs-anchor-replace");
+        insert_source(&db, "src-1", "okafor2024sparse");
+        insert_note(&db, "note-1");
+        let rects = rects();
+
+        let first = db
+            .with_connection(|connection| {
+                Ok(save_passage_ref(
+                    connection,
+                    "note-1",
+                    "src-1",
+                    "First quote.",
+                    Some("p. 4"),
+                    None,
+                    None,
+                    Some(&NewPassageAnchor {
+                        page: 2,
+                        rects: &rects,
+                        char_start: 10,
+                        char_end: 28,
+                        method: "exact",
+                        confidence: 1.0,
+                    }),
+                ))
+            })
+            .expect("the connection should be available")
+            .expect("the first save should succeed");
+
+        let second = db
+            .with_connection(|connection| {
+                Ok(save_passage_ref(
+                    connection,
+                    "note-1",
+                    "src-1",
+                    "Second quote.",
+                    Some("p. 4"),
+                    None,
+                    None,
+                    Some(&NewPassageAnchor {
+                        page: 2,
+                        rects: &rects,
+                        char_start: 30,
+                        char_end: 42,
+                        method: "fuzzy",
+                        confidence: 0.9,
+                    }),
+                ))
+            })
+            .expect("the connection should be available")
+            .expect("the second save should succeed");
+
+        assert_eq!(first.id, second.id);
+        assert_eq!(anchor_count(&db, &second.id), 1);
+        let anchor = second
+            .anchor
+            .as_ref()
+            .expect("the ref should keep an anchor");
+        assert_ne!(first.anchor_id.as_deref(), Some(anchor.id.as_str()));
+        assert_eq!(anchor.quote, "Second quote.");
+        assert_eq!(anchor.char_start, Some(30));
+        assert_eq!(anchor.char_end, Some(42));
+        assert_eq!(anchor.method, "fuzzy");
+    }
+
+    #[test]
+    fn deleting_refs_removes_their_anchors() {
+        let (_temp, db) = open("note-refs-anchor-delete");
+        insert_source(&db, "src-1", "okafor2024sparse");
+        insert_note(&db, "note-1");
+        let rects = rects();
+
+        let saved = db
+            .with_connection(|connection| {
+                Ok(save_passage_ref(
+                    connection,
+                    "note-1",
+                    "src-1",
+                    "Routing is stable.",
+                    None,
+                    None,
+                    None,
+                    Some(&NewPassageAnchor {
+                        page: 2,
+                        rects: &rects,
+                        char_start: 10,
+                        char_end: 28,
+                        method: "exact",
+                        confidence: 1.0,
+                    }),
+                ))
+            })
+            .expect("the connection should be available")
+            .expect("the save should succeed");
+        assert_eq!(anchor_count(&db, &saved.id), 1);
+
+        // A sync that no longer cites the passage drops the ref and its anchor.
+        sync(&db, "note-1", "No citations now.", &[]);
+        assert_eq!(anchor_count(&db, &saved.id), 0);
+
+        let saved = db
+            .with_connection(|connection| {
+                Ok(save_passage_ref(
+                    connection,
+                    "note-1",
+                    "src-1",
+                    "Routing is stable.",
+                    None,
+                    None,
+                    None,
+                    Some(&NewPassageAnchor {
+                        page: 2,
+                        rects: &rects,
+                        char_start: 10,
+                        char_end: 28,
+                        method: "exact",
+                        confidence: 1.0,
+                    }),
+                ))
+            })
+            .expect("the connection should be available")
+            .expect("the re-save should succeed");
+
+        db.with_connection(|connection| delete_note_refs_for_note(connection, "note-1"))
+            .expect("the delete should run");
+        assert_eq!(anchor_count(&db, &saved.id), 0);
     }
 
     #[test]

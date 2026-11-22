@@ -1,0 +1,97 @@
+/*
+ * Reader shortcut sheet (`?`).
+ *
+ * A floating card over the reader: no backdrop and no dimming, so the panes
+ * stay usable. It reuses the shared design tokens; the panel is deliberately
+ * small and left-aligned above the document rather than centred like a modal.
+ */
+
+.shortcut-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 88px 16px 16px;
+  pointer-events: none;
+}
+
+.shortcut-sheet__panel {
+  width: min(440px, 100%);
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-sheet);
+  pointer-events: auto;
+}
+
+.shortcut-sheet__panel:focus {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.shortcut-sheet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.shortcut-sheet__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: var(--display-weight);
+  letter-spacing: var(--tracking-display);
+}
+
+.shortcut-sheet__list {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+}
+
+.shortcut-sheet__row {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+
+.shortcut-sheet__keys {
+  color: var(--muted-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.shortcut-sheet__action {
+  margin: 0;
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+@media (max-width: 520px) {
+  .shortcut-sheet {
+    padding-top: 64px;
+  }
+
+  .shortcut-sheet__row {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+}
+
+/* No transition is used here; the entry stays instant under reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .shortcut-sheet__panel {
+    scroll-behavior: auto;
+  }
+}

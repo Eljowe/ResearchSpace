@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { z } from 'zod';
 import { firstHeading, renderNotePreview } from '../../lib/markdown';
 import { describeError } from '../../lib/errors';
+import { truncateWords } from '../../lib/text/sentences';
 import { IpcError, type NoteRecord, type NoteRefRecord } from '../../services/contracts';
 import {
   describeExportError,
@@ -657,26 +658,35 @@ export function NoteEditor({
         ) : null}
         {passageRefs.length > 0 ? (
           <ul className="note-refs__list">
-            {passageRefs.map((ref) => (
-              <li key={ref.id}>
-                <button
-                  type="button"
-                  className="note-refs__item"
-                  onClick={() =>
-                    navigate(`/reader/${ref.sourceId}?focus=${encodeURIComponent(ref.id)}`)
-                  }
-                  title="Open the paper; the passage is pending resolution until it is anchored"
-                >
-                  <span className="note-refs__key mono">{ref.citeKey}</span>
-                  <span className="note-refs__locator">{ref.locator ?? 'Passage'}</span>
-                  <span className="note-refs__quote">
-                    {ref.quote === null || ref.quote === ref.locator
-                      ? 'Pending resolution'
-                      : ref.quote}
-                  </span>
-                </button>
-              </li>
-            ))}
+            {passageRefs.map((ref) => {
+              const quote =
+                ref.quote === null || ref.quote === ref.locator
+                  ? null
+                  : truncateWords(ref.quote, 18);
+              return (
+                <li key={ref.id}>
+                  <div className="note-refs__item">
+                    <span className="note-refs__key mono">{ref.citeKey}</span>
+                    <span className="note-refs__locator">{ref.locator ?? 'Passage'}</span>
+                    <span className="note-refs__quote" title={ref.quote ?? undefined}>
+                      {quote ?? 'No quote stored'}
+                    </span>
+                    {ref.anchor === null ? (
+                      <span className="note-editor__hint">No anchor yet</span>
+                    ) : (
+                      <Link
+                        className="btn btn--sm btn--ghost"
+                        to={`/reader/${encodeURIComponent(ref.sourceId)}?focus=${encodeURIComponent(ref.id)}`}
+                        aria-label={`Jump to passage: ${quote ?? ref.locator ?? ref.citeKey}`}
+                        title={`Jump to the cited passage on page ${ref.anchor.page ?? ref.page ?? 1}`}
+                      >
+                        Jump to passage
+                      </Link>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         ) : null}
       </section>

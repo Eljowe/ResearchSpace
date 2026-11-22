@@ -11,6 +11,7 @@ pub mod briefs;
 pub mod collections;
 pub mod diagnostics;
 pub mod duplicates;
+pub mod export;
 pub mod import;
 pub mod import_queue;
 pub mod local_llm;
@@ -31,7 +32,7 @@ pub use annotations::{
     AnnotationsListResult,
 };
 pub use app::{app_info, AppInfo};
-pub use backup::{backup_create, backup_list, backup_restore};
+pub use backup::{backup_create, backup_list, backup_list_in, backup_restore, backup_restore_from};
 pub use board::{
     board_edge_delete, board_edges_upsert, board_node_delete, board_nodes_upsert, board_state_get,
     board_viewport_write,
@@ -45,6 +46,7 @@ pub use collections::{
 };
 pub use diagnostics::pdf_density_check;
 pub use duplicates::{source_duplicates_scan, DuplicateScanRow, SourceDuplicatesScanResult};
+pub use export::{export_save, sources_csl_list, ExportSaveResult};
 pub use import::{import_pdf, ImportResult};
 pub use import_queue::{import_url, UrlImportResult, UrlPdfStatus};
 pub use local_llm::{
@@ -69,14 +71,18 @@ pub use projects::{
     projects_create, projects_list, projects_rename, projects_unarchive, ProjectResult,
     ProjectSourcesResult, ProjectsListResult,
 };
-pub use search::{search_all, SearchResult};
+pub use search::{
+    search_all, source_fts_body_set, sources_fts_backfill, SearchResult, SourceBodyResult,
+    SourcesBackfillResult,
+};
 pub use secrets::{
     llm_key_delete, llm_key_get, llm_key_set, llm_key_status, llm_settings_get, llm_settings_set,
     LlmKeyRead,
 };
 pub use sources::{
-    source_pdf_read, source_reading_status_set, sources_list, update_source_metadata,
-    SourcePdfResult, SourceReadingStatusResult, SourcesListResult, UpdateSourceMetadataResult,
+    source_delete, source_pdf_read, source_reading_status_set, sources_list,
+    update_source_metadata, SourceDeleteResult, SourcePdfResult, SourceReadingStatusResult,
+    SourcesListResult, UpdateSourceMetadataResult,
 };
 pub use store::{store_delete, store_read, store_write, StoredFile};
 pub use tags::source_tags_set;

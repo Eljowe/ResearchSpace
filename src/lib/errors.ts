@@ -52,6 +52,8 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   E_LLM_UPSTREAM:
     'The provider could not be reached or returned an error. Check the connection and try again.',
   E_LLM_PROVIDER: 'No usable model provider is configured. Choose one in Settings.',
+  E_LLM_BUDGET:
+    'The monthly budget has been reached. Raise it in Settings, or wait until next month.',
   E_EXPORT: 'The export could not be built. Choose another scope or format and try again.',
   E_BRIEF_SCHEMA: 'The brief did not match the expected shape, so nothing was shown. Retry.',
   E_BRIEF_QUOTE:

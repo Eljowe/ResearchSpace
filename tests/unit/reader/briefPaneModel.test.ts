@@ -7,6 +7,7 @@ import { MISSING_KEY_MESSAGE } from '../../../src/services/llm/selection';
 import {
   briefProvenance,
   briefSectionLabel,
+  canUseLocalFallback,
   costEstimateTitle,
   elapsedLabel,
   formatCostEstimate,
@@ -283,6 +284,24 @@ describe('providerChipLabel', () => {
     ];
 
     expect(new Set(labels).size).toBe(labels.length);
+  });
+});
+
+describe('canUseLocalFallback', () => {
+  const cases: { label: string; code: string | undefined; expected: boolean }[] = [
+    { label: 'offers the local model when the key is missing', code: 'E_LLM_AUTH', expected: true },
+    {
+      label: 'does not switch on an unreadable key',
+      code: 'E_LLM_PROVIDER',
+      expected: false,
+    },
+    { label: 'does not switch on invalid settings', code: 'E_VALIDATION', expected: false },
+    { label: 'does not switch without a code', code: undefined, expected: false },
+    { label: 'does not switch on an unknown code', code: 'E_SOMETHING_ELSE', expected: false },
+  ];
+
+  it.each(cases)('$label', ({ code, expected }) => {
+    expect(canUseLocalFallback(code)).toBe(expected);
   });
 });
 

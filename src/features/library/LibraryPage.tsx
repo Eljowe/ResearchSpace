@@ -33,6 +33,7 @@ import {
 import { checkDuplicate } from '../../services/merge';
 import { listNotes } from '../../services/notes';
 import {
+  deleteSource,
   listSources,
   readBrowserReadingStatus,
   setReadingStatus,
@@ -263,6 +264,10 @@ export default function Library() {
   const [statusBusy, setStatusBusy] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
+  const [deleteConfirming, setDeleteConfirming] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
   const [sort, setSort] = useState<LibrarySort>('added');
   const [order, setOrder] = useState<LibrarySortOrder>('desc');
 
@@ -428,6 +433,8 @@ export default function Library() {
 
   useEffect(() => {
     setStatusNotice(null);
+    setDeleteConfirming(false);
+    setDeleteError(null);
   }, [selectedId]);
 
   const displayRows = isDesktop ? (desktopRows ?? []) : browserRows;
@@ -817,7 +824,7 @@ export default function Library() {
     if (selected === undefined || statusBusy) return;
 
     setStatusBusy(true);
-    void setReadingStatus(selected.id, next)
+    void setReadingStatus(selected.id, next, { manual: true })
       .then((saved) => {
         setReadingOverlay((previous) => ({
           ...previous,
@@ -827,7 +834,7 @@ export default function Library() {
         setStatusNotice(
           saved.readingStatus === next
             ? `Reading status set to ${STATUS_LABELS[saved.readingStatus]}.`
-            : `Kept ${STATUS_LABELS[saved.readingStatus]}: reading status never downgrades.`,
+            : `Reading status stayed ${STATUS_LABELS[saved.readingStatus]}.`,
         );
       })
       .catch((caught: unknown) => {
@@ -835,6 +842,36 @@ export default function Library() {
       })
       .finally(() => {
         setStatusBusy(false);
+      });
+  };
+
+  // The only delete path. The desktop command soft-deletes the row; the follow-up
+  // list load drops it from the table and the counts. Notes, briefs and the
+  // stored PDF stay on disk, which the confirmation and the notice both say.
+  const handleDelete = (): void => {
+    if (selected === undefined || deleteBusy) return;
+
+    const id = selected.id;
+    const title = selected.title;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    void deleteSource(id)
+      .then(() => {
+        setDeleteConfirming(false);
+        setSelectedId(null);
+        setReadingOverlay((previous) => {
+          if (!(id in previous)) return previous;
+          const next = { ...previous };
+          delete next[id];
+          return next;
+        });
+        refresh(`Deleted “${title}”. Its notes and briefs stay; the PDF stays on disk.`);
+      })
+      .catch((caught: unknown) => {
+        setDeleteError(errorText(caught));
+      })
+      .finally(() => {
+        setDeleteBusy(false);
       });
   };
 
@@ -1283,6 +1320,56 @@ export default function Library() {
 
                 <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
                   <BacklinksPanel key={`backlinks-${selected.id}`} sourceId={selected.id} />
+                </div>
+
+                <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+                  <p className="field__label">Delete paper</p>
+                  {deleteConfirming ? (
+                    <div style={{ display: 'grid', gap: 8 }}>
+                      <p className="field__hint" style={{ margin: 0 }}>
+                        Delete “{selected.title}”? Its notes and briefs stay; the PDF stays on disk.
+                      </p>
+                      <div className="form-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                          onClick={handleDelete}
+                          disabled={deleteBusy}
+                        >
+                          {deleteBusy ? 'Deleting…' : 'Delete paper'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          onClick={() => {
+                            setDeleteConfirming(false);
+                            setDeleteError(null);
+                          }}
+                          disabled={deleteBusy}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      style={{ color: 'var(--danger)' }}
+                      onClick={() => {
+                        setDeleteError(null);
+                        setDeleteConfirming(true);
+                      }}
+                    >
+                      Delete…
+                    </button>
+                  )}
+                  {deleteError === null ? null : (
+                    <p className="field__hint" role="alert" style={{ color: 'var(--danger)' }}>
+                      {deleteError}
+                    </p>
+                  )}
                 </div>
               </div>
             )}

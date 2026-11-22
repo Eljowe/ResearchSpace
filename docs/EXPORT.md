@@ -38,6 +38,8 @@ export interface CslItem {
 
 `id` in CSL is the internal source id; `cite_key` is passed alongside as `citation-key` when rendering and is the key used in notes. This split avoids changing CSL `id` semantics when a key is regenerated.
 
+The desktop exporter reads the stored `csl_json` verbatim, so DOI, volume, issue, pages, publisher, type, abstract and URL reach the renderer exactly as stored; the dialog's list rows are a lossy display shape and are used only by the browser build.
+
 ## 2. Format support
 
 | Format | Engine | Scope |
@@ -159,11 +161,29 @@ Collision handling:
 
 | Scope | Query | Use |
 |---|---|---|
-| Whole library | all non-deleted sources | Backup, moving to another manager |
+| Whole library | all non-deleted sources (`sources_csl_list`, optionally one project) | Backup, moving to another manager |
 | Collection | `collection_items` for collection | Reading list handoff |
 | Selection | explicit ids | Ad-hoc |
 | Cited only | distinct `cite_key` in `note_refs` for chosen notes | Thesis chapter bibliography |
 | Note | keys cited in one note, plus that note as Markdown | Draft handoff |
+
+A scope is always resolved from the full live library, not from whatever filter
+the library screen is showing. `sources_csl_list` returns one row per live
+source (optionally project-scoped) with the stored `csl_json` and `cite_key`, so:
+
+- **Whole library** is every live source, even ones the current status, tag or
+  collection filter hides.
+- **Selection** is the explicitly selected source ids.
+- **Collection** is that collection's members, including members the current
+  filter hides.
+- **Cited from notes** is every key cited by the chosen notes, including a cited
+  paper outside the current filter.
+
+The desktop dialog reads those rows once when it opens; a failed read is a typed
+strip with Retry and keeps Export disabled. The browser has no database and
+still resolves scopes over the in-memory rows the screen passed, so its counts
+describe that session's library. In both modes the count shown for a scope is
+the number of items the built file contains.
 
 Cited-only is computed from `note_refs`, not by parsing Markdown. A fallback parser scans `[@key]` in note bodies and reports unknown keys as warnings, so hand-typed citations are not silently omitted.
 
@@ -218,8 +238,19 @@ pandoc chapter-3.md --citeproc --bibliography=chapter-3.bib \
 
 ## 8. File writing
 
-- Exports go to a user-chosen folder via the native save dialog (default `Documents/researchSpace`).
-- Written by Rust with the same atomic-write helper as the store: temp file, fsync, rename.
+- Desktop: the renderer opens the OS save dialog (`@tauri-apps/plugin-dialog`
+  `save`) with the default `<library-slug>-<date>.<ext>` name and the selected
+  format's filter. A cancel leaves no file and returns the dialog to its ready
+  state.
+- The renderer builds the whole document first, then sends it to `export_save`
+  with the chosen absolute path. Rust validates the path (absolute, no `..`, an
+  existing parent, a file name), caps the UTF-8 body at 16 MiB, and writes with
+  the same atomic helper as the store: temp file, fsync, rename. A failed write
+  leaves an existing file untouched.
+- After a successful save the dialog shows the real path and the shell's byte
+  count. A browser has no native write: it keeps the existing download flow and
+  says so in the dialog, and `export_save`'s typed fallback reports that saving
+  needs the desktop app.
 - Names: `<library-slug>-<date>.bib`, `<library-slug>-<date>.ris`, `<note-slug>.md`, `<note-slug>.bib`. Illegal Windows characters replaced; collisions get ` (2)`.
 - A manifest line is shown after export: counts, style, skipped items, file paths. "Open folder" action.
 - Export never deletes or moves source files.

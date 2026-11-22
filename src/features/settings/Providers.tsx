@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type JSX } from 'react';
 import { KeyIcon } from '../../components/Icons';
+import { estimateMonthlySpend, formatBudgetUsd } from '../../lib/brief/budget';
 import { PRICING_AS_OF, modelPriceFor } from '../../lib/brief/pricing';
-import { IpcError } from '../../services/contracts';
+import { IpcError, type LlmKeyStatus, type MonthUsage } from '../../services/contracts';
 import { PROVIDERS } from '../../services/llm/registry';
 import type { ProviderId } from '../../services/llm/provider';
 import { isTauriRuntime } from '../../services/ipc';
@@ -12,7 +13,7 @@ import {
   saveKey,
   saveLlmSettings,
 } from '../../services/settings';
-import type { LlmKeyStatus } from '../../services/contracts';
+import { monthlyUsage } from '../../services/brief/generate';
 import LocalModelCard from './LocalModelCard';
 
 interface ErrorInfo {
@@ -81,8 +82,41 @@ export default function Providers(): JSX.Element {
   const [keyNotice, setKeyNotice] = useState<string | null>(null);
   const [keyError, setKeyError] = useState<ErrorInfo | null>(null);
 
+  const [usage, setUsage] = useState<MonthUsage | null>(null);
+  const [usageStatus, setUsageStatus] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+  const [usageError, setUsageError] = useState<ErrorInfo | null>(null);
+
   const browserMode = !isTauriRuntime();
   const selected = PROVIDERS.find((metadata) => metadata.id === provider);
+
+  /**
+   * This month's stored brief usage. The service caches the read once per
+   * session, so opening Settings after a brief does not issue another query;
+   * browser mode has no persistent usage and says so instead of showing zero.
+   */
+  const loadUsage = useCallback(async () => {
+    if (browserMode) {
+      setUsage(null);
+      setUsageStatus('ready');
+      setUsageError(null);
+      return;
+    }
+
+    setUsageStatus('loading');
+    setUsageError(null);
+    try {
+      setUsage(await monthlyUsage());
+      setUsageStatus('ready');
+    } catch (error) {
+      setUsage(null);
+      setUsageStatus('failed');
+      setUsageError(describeError(error));
+    }
+  }, [browserMode]);
+
+  useEffect(() => {
+    void loadUsage();
+  }, [loadUsage]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -240,6 +274,9 @@ export default function Providers(): JSX.Element {
           ? 'No list price is known for this model.'
           : `List price: $${priceForModel.inputPerMillionUsd.toFixed(2)} input / $${priceForModel.outputPerMillionUsd.toFixed(2)} output per 1M tokens (estimate, as of ${PRICING_AS_OF}).`;
 
+  /** This month's estimated spend, derived on read from the stored usage. */
+  const monthSpend = usage === null ? null : estimateMonthlySpend(usage);
+
   return (
     <div className="settings">
       {loading ? (
@@ -363,6 +400,39 @@ export default function Providers(): JSX.Element {
                 />
                 <span className="field__hint">0 means no limit tracked.</span>
               </div>
+            </div>
+
+            <div className="key-meta" role="status">
+              {browserMode ? (
+                <span>This month's spend is not available in the browser.</span>
+              ) : usageStatus === 'loading' || usageStatus === 'idle' ? (
+                <span>Reading this month's usage…</span>
+              ) : usageStatus === 'failed' ? (
+                <>
+                  <span>
+                    This month's usage could not be read
+                    {usageError === null ? '' : ` (${usageError.code})`}.
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    onClick={() => void loadUsage()}
+                    style={{ marginLeft: 8 }}
+                  >
+                    Retry
+                  </button>
+                </>
+              ) : monthSpend !== null ? (
+                <span>
+                  This month: {formatBudgetUsd(monthSpend.usd)} across {monthSpend.calls}{' '}
+                  {monthSpend.calls === 1 ? 'call' : 'calls'}
+                  {monthSpend.unpricedModels.length > 0
+                    ? `; ${monthSpend.unpricedModels.length} ${
+                        monthSpend.unpricedModels.length === 1 ? 'model has' : 'models have'
+                      } no list price, so their tokens count as zero.`
+                    : '.'}
+                </span>
+              ) : null}
             </div>
 
             {selected !== undefined && selected.id === 'opencode' ? (

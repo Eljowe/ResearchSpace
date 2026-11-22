@@ -235,6 +235,35 @@ export const restoreResultSchema = z.object({
 export type RestoreResult = z.infer<typeof restoreResultSchema>;
 
 /**
+ * `backup_list_in` payload; mirrors the `folder` argument in
+ * `src-tauri/src/commands/backup.rs`. The folder must be absolute; Rust also
+ * checks that it exists and is a directory.
+ */
+export const backupListInPayloadSchema = z.object({
+  folder: z.string().trim().min(1).max(4096).regex(ABSOLUTE_PATH_PATTERN),
+});
+
+export type BackupListInPayload = z.infer<typeof backupListInPayloadSchema>;
+
+/** `backup_list_in` response: the same entry list as `backup_list`. */
+export const backupListInResultSchema = backupListResultSchema;
+
+/**
+ * `backup_restore_from` payload. `name` is one folder segment directly inside
+ * `folder`: the safe-id rule refuses separators, `..` and absolute paths, and
+ * Rust repeats the check before resolving anything.
+ */
+export const backupRestoreFromPayloadSchema = z.object({
+  folder: z.string().trim().min(1).max(4096).regex(ABSOLUTE_PATH_PATTERN),
+  name: z.string().regex(SAFE_STORE_ID),
+});
+
+export type BackupRestoreFromPayload = z.infer<typeof backupRestoreFromPayloadSchema>;
+
+/** `backup_restore_from` response: the same restore result as `backup_restore`. */
+export const backupRestoreFromResultSchema = restoreResultSchema;
+
+/**
  * `lookup_metadata` payload; mirrors the `doi`/`arxiv_id` arguments in
  * `src-tauri/src/commands/metadata.rs`. Exactly one non-empty identifier is
  * required. Empty strings are treated as absent, as they are in Rust.
@@ -393,9 +422,26 @@ export type SourceListResult = z.infer<typeof sourceListResultSchema>;
 export const sourceReadingStatusSetPayloadSchema = z.object({
   sourceId: z.string().trim().min(1),
   status: readingStatusSchema,
+  /**
+   * `true` writes the requested status in either direction; absent or `false`
+   * keeps the automatic rule, which never downgrades.
+   */
+  manual: z.boolean().optional(),
 });
 
 export type SourceReadingStatusSetPayload = z.infer<typeof sourceReadingStatusSetPayloadSchema>;
+
+/** `source_delete` payload. */
+export const sourceDeletePayloadSchema = z.object({
+  sourceId: z.string().trim().min(1),
+});
+
+export type SourceDeletePayload = z.infer<typeof sourceDeletePayloadSchema>;
+
+/** `source_delete` response: the id that was soft-deleted. */
+export const sourceDeleteResultSchema = z.object({ sourceId: z.string().min(1) });
+
+export type SourceDeleteResult = z.infer<typeof sourceDeleteResultSchema>;
 
 /** One source's status after a write. */
 export const sourceReadingStatusSchema = z.object({
@@ -464,10 +510,45 @@ export const searchHitSchema = z.object({
 
 export type SearchHit = z.infer<typeof searchHitSchema>;
 
-/** `search_all` response. */
-export const searchResultSchema = z.object({ results: z.array(searchHitSchema) });
+/**
+ * `search_all` response. `hasIndexedBody` is absent from older fixtures and
+ * the browser fallback; `false` means no live paper has an indexed text body.
+ */
+export const searchResultSchema = z.object({
+  results: z.array(searchHitSchema),
+  hasIndexedBody: z.boolean().optional(),
+});
 
 export type SearchResult = z.infer<typeof searchResultSchema>;
+
+/**
+ * Body-index contracts; mirror `source_fts_body_set` and
+ * `sources_fts_backfill` in `src-tauri/src/commands/search.rs`. One capped
+ * paper text is stored under `sources/<id>/search-body.txt` and copied into
+ * `source_fts.body`; the cap is enforced in Rust, not duplicated here because a
+ * zod `max` would load-check 8 MiB of text at the boundary.
+ */
+export const sourceBodySetPayloadSchema = z.object({
+  sourceId: z.string().trim().min(1),
+  text: z.string(),
+});
+
+export type SourceBodySetPayload = z.infer<typeof sourceBodySetPayloadSchema>;
+
+export const sourceBodySetResultSchema = z.object({
+  bytes: z.number().int().nonnegative(),
+});
+
+export type SourceBodySetResult = z.infer<typeof sourceBodySetResultSchema>;
+
+/** `sources_fts_backfill` response; every live source lands in one bucket. */
+export const sourcesBackfillResultSchema = z.object({
+  updated: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+});
+
+export type SourcesBackfillResult = z.infer<typeof sourcesBackfillResultSchema>;
 
 /**
  * Duplicate and merge contracts; mirror `DuplicateStatus`, `MergeError`, and
@@ -730,28 +811,52 @@ export const anchorRecordSchema = z.object({
 export type AnchorRecord = z.infer<typeof anchorRecordSchema>;
 
 /**
- * Anchor payload for `annotation_create`: the resolved quote plus its rects.
- * An orphan has no page and no rects, so it can never be created from a
- * selection; only the resolver's three locating methods are accepted here.
+ * The geometry a resolved selection must carry. An orphan has no page and no
+ * rects, so it can never be created from a selection; only the resolver's three
+ * locating methods are accepted here.
  */
-export const anchorSelectionSchema = z
-  .object({
-    quote: z.string().trim().min(1).max(ANNOTATION_QUOTE_MAX_LENGTH),
-    prefix: z.string().max(400),
-    suffix: z.string().max(400),
-    page: z.number().int().min(1),
-    rects: z.array(anchorRectSchema).max(ANCHOR_RECTS_MAX),
-    method: z.enum(['exact', 'fuzzy', 'context']),
-    confidence: z.number().finite().min(0).max(1),
-    charStart: z.number().int().min(0),
-    charEnd: z.number().int().min(0),
-  })
-  .refine((anchor) => anchor.charEnd > anchor.charStart, {
-    message: 'The anchor range must be non-empty.',
-    path: ['charEnd'],
-  });
+const anchorGeometrySchema = z.object({
+  quote: z.string().trim().min(1).max(ANNOTATION_QUOTE_MAX_LENGTH),
+  prefix: z.string().max(400),
+  suffix: z.string().max(400),
+  page: z.number().int().min(1),
+  rects: z.array(anchorRectSchema).max(ANCHOR_RECTS_MAX),
+  method: z.enum(['exact', 'fuzzy', 'context']),
+  confidence: z.number().finite().min(0).max(1),
+  charStart: z.number().int().min(0),
+  charEnd: z.number().int().min(0),
+});
+
+const nonEmptyRange = {
+  message: 'The anchor range must be non-empty.',
+  path: ['charEnd'],
+};
+
+/** Anchor payload for `annotation_create`: the resolved quote plus its rects. */
+export const anchorSelectionSchema = anchorGeometrySchema.refine(
+  (anchor) => anchor.charEnd > anchor.charStart,
+  nonEmptyRange,
+);
 
 export type AnchorSelection = z.infer<typeof anchorSelectionSchema>;
+
+/**
+ * Anchor payload for `passage_ref_save`; mirrors `PassageAnchorInput` in
+ * `src-tauri/src/commands/note_refs.rs`. The quote and its prefix/suffix travel
+ * as the passage's own arguments, so only the resolved geometry is repeated.
+ */
+export const passageAnchorSchema = anchorGeometrySchema
+  .pick({
+    page: true,
+    rects: true,
+    method: true,
+    confidence: true,
+    charStart: true,
+    charEnd: true,
+  })
+  .refine((anchor) => anchor.charEnd > anchor.charStart, nonEmptyRange);
+
+export type PassageAnchor = z.infer<typeof passageAnchorSchema>;
 
 export const annotationRecordSchema = z.object({
   id: z.string().min(1),
@@ -824,9 +929,10 @@ export type AnnotationDeleteResult = z.infer<typeof annotationDeleteResultSchema
  * `src-tauri/src/db/backlinks.rs`, and the argument checks in
  * `src-tauri/src/commands/note_refs.rs`.
  *
- * `page` and `anchorId` are null while a passage is pending: M3-01 has not
- * shipped, so nothing has resolved the passage to rectangles yet. `quote` may
- * be the locator as an honest fallback until selected text exists.
+ * `page` and `anchorId` are null while a passage is pending: a typed
+ * `[@key, p. 12]` marker has no selected text, so nothing has resolved it to
+ * rectangles yet. `quote` may be the locator as an honest fallback until
+ * selected text exists. `anchor` is the full row the id points at, or null.
  */
 export const NOTE_REF_QUOTE_MAX_LENGTH = 400;
 
@@ -840,6 +946,7 @@ export const noteRefRecordSchema = z.object({
   page: z.number().int().nullable(),
   anchorId: z.string().min(1).nullable(),
   createdAt: z.string().min(1),
+  anchor: anchorRecordSchema.nullable(),
 });
 
 export type NoteRefRecord = z.infer<typeof noteRefRecordSchema>;
@@ -874,7 +981,9 @@ export type NoteRefResult = z.infer<typeof noteRefResultSchema>;
 
 /**
  * `passage_ref_save` payload. `locator` is optional so a source-level passage
- * (no page yet) can still carry a quote; the picker normally sends both.
+ * (no page yet) can still carry a quote; the picker normally sends both. An
+ * `anchor` is the reader's resolved selection: Rust replaces the ref's single
+ * anchor at `quote_index = 0` on every save that carries one.
  */
 export const passageRefSavePayloadSchema = z.object({
   noteId: z.string().trim().min(1),
@@ -883,6 +992,7 @@ export const passageRefSavePayloadSchema = z.object({
   locator: z.string().trim().max(200).nullable().optional(),
   prefix: z.string().max(400).optional(),
   suffix: z.string().max(400).optional(),
+  anchor: passageAnchorSchema.optional(),
 });
 
 export type PassageRefSavePayload = z.infer<typeof passageRefSavePayloadSchema>;
@@ -1317,6 +1427,82 @@ export type BriefGetResult = z.infer<typeof briefGetResultSchema>;
 export const briefsListResultSchema = z.object({ briefs: z.array(briefRecordSchema) });
 
 export type BriefsListResult = z.infer<typeof briefsListResultSchema>;
+
+/**
+ * Export read/write contracts; mirror `CslSourceRow` and `ExportSaveResult` in
+ * `src-tauri/src/commands/export.rs`.
+ *
+ * `sources_csl_list` returns one row per live source with the canonical stored
+ * CSL record. `csl` is the stored JSON verbatim, or `{}` when the column was
+ * null; the exporter keys the row by `citeKey` and renders whatever fields the
+ * record carries. `export_save` writes a rendered file atomically to an
+ * absolute path chosen in the native save dialog, with a 16 MiB UTF-8 cap.
+ */
+export const EXPORT_CONTENTS_MAX_BYTES = 16 * 1024 * 1024;
+
+export const cslSourceRowSchema = z.object({
+  sourceId: z.string().min(1),
+  citeKey: z.string().min(1),
+  csl: z.record(z.string(), z.unknown()),
+});
+
+export type CslSourceRow = z.infer<typeof cslSourceRowSchema>;
+
+/** `sources_csl_list` response: the rows themselves, in repository order. */
+export const cslSourceListResultSchema = z.array(cslSourceRowSchema);
+
+export type CslSourceListResult = z.infer<typeof cslSourceListResultSchema>;
+
+/** `sources_csl_list` payload; an absent id means every live source. */
+export const sourcesCslListPayloadSchema = z.object({
+  projectId: z.string().trim().min(1).optional(),
+});
+
+export type SourcesCslListPayload = z.infer<typeof sourcesCslListPayloadSchema>;
+
+/** `export_save` payload; the path must be absolute and name a file. */
+export const exportSavePayloadSchema = z.object({
+  path: z.string().min(1).max(4096).regex(ABSOLUTE_PATH_PATTERN),
+  contents: z.string(),
+});
+
+export type ExportSavePayload = z.infer<typeof exportSavePayloadSchema>;
+
+/** `export_save` response: the absolute path written and its byte count. */
+export const exportSaveResultSchema = z.object({
+  path: z.string().min(1),
+  bytes: z.number().int().min(0),
+});
+
+export type ExportSaveResult = z.infer<typeof exportSaveResultSchema>;
+
+/**
+ * `brief_usage_month` contracts; mirror `MonthUsage` and `ModelMonthUsage` in
+ * `src-tauri/src/db/briefs.rs`.
+ *
+ * The aggregation covers the current UTC calendar month and groups stored
+ * briefs by model. Rows with both token counters at zero are skipped, so
+ * `calls` counts briefs that actually consumed tokens.
+ */
+export const modelMonthUsageSchema = z.object({
+  model: z.string().min(1),
+  calls: z.number().int().min(0),
+  inputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+});
+
+export type ModelMonthUsageRecord = z.infer<typeof modelMonthUsageSchema>;
+
+export const briefUsageMonthResultSchema = z.object({
+  /** `YYYY-MM`, UTC. */
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  calls: z.number().int().min(0),
+  inputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+  models: z.array(modelMonthUsageSchema),
+});
+
+export type MonthUsage = z.infer<typeof briefUsageMonthResultSchema>;
 
 /**
  * Board persistence contracts; mirror `BoardNodeRow`, `BoardEdgeRow`,
@@ -1797,13 +1983,18 @@ export const commandResultSchemas = {
   backup_create: backupInfoSchema,
   backup_restore: restoreResultSchema,
   backup_list: backupListResultSchema,
+  backup_list_in: backupListInResultSchema,
+  backup_restore_from: backupRestoreFromResultSchema,
   lookup_metadata: lookupMetadataResultSchema,
   import_metadata: importResultSchema,
   update_source_metadata: updateSourceMetadataResultSchema,
   sources_list: sourceListResultSchema,
   source_reading_status_set: sourceReadingStatusResultSchema,
+  source_delete: sourceDeleteResultSchema,
   source_pdf_read: sourcePdfReadResultSchema,
   search_all: searchResultSchema,
+  source_fts_body_set: sourceBodySetResultSchema,
+  sources_fts_backfill: sourcesBackfillResultSchema,
   merge_duplicate: mergeDuplicateResultSchema,
   link_source_file: linkSourceFileResultSchema,
   duplicate_status: duplicateStatusSchema,
@@ -1837,6 +2028,9 @@ export const commandResultSchemas = {
   brief_save: briefResultSchema,
   brief_get: briefGetResultSchema,
   briefs_list: briefsListResultSchema,
+  brief_usage_month: briefUsageMonthResultSchema,
+  sources_csl_list: cslSourceListResultSchema,
+  export_save: exportSaveResultSchema,
   board_state_get: boardStateGetResultSchema,
   board_nodes_upsert: boardNodesUpsertResultSchema,
   board_node_delete: boardDeleteResultSchema,

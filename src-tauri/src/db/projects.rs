@@ -137,7 +137,10 @@ pub fn validate_project_name(name: &str) -> Result<String, ProjectError> {
     Ok(trimmed.to_string())
 }
 
-fn ensure_project_exists(connection: &Connection, id: &str) -> Result<(), ProjectError> {
+/// Fails with [`ProjectError::NotFound`] unless `id` names a project. Shared by
+/// the project membership and export read models, which must not treat an
+/// unknown id as an empty scope.
+pub(crate) fn ensure_project_exists(connection: &Connection, id: &str) -> Result<(), ProjectError> {
     let exists: Option<String> = connection
         .query_row(
             "SELECT id FROM projects WHERE id = :id",

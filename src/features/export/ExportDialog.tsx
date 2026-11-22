@@ -9,6 +9,7 @@
  */
 
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -17,9 +18,20 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import type { Note, Source } from '../../lib/db/types';
-import { describeExportError, runExport, type ExportRunResult } from '../../services/export';
+import type { CslSourceRow } from '../../services/contracts';
+import {
+  describeExportError,
+  exportSourcesCsl,
+  pickExportPath,
+  runExport,
+  runNativeExport,
+  type ExportRunResult,
+} from '../../services/export';
+import { isTauriRuntime } from '../../services/ipc';
 import {
   countFor,
+  countForCsl,
+  exportFileName,
   formatLabel,
   FORMAT_OPTIONS,
   type ExportFormat,
@@ -53,6 +65,8 @@ export interface ExportDialogProps {
   selectedIds: readonly string[];
   /** The active collection, or null when the library shows all papers. */
   collection?: CollectionExportOption | null;
+  /** Project whose live sources the desktop read is scoped to; absent means all. */
+  projectId?: string;
   notesStatus?: ExportNotesStatus;
   notesError?: string | null;
   onClose: () => void;
@@ -70,13 +84,57 @@ export function ExportDialog({
   notes,
   selectedIds,
   collection = null,
+  projectId,
   notesStatus = 'ready',
   notesError = null,
   onClose,
 }: ExportDialogProps) {
+  const desktop = useMemo(() => isTauriRuntime(), []);
   const [scopeKind, setScopeKind] = useState<ScopeKind>('library');
   const [format, setFormat] = useState<ExportFormat>('apa');
   const [phase, setPhase] = useState<Phase>({ status: 'idle' });
+
+  /**
+   * The desktop dialog exports from the full live library, not the filtered
+   * list the screen is showing. The read happens once on open; a failure is a
+   * typed strip with Retry, and browser mode keeps using the passed rows.
+   */
+  const [cslRows, setCslRows] = useState<CslSourceRow[] | null>(desktop ? null : []);
+  const [cslStatus, setCslStatus] = useState<'loading' | 'ready' | 'failed'>(
+    desktop ? 'loading' : 'ready',
+  );
+  const [cslError, setCslError] = useState<{ code: string; message: string } | null>(null);
+  const [cslToken, setCslToken] = useState(0);
+
+  useEffect(() => {
+    if (!desktop) {
+      setCslRows([]);
+      setCslStatus('ready');
+      setCslError(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setCslStatus('loading');
+    setCslError(null);
+
+    exportSourcesCsl(projectId === undefined ? {} : { projectId })
+      .then((rows) => {
+        if (cancelled) return;
+        setCslRows(rows);
+        setCslStatus('ready');
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setCslRows([]);
+        setCslStatus('failed');
+        setCslError(describeExportError(caught));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [desktop, projectId, cslToken]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const baseId = useId();
@@ -138,13 +196,20 @@ export function ExportDialog({
     return { kind: 'library' };
   }, [scopeKind, selectedIds, notes, collection]);
 
-  const count = useMemo(() => countFor(scope, sources, notes), [scope, sources, notes]);
+  const countScope = useCallback(
+    (next: ExportScope): number => {
+      if (!desktop) return countFor(next, sources, notes);
+      return cslRows === null ? 0 : countForCsl(next, cslRows, notes);
+    },
+    [desktop, sources, notes, cslRows],
+  );
+
+  const count = useMemo(() => countScope(scope), [countScope, scope]);
+  const totalSources = desktop ? (cslRows?.length ?? 0) : sources.length;
 
   const scopeChoices = useMemo(() => {
     const collectionCount =
-      collection === null
-        ? 0
-        : countFor({ kind: 'collection', ids: [...collection.sourceIds] }, sources, notes);
+      collection === null ? 0 : countScope({ kind: 'collection', ids: [...collection.sourceIds] });
 
     const collectionHint =
       collection === null
@@ -152,8 +217,10 @@ export function ExportDialog({
         : collection.sourceIds.length === 0
           ? `"${collection.name}" has no papers yet.`
           : collectionCount === 0
-            ? `None of "${collection.name}" papers are in the current list.`
-            : `Only the papers in "${collection.name}".`;
+            ? `None of "${collection.name}" papers are live in the library.`
+            : desktop
+              ? `Only the papers in "${collection.name}", even outside the current filter.`
+              : `Only the papers in "${collection.name}".`;
 
     const citedHint =
       notesStatus === 'loading'
@@ -162,14 +229,16 @@ export function ExportDialog({
           ? `Notes could not be loaded${notesError === null ? '' : ` (${notesError})`}.`
           : notes.length === 0
             ? 'No notes yet.'
-            : `Every key cited in ${notes.length === 1 ? '1 note' : `${notes.length} notes`}, without uncited sources.`;
+            : `Every key cited in ${notes.length === 1 ? '1 note' : `${notes.length} notes`}${desktop ? ', even outside the current filter' : ''}, without uncited sources.`;
 
     return [
       {
         kind: 'library' as const,
         label: 'Whole library',
-        hint: 'Every source in the library.',
-        count: countFor({ kind: 'library' }, sources, notes),
+        hint: desktop
+          ? 'Every live source, whatever the current filter.'
+          : 'Every source in this session’s library.',
+        count: countScope({ kind: 'library' }),
         disabled: false,
       },
       {
@@ -179,7 +248,7 @@ export function ExportDialog({
           selectedIds.length === 0
             ? 'Select a row in the library first.'
             : 'Only the selected rows.',
-        count: countFor({ kind: 'selection', ids: [...selectedIds] }, sources, notes),
+        count: countScope({ kind: 'selection', ids: [...selectedIds] }),
         disabled: selectedIds.length === 0,
       },
       {
@@ -193,11 +262,11 @@ export function ExportDialog({
         kind: 'cited' as const,
         label: 'Cited from notes',
         hint: citedHint,
-        count: countFor({ kind: 'cited', noteIds: notes.map((note) => note.id) }, sources, notes),
+        count: countScope({ kind: 'cited', noteIds: notes.map((note) => note.id) }),
         disabled: notesStatus !== 'ready' || notes.length === 0,
       },
     ];
-  }, [sources, notes, notesStatus, notesError, selectedIds, collection]);
+  }, [desktop, notes, notesStatus, notesError, selectedIds, collection, countScope]);
 
   const chooseScope = (next: ScopeKind): void => {
     setScopeKind(next);
@@ -212,6 +281,25 @@ export function ExportDialog({
   const start = async (): Promise<void> => {
     setPhase({ status: 'running' });
     try {
+      if (desktop) {
+        if (cslRows === null) {
+          setPhase({ status: 'idle' });
+          return;
+        }
+
+        const extension = FORMAT_OPTIONS.find((option) => option.id === format)?.extension ?? 'txt';
+        const path = await pickExportPath(exportFileName(format), extension);
+        if (path === null) {
+          // Cancel is not a failure: no file exists and the dialog stays ready.
+          setPhase({ status: 'idle' });
+          return;
+        }
+
+        const result = await runNativeExport({ scope, rows: cslRows, notes, format, path });
+        setPhase({ status: 'done', result });
+        return;
+      }
+
       const result = await runExport({ scope, sources, notes, format });
       setPhase({ status: 'done', result });
     } catch (caught) {
@@ -220,7 +308,8 @@ export function ExportDialog({
   };
 
   const busy = phase.status === 'running';
-  const exportable = count > 0 && !busy;
+  const rowsReady = !desktop || cslStatus === 'ready';
+  const exportable = rowsReady && count > 0 && !busy;
 
   return (
     <div className="export-backdrop">
@@ -275,7 +364,9 @@ export function ExportDialog({
                   <span className="export-dialog__option-label">{choice.label}</span>
                   <span className="export-dialog__option-hint">{choice.hint}</span>
                 </span>
-                <span className="export-dialog__option-count mono">{choice.count}</span>
+                <span className="export-dialog__option-count mono">
+                  {cslStatus === 'loading' ? '…' : choice.count}
+                </span>
               </label>
             ))}
           </div>
@@ -302,16 +393,44 @@ export function ExportDialog({
           </div>
         </fieldset>
 
+        {cslStatus === 'loading' ? (
+          <p className="export-dialog__hint" role="status">
+            Reading the full library so the counts match the file…
+          </p>
+        ) : null}
+
+        {cslStatus === 'failed' && cslError !== null ? (
+          <div className="export-dialog__error" role="alert">
+            <span className="meta-line">
+              <span>
+                <code>{cslError.code}</code>
+              </span>
+              <span>{cslError.message}</span>
+            </span>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => setCslToken((token) => token + 1)}
+            >
+              Retry
+            </button>
+          </div>
+        ) : null}
+
         <p className="export-dialog__count" id={countId} role="status" aria-live="polite">
           <span className="meta-line">
-            <span>
-              {count} of {sources.length} {sources.length === 1 ? 'source' : 'sources'}
-            </span>
+            {cslStatus === 'loading' ? (
+              <span>Reading sources…</span>
+            ) : (
+              <span>
+                {count} of {totalSources} {totalSources === 1 ? 'source' : 'sources'}
+              </span>
+            )}
             <span>{formatLabel(format)}</span>
           </span>
         </p>
 
-        {count === 0 ? (
+        {count === 0 && cslStatus !== 'loading' ? (
           <p className="export-dialog__hint">
             Nothing matches this scope, so there is nothing to write yet.
           </p>
@@ -334,7 +453,12 @@ export function ExportDialog({
                 </span>
               ) : null}
             </span>
-            <span className="export-dialog__file mono">{phase.result.fileName}</span>
+            <span
+              className="export-dialog__file mono"
+              title={phase.result.path ?? phase.result.fileName}
+            >
+              {phase.result.path ?? phase.result.fileName}
+            </span>
           </div>
         ) : null}
 
@@ -354,7 +478,9 @@ export function ExportDialog({
 
         <div className="export-dialog__actions">
           <span className="export-dialog__footnote">
-            Esc closes this dialog. Export builds the whole file before it is saved.
+            {desktop
+              ? 'Esc closes this dialog. Export builds the whole file, then writes it to the folder you choose.'
+              : 'Esc closes this dialog. Export builds the whole file before your browser downloads it.'}
           </span>
           <button
             type="button"

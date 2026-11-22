@@ -15,14 +15,28 @@ import type { Note, Source } from '../lib/db/types';
 import {
   IpcError,
   searchAllPayloadSchema,
+  sourceBodySetPayloadSchema,
   type SearchAllPayload,
   type SearchHit,
   type SearchResult,
+  type SourceBodySetResult,
+  type SourcesBackfillResult,
 } from './contracts';
 import { invoke, isTauriRuntime } from './ipc';
 import { readBrowserProjectSources } from './projects';
 
 const DEFAULT_LIMIT = 50;
+
+/** One search response: ranked hits plus whether paper text is indexed yet. */
+export interface SearchResponse {
+  hits: SearchHit[];
+  /**
+   * Desktop: whether any live paper has an indexed body. The browser fallback
+   * has no FTS body index, so it leaves this undefined instead of claiming a
+   * backfill will happen.
+   */
+  hasIndexedBody: boolean | undefined;
+}
 
 function queryTokens(query: string): string[] {
   return query
@@ -142,7 +156,7 @@ export async function searchAll(
   query: string,
   limit?: number,
   projectId?: string,
-): Promise<SearchHit[]> {
+): Promise<SearchResponse> {
   const input: Record<string, unknown> = { query };
   if (limit !== undefined) input.limit = limit;
   if (projectId !== undefined) input.projectId = projectId;
@@ -163,9 +177,41 @@ export async function searchAll(
   }
 
   if (!isTauriRuntime()) {
-    return searchInBrowser(parsed.data);
+    return { hits: searchInBrowser(parsed.data), hasIndexedBody: undefined };
   }
 
   const result = await invoke<SearchResult>('search_all', parsed.data);
-  return result.results;
+  return { hits: result.results, hasIndexedBody: result.hasIndexedBody };
+}
+
+/**
+ * Stores one paper's extracted text for the index (`sources_fts_body_set`).
+ *
+ * Browser mode has no FTS body index and keeps searching the repository, so
+ * this is a no-op there. Errors are the caller's: the import queue treats body
+ * indexing as best effort and the next launch's backfill retries it.
+ */
+export async function indexSourceBody(sourceId: string, text: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+
+  const parsed = sourceBodySetPayloadSchema.safeParse({ sourceId, text });
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    throw new IpcError({
+      code: 'E_VALIDATION',
+      message: first?.message ?? 'That paper id is not valid.',
+      details: { field: 'sourceId' },
+    });
+  }
+
+  await invoke<SourceBodySetResult>('source_fts_body_set', parsed.data);
+}
+
+/**
+ * Re-reads every live paper's stored text into the index once per app start
+ * (`sources_fts_backfill`). Browser mode returns undefined without a command.
+ */
+export async function backfillSourceBodies(): Promise<SourcesBackfillResult | undefined> {
+  if (!isTauriRuntime()) return undefined;
+  return invoke<SourcesBackfillResult>('sources_fts_backfill');
 }

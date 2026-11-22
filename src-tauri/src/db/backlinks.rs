@@ -171,6 +171,7 @@ mod tests {
                 Some("p. 4"),
                 None,
                 None,
+                None,
             )
             .map_err(|error| DbError::Config(error.to_string()))?;
             Ok(())

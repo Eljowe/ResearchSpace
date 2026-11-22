@@ -40,3 +40,68 @@
 .selection-toolbar__message--error {
   color: var(--danger);
 }
+
+/* Cite passage: a stacked composer with a note picker and an optional locator. */
+.selection-toolbar--cite {
+  flex-direction: column;
+  width: 340px;
+}
+
+.selection-toolbar__cite {
+  display: grid;
+  gap: 6px;
+}
+
+.selection-toolbar__cite-label {
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.selection-toolbar__cite-hint {
+  margin: 0;
+}
+
+.selection-toolbar__cite-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.selection-toolbar__confirmed {
+  display: grid;
+  gap: 10px;
+  padding: 2px 2px 0;
+}
+
+/*
+ * Stub-mode focus: the sentence covering a cited passage's char range. The
+ * animation only replays when the ref changes; it is decorative, so reduced
+ * motion keeps the static highlight without the pulse.
+ */
+.doc__sentence--focus {
+  background: var(--highlight);
+  box-shadow: 0 0 0 2px var(--highlight-line);
+  animation: cited-sentence-pulse 1.1s ease-out 2;
+}
+
+@keyframes cited-sentence-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--highlight-line);
+  }
+
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doc__sentence--focus {
+    animation: none;
+  }
+}

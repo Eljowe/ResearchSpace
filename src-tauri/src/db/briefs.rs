@@ -33,7 +33,30 @@ pub struct BriefUsage {
     pub output_tokens: i64,
 }
 
-/// Grounding counts; mirrors `CoverageStats` in `src/lib/brief/coverage.ts`.
+/// Token usage per model for one UTC month; mirrors `modelMonthUsageSchema`
+/// in `src/services/contracts.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelMonthUsage {
+    pub model: String,
+    pub calls: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+}
+
+/// One UTC month of stored brief usage; mirrors `briefUsageMonthResultSchema`
+/// in `src/services/contracts.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthUsage {
+    /// `YYYY-MM`, UTC.
+    pub month: String,
+    pub calls: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub models: Vec<ModelMonthUsage>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CoverageStats {
@@ -583,6 +606,58 @@ pub fn delete_briefs_for_source(
     Ok(removed)
 }
 
+/// Usage for one `YYYY-MM` UTC month, aggregated from stored brief rows.
+///
+/// Source: the `briefs.tokens_in` / `briefs.tokens_out` columns that
+/// `brief_save` writes (the same values the reader shows as `usage`), grouped by
+/// `briefs.model`. The month is read from `briefs.created_at`, stored as
+/// ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SS.sssZ`). A row whose two counters are both
+/// zero is treated as unrecorded usage and skipped, so a month with no brief and
+/// a month with only usage-less rows both return zeros. Models are ordered by
+/// name and the totals are the sum of the per-model rows.
+pub fn usage_for_month(connection: &Connection, month: &str) -> Result<MonthUsage, DbError> {
+    let mut statement = connection.prepare(
+        "SELECT model,
+                COUNT(*) AS calls,
+                COALESCE(SUM(tokens_in), 0) AS input_tokens,
+                COALESCE(SUM(tokens_out), 0) AS output_tokens
+           FROM briefs
+          WHERE strftime('%Y-%m', created_at) = :month
+            AND (tokens_in <> 0 OR tokens_out <> 0)
+          GROUP BY model
+          ORDER BY model",
+    )?;
+    let models = statement
+        .query_map(named_params! { ":month": month }, |row| {
+            Ok(ModelMonthUsage {
+                model: row.get(0)?,
+                calls: row.get(1)?,
+                input_tokens: row.get(2)?,
+                output_tokens: row.get(3)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let calls = models.iter().map(|model| model.calls).sum();
+    let input_tokens = models.iter().map(|model| model.input_tokens).sum();
+    let output_tokens = models.iter().map(|model| model.output_tokens).sum();
+
+    Ok(MonthUsage {
+        month: month.to_string(),
+        calls,
+        input_tokens,
+        output_tokens,
+        models,
+    })
+}
+
+/// The current UTC month, as returned by `strftime('%Y-%m', 'now')`.
+pub fn current_month_usage(connection: &Connection) -> Result<MonthUsage, DbError> {
+    let month: String =
+        connection.query_row("SELECT strftime('%Y-%m','now')", [], |row| row.get(0))?;
+    usage_for_month(connection, &month)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -934,5 +1009,128 @@ mod tests {
             Ok(())
         })
         .expect("the surviving brief should be readable");
+    }
+
+    fn current_month(db: &Db) -> String {
+        db.with_connection(|connection| {
+            Ok(connection.query_row("SELECT strftime('%Y-%m','now')", [], |row| row.get(0))?)
+        })
+        .expect("the current month should be readable")
+    }
+
+    fn usage_now(db: &Db) -> MonthUsage {
+        db.with_connection(current_month_usage)
+            .expect("the usage query should run")
+    }
+
+    fn insert_usage_brief(
+        db: &Db,
+        id: &str,
+        model: &str,
+        tokens_in: i64,
+        tokens_out: i64,
+        created_at: &str,
+    ) {
+        db.with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO briefs (
+                     id, source_id, content_hash, prompt_version, model, status, file_path,
+                     tokens_in, tokens_out, created_at)
+                 VALUES (?1, 'src-1', ?2, 'brief@1', ?3, 'ready',
+                         'sources/src-1/brief.json', ?4, ?5, ?6)",
+                params![
+                    id,
+                    format!("hash-{id}"),
+                    model,
+                    tokens_in,
+                    tokens_out,
+                    created_at
+                ],
+            )?;
+            Ok(())
+        })
+        .expect("the usage brief should insert");
+    }
+
+    #[test]
+    fn a_month_without_briefs_reports_zeros() {
+        let (_temp, db) = open("briefs-usage-empty");
+
+        let usage = usage_now(&db);
+
+        assert_eq!(usage.month, current_month(&db));
+        assert_eq!(usage.calls, 0);
+        assert_eq!(usage.input_tokens, 0);
+        assert_eq!(usage.output_tokens, 0);
+        assert!(usage.models.is_empty());
+    }
+
+    #[test]
+    fn aggregates_the_current_month_by_model() {
+        let (_temp, db) = open("briefs-usage-models");
+        insert_source(&db, "src-1");
+        let in_month = format!("{}-15T10:00:00.000Z", current_month(&db));
+        insert_usage_brief(&db, "brief-a1", "model-a", 100, 50, &in_month);
+        insert_usage_brief(&db, "brief-a2", "model-a", 20, 10, &in_month);
+        insert_usage_brief(&db, "brief-b1", "model-b", 7, 3, &in_month);
+
+        let usage = usage_now(&db);
+
+        assert_eq!(usage.calls, 3);
+        assert_eq!(usage.input_tokens, 127);
+        assert_eq!(usage.output_tokens, 63);
+        assert_eq!(
+            usage.models,
+            vec![
+                ModelMonthUsage {
+                    model: "model-a".to_string(),
+                    calls: 2,
+                    input_tokens: 120,
+                    output_tokens: 60,
+                },
+                ModelMonthUsage {
+                    model: "model-b".to_string(),
+                    calls: 1,
+                    input_tokens: 7,
+                    output_tokens: 3,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn excludes_a_brief_from_the_previous_month() {
+        let (_temp, db) = open("briefs-usage-previous-month");
+        insert_source(&db, "src-1");
+        let previous: String = db
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now','-31 days')",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("the previous month timestamp should be readable");
+        insert_usage_brief(&db, "brief-old", "model-a", 999, 999, &previous);
+
+        let usage = usage_now(&db);
+
+        assert_eq!(usage.calls, 0);
+        assert_eq!(usage.input_tokens, 0);
+        assert_eq!(usage.output_tokens, 0);
+        assert!(usage.models.is_empty());
+    }
+
+    #[test]
+    fn a_row_without_usage_is_skipped_without_failing() {
+        let (_temp, db) = open("briefs-usage-missing");
+        insert_source(&db, "src-1");
+        let in_month = format!("{}-02T10:00:00.000Z", current_month(&db));
+        insert_usage_brief(&db, "brief-no-usage", "model-a", 0, 0, &in_month);
+
+        let usage = usage_now(&db);
+
+        assert_eq!(usage.calls, 0);
+        assert!(usage.models.is_empty());
     }
 }

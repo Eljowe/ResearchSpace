@@ -7,18 +7,20 @@
  * `services/export.ts` own no rules of their own; every count here is what the
  * dialog shows and what the file contains.
  *
- * The browser seam has no `sources.csl_json` yet, so a `Source` row is mapped to
- * a CSL item with the same display-name parsing the library form uses. When
- * M5-01 lands, `sourceToExportItem` becomes a read of the stored CSL.
+ * The browser seam has no `sources.csl_json`, so a `Source` row is mapped to a
+ * CSL item with the same display-name parsing the library form uses. The
+ * desktop dialog instead resolves items from `sources_csl_list` rows, which
+ * carry the full stored record; `cslRowToExportItem` is that path.
  */
 
 import { citeKey } from '../../lib/csl/citeKey';
-import type { CslName, CslType } from '../../lib/csl/types';
+import { cslItemSchema } from '../../lib/csl/schema';
+import type { CslItem, CslName, CslType } from '../../lib/csl/types';
 import type { Note, Source } from '../../lib/db/types';
 import { renderBibliography, type StyleId } from '../../lib/export/bibliography';
 import { renderBibTeX, type ExportItem } from '../../lib/export/bibtex';
 import { renderRIS } from '../../lib/export/ris';
-import type { SourceListRow } from '../../services/contracts';
+import type { CslSourceRow, SourceListRow } from '../../services/contracts';
 import { knownKeys } from '../notes/citationPickerModel';
 
 /** What an export covers. `collection` comes from the library's selected collection. */
@@ -161,6 +163,27 @@ export function sourceToExportItem(source: Source): ExportItem {
   return item;
 }
 
+/**
+ * One row from `sources_csl_list` as an export entry.
+ *
+ * The stored CSL record is the source of truth, so DOI, volume, pages,
+ * publisher, type, abstract and URL survive exactly as stored. The row's
+ * `citeKey` travels as `citation-key`, and the internal source id replaces any
+ * CSL `id` (docs/EXPORT.md section 1). A row whose record is `{}` — the
+ * command's null fallback — has nothing to render but is still exported under
+ * its stored key as `other`, so the count matches the live library.
+ */
+export function cslRowToExportItem(row: CslSourceRow): ExportItem {
+  const parsed = cslItemSchema.safeParse(row.csl);
+  // The schema is the runtime check for the CslItem subset; the cast only
+  // restores the declared type after it succeeded.
+  const base: CslItem = parsed.success
+    ? { ...(parsed.data as CslItem), id: row.sourceId }
+    : { id: row.sourceId, type: 'other' };
+
+  return { ...base, 'citation-key': row.citeKey };
+}
+
 /** Every distinct key cited by the chosen notes, in first-appearance order. */
 function citedKeysIn(noteIds: readonly string[], notes: readonly Note[]): Set<string> {
   const byId = new Map(notes.map((note) => [note.id, note] as const));
@@ -173,17 +196,19 @@ function citedKeysIn(noteIds: readonly string[], notes: readonly Note[]): Set<st
   return keys;
 }
 
-/** The CSL items an export scope covers, in repository order. */
-export function resolveItems(
+/**
+ * The items one scope covers, from any already-mapped item list. Library keeps
+ * repository order; selection and collection keep the source order; cited
+ * follows the first appearance of each key across the chosen notes.
+ */
+function scopeItems(
+  items: readonly ExportItem[],
   scope: ExportScope,
-  sources: readonly Source[],
   notes: readonly Note[],
 ): ExportItem[] {
-  const items = sources.map(sourceToExportItem);
-
   switch (scope.kind) {
     case 'library':
-      return items;
+      return [...items];
     case 'selection':
     case 'collection': {
       const ids = new Set(scope.ids);
@@ -196,6 +221,24 @@ export function resolveItems(
   }
 }
 
+/** The CSL items an export scope covers, in repository order. */
+export function resolveItems(
+  scope: ExportScope,
+  sources: readonly Source[],
+  notes: readonly Note[],
+): ExportItem[] {
+  return scopeItems(sources.map(sourceToExportItem), scope, notes);
+}
+
+/** The same scope over full stored CSL rows from `sources_csl_list`. */
+export function resolveCslItems(
+  scope: ExportScope,
+  rows: readonly CslSourceRow[],
+  notes: readonly Note[],
+): ExportItem[] {
+  return scopeItems(rows.map(cslRowToExportItem), scope, notes);
+}
+
 /** The dialog's live count for a scope; equals the item count of `buildExport`. */
 export function countFor(
   scope: ExportScope,
@@ -205,11 +248,39 @@ export function countFor(
   return resolveItems(scope, sources, notes).length;
 }
 
+/** The same count over full stored CSL rows. */
+export function countForCsl(
+  scope: ExportScope,
+  rows: readonly CslSourceRow[],
+  notes: readonly Note[],
+): number {
+  return resolveCslItems(scope, rows, notes).length;
+}
+
 function renderItems(items: readonly ExportItem[], format: ExportFormat): string {
   const style = BIBLIOGRAPHY_STYLES[format];
   if (style !== undefined) return renderBibliography([...items], style);
   if (format === 'bibtex') return renderBibTeX(items);
   return renderRIS(items);
+}
+
+/** The keys a cited scope must account for, or null for every other scope. */
+function citedKeysFor(scope: ExportScope, notes: readonly Note[]): Set<string> | null {
+  return scope.kind === 'cited' ? citedKeysIn(scope.noteIds, notes) : null;
+}
+
+function buildFromItems(
+  items: readonly ExportItem[],
+  format: ExportFormat,
+  citedKeys: Set<string> | null,
+): BuiltExport {
+  const text = renderItems(items, format);
+  const skipped =
+    citedKeys === null
+      ? 0
+      : [...citedKeys].filter((key) => !items.some((item) => item['citation-key'] === key)).length;
+
+  return { text, count: items.length, skipped };
 }
 
 /**
@@ -223,16 +294,15 @@ export function buildExport(
   notes: readonly Note[],
   format: ExportFormat,
 ): BuiltExport {
-  const items = resolveItems(scope, sources, notes);
-  const text = renderItems(items, format);
+  return buildFromItems(resolveItems(scope, sources, notes), format, citedKeysFor(scope, notes));
+}
 
-  let skipped = 0;
-  if (scope.kind === 'cited') {
-    const cited = citedKeysIn(scope.noteIds, notes);
-    skipped = [...cited].filter(
-      (key) => !items.some((item) => item['citation-key'] === key),
-    ).length;
-  }
-
-  return { text, count: items.length, skipped };
+/** The same build over full stored CSL rows from `sources_csl_list`. */
+export function buildExportFromCsl(
+  scope: ExportScope,
+  rows: readonly CslSourceRow[],
+  notes: readonly Note[],
+  format: ExportFormat,
+): BuiltExport {
+  return buildFromItems(resolveCslItems(scope, rows, notes), format, citedKeysFor(scope, notes));
 }

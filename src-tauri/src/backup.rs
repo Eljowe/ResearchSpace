@@ -17,6 +17,11 @@
 //! it wrote so the user can move or copy it. It is unencrypted, like the data
 //! directory (`docs/ARCHITECTURE.md` section 12).
 //!
+//! Backups written to a folder the user chose are outside the app data
+//! directory, so `list_backups_in` reads that folder and `restore_backup_from`
+//! restores one named entry from it through the same validated swap as
+//! [`restore_backup`].
+//!
 //! ## Safety
 //!
 //! - Create builds into `<destination>/.tmp-<id>` and renames it into place, so a
@@ -50,6 +55,9 @@ pub const MANIFEST_FILE: &str = "backup.json";
 pub const BACKUP_FORMAT: u32 = 1;
 /// Directory of source files inside a backup, same name as the live one.
 const SOURCES_DIR: &str = "sources";
+/// Most entries [`list_backups_in`] returns, so a folder of thousands cannot
+/// stall the Settings panel.
+pub const MAX_LISTED_BACKUPS: usize = 200;
 
 /// Failures below the command layer; mapped to `CommandError` in
 /// `src-tauri/src/commands/backup.rs`.
@@ -249,6 +257,81 @@ pub fn restore_backup(
     })
 }
 
+/// Restores the backup folder `name` directly inside `folder`.
+///
+/// `folder` is the location the user chose, which need not be the app data
+/// directory. The name must be one plain segment and the resolved folder must
+/// sit directly inside `folder`, so `..`, separators, an absolute path, or a
+/// link pointing elsewhere are refused before any database work. The archive
+/// then passes the same validation as [`restore_backup`], which performs the
+/// swap: there is one restore path, not two.
+pub fn restore_backup_from(
+    db: &Db,
+    data_dir: &Path,
+    folder: &Path,
+    name: &str,
+) -> Result<RestoreResult, BackupError> {
+    let archive = backup_in(folder, name)?;
+    restore_backup(db, data_dir, &archive)
+}
+
+/// Resolves one backup folder inside a user-chosen folder.
+fn backup_in(folder: &Path, name: &str) -> Result<PathBuf, BackupError> {
+    validate_backup_folder(folder)?;
+
+    let name = name.trim();
+    crate::store::validate_segment(name, "backup folder name").map_err(|error| {
+        BackupError::Invalid(format!("That backup name is not valid: {error}."))
+    })?;
+
+    let candidate = folder.join(name);
+    if !candidate.exists() {
+        return Err(BackupError::NotFound(format!(
+            "No backup named {name} exists in {}.",
+            folder.display()
+        )));
+    }
+
+    // Canonical paths catch a link that leaves the chosen folder even though
+    // the name itself carries no separator.
+    let canonical_folder = folder.canonicalize()?;
+    let canonical_candidate = candidate.canonicalize()?;
+    if canonical_candidate.parent() != Some(canonical_folder.as_path()) {
+        return Err(BackupError::Invalid(
+            "A backup must be directly inside the chosen folder.".to_string(),
+        ));
+    }
+    if !canonical_candidate.is_dir() {
+        return Err(BackupError::Invalid(
+            "A backup is a folder, not a file.".to_string(),
+        ));
+    }
+
+    Ok(candidate)
+}
+
+/// Checks a folder the user chose: absolute, existing, a directory, readable.
+fn validate_backup_folder(folder: &Path) -> Result<(), BackupError> {
+    if !folder.is_absolute() {
+        return Err(BackupError::Invalid(
+            "Choose an absolute folder that holds backups.".to_string(),
+        ));
+    }
+    if !folder.exists() {
+        return Err(BackupError::NotFound(format!(
+            "No folder exists at {}.",
+            folder.display()
+        )));
+    }
+    if !folder.is_dir() {
+        return Err(BackupError::Invalid(
+            "The backup location is a file, not a folder.".to_string(),
+        ));
+    }
+    fs::read_dir(folder)?;
+    Ok(())
+}
+
 struct Archive {
     schema_version: i64,
 }
@@ -366,14 +449,32 @@ fn roll_back(data_dir: &Path, safety: &Path, moved: &[String]) {
 /// Lists backup folders in `data_dir`, newest first.
 ///
 /// Only folders named `researchspace-backup-*` count; the pre-restore copies and
-/// staging folders are not backups the user asked for.
+/// staging folders are not backups the user asked for. An absent data directory
+/// lists nothing, which keeps a fresh profile quiet.
 pub fn list_backups(data_dir: &Path) -> Result<Vec<BackupInfo>, BackupError> {
     if !data_dir.exists() {
         return Ok(Vec::new());
     }
 
+    collect_backups(data_dir)
+}
+
+/// Lists the backup folders in a folder the user chose, newest first.
+///
+/// Unlike [`list_backups`], an absent folder is an error because the user typed
+/// or picked it. At most [`MAX_LISTED_BACKUPS`] entries are returned.
+pub fn list_backups_in(folder: &Path) -> Result<Vec<BackupInfo>, BackupError> {
+    validate_backup_folder(folder)?;
+
+    let mut backups = collect_backups(folder)?;
+    backups.truncate(MAX_LISTED_BACKUPS);
+    Ok(backups)
+}
+
+/// Reads the `researchspace-backup-*` directories directly inside `folder`.
+fn collect_backups(folder: &Path) -> Result<Vec<BackupInfo>, BackupError> {
     let mut backups: Vec<BackupInfo> = Vec::new();
-    for entry in fs::read_dir(data_dir)? {
+    for entry in fs::read_dir(folder)? {
         let entry = entry?;
         if !entry.file_type()?.is_dir() {
             continue;
@@ -781,6 +882,178 @@ mod tests {
         assert!(list_backups(&env.data.path().join("absent"))
             .expect("an absent dir lists empty")
             .is_empty());
+    }
+
+    fn name_of(info: &BackupInfo) -> String {
+        path_of(info)
+            .file_name()
+            .expect("a backup folder has a name")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn lists_backups_in_a_chosen_folder_and_caps_the_list() {
+        let env = Env::new("backup-list-in");
+        env.seed("Original title", b"%PDF-1.7 original bytes");
+        let chosen = TempDir::new("backup-chosen");
+
+        let info = create_backup(&env.db, env.data.path(), chosen.path())
+            .expect("the backup should be created");
+        // Decoys: a safety copy and a stray file are not backups.
+        fs::create_dir_all(chosen.path().join("pre-restore-20200101-000000"))
+            .expect("the decoy folder should exist");
+        fs::write(chosen.path().join("notes.txt"), b"not a backup")
+            .expect("the decoy file should exist");
+
+        let backups = list_backups_in(chosen.path()).expect("listing should work");
+        assert_eq!(backups.len(), 1, "only the backup folder lists");
+        assert_eq!(path_of(&backups[0]), path_of(&info));
+        assert_eq!(backups[0].sources, 1);
+        assert!(backups[0].bytes > 0);
+        assert!(backups[0].created_at.ends_with('Z'));
+
+        for index in 0..MAX_LISTED_BACKUPS {
+            fs::create_dir_all(
+                chosen
+                    .path()
+                    .join(format!("{BACKUP_PREFIX}20000101-0000{index:02}")),
+            )
+            .expect("a filler folder should exist");
+        }
+        let capped = list_backups_in(chosen.path()).expect("listing should work");
+        assert_eq!(capped.len(), MAX_LISTED_BACKUPS, "the list is capped");
+    }
+
+    #[test]
+    fn refuses_a_chosen_backup_location_that_is_not_a_folder() {
+        let chosen = TempDir::new("backup-list-bad");
+        let file = chosen.join("a-file");
+        fs::write(&file, b"not a folder").expect("the file should exist");
+
+        let relative =
+            list_backups_in(Path::new("backups")).expect_err("a relative folder must be refused");
+        assert!(matches!(relative, BackupError::Invalid(_)));
+
+        let missing =
+            list_backups_in(&chosen.join("absent")).expect_err("a missing folder must be refused");
+        assert!(matches!(missing, BackupError::NotFound(_)));
+
+        let not_a_folder = list_backups_in(&file).expect_err("a file must be refused");
+        assert!(matches!(not_a_folder, BackupError::Invalid(_)));
+    }
+
+    #[test]
+    fn restores_a_backup_from_a_chosen_folder_into_an_empty_data_dir() {
+        let source = Env::new("backup-from-source");
+        source.seed("Original title", b"%PDF-1.7 original bytes");
+        let chosen = TempDir::new("backup-from-chosen");
+        let info = create_backup(&source.db, source.data.path(), chosen.path())
+            .expect("the backup should be created");
+
+        // A second profile with nothing in its data directory.
+        let target = Env::new("backup-from-target");
+        let result = restore_backup_from(
+            &target.db,
+            target.data.path(),
+            chosen.path(),
+            &name_of(&info),
+        )
+        .expect("the restore should succeed");
+
+        assert_eq!(target.title(), "Original title");
+        assert_eq!(target.pdf(), b"%PDF-1.7 original bytes");
+        assert_eq!(result.sources, 1);
+        assert_eq!(result.restored_from, info.path);
+        assert!(PathBuf::from(&result.pre_restore_path).is_dir());
+    }
+
+    #[test]
+    fn refuses_a_backup_name_outside_the_chosen_folder() {
+        let env = Env::new("backup-from-name");
+        env.seed("Original title", b"%PDF-1.7 original bytes");
+        let chosen = TempDir::new("backup-from-name-chosen");
+        create_backup(&env.db, env.data.path(), chosen.path()).expect("the backup");
+
+        for name in [
+            "",
+            " ",
+            "..",
+            "../",
+            "../backup",
+            "nested/backup",
+            "nested\\backup",
+            "C:\\backup",
+            "missing",
+        ] {
+            let error = restore_backup_from(&env.db, env.data.path(), chosen.path(), name)
+                .expect_err("an unsafe name must be refused");
+            assert!(
+                matches!(error, BackupError::Invalid(_) | BackupError::NotFound(_)),
+                "unexpected error for {name:?}: {error}"
+            );
+        }
+
+        // A real backup that lives in another folder is not reachable by name.
+        let other = TempDir::new("backup-from-name-other");
+        let other_info = create_backup(&env.db, env.data.path(), other.path())
+            .expect("the second backup should be created");
+        let elsewhere = format!("{BACKUP_PREFIX}20000101-000000");
+        fs::rename(path_of(&other_info), other.path().join(&elsewhere))
+            .expect("the other backup should be renamed");
+        assert!(!chosen.path().join(&elsewhere).exists());
+        let error = restore_backup_from(&env.db, env.data.path(), chosen.path(), &elsewhere)
+            .expect_err("a backup in another folder must not resolve");
+        assert!(matches!(error, BackupError::NotFound(_)));
+
+        assert_eq!(
+            env.title(),
+            "Original title",
+            "a refused name leaves the library alone"
+        );
+    }
+
+    #[test]
+    fn refuses_a_directory_a_file_and_a_corrupt_archive_in_a_chosen_folder() {
+        let env = Env::new("backup-from-corrupt");
+        env.seed("Original title", b"%PDF-1.7 original bytes");
+        let chosen = TempDir::new("backup-from-corrupt-chosen");
+
+        // Right name, no database or sources inside.
+        let plain_name = format!("{BACKUP_PREFIX}20260101-000000");
+        fs::create_dir_all(chosen.path().join(&plain_name)).expect("the plain folder");
+        let error = restore_backup_from(&env.db, env.data.path(), chosen.path(), &plain_name)
+            .expect_err("a folder without a database is corrupt");
+        assert!(matches!(error, BackupError::Corrupt(_)));
+
+        // A file with a backup name.
+        let file_name = format!("{BACKUP_PREFIX}20260101-000001");
+        fs::write(chosen.path().join(&file_name), b"not a database").expect("the fake file");
+        let error = restore_backup_from(&env.db, env.data.path(), chosen.path(), &file_name)
+            .expect_err("a file is not a backup folder");
+        assert!(matches!(error, BackupError::Invalid(_)));
+
+        // Well-shaped folder whose database is unreadable.
+        let corrupt_name = format!("{BACKUP_PREFIX}20260101-000002");
+        let corrupt = chosen.path().join(&corrupt_name);
+        fs::create_dir_all(corrupt.join(SOURCES_DIR)).expect("the sources folder");
+        fs::write(corrupt.join(DB_FILE_NAME), b"this is not a database").expect("the fake db");
+        let error = restore_backup_from(&env.db, env.data.path(), chosen.path(), &corrupt_name)
+            .expect_err("an unreadable database is corrupt");
+        assert!(matches!(error, BackupError::Corrupt(_)));
+
+        assert_eq!(env.title(), "Original title");
+        assert_eq!(env.pdf(), b"%PDF-1.7 original bytes");
+        assert!(
+            fs::read_dir(env.data.path())
+                .expect("the data directory is readable")
+                .all(|entry| !entry
+                    .expect("an entry is readable")
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(PRE_RESTORE_PREFIX)),
+            "a refused restore writes no safety copy"
+        );
     }
 
     #[test]

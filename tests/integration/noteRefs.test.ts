@@ -30,6 +30,7 @@ const PENDING_REF: unknown = {
   page: null,
   anchorId: null,
   createdAt: '2026-11-21T10:00:00.000Z',
+  anchor: null,
 };
 
 const COMMANDS = [

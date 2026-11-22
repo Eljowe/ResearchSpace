@@ -25,10 +25,13 @@ import {
 import { canTransition, type ReadingStatus } from '../lib/readingStatus';
 import {
   IpcError,
+  sourceDeletePayloadSchema,
   sourcePdfReadPayloadSchema,
   sourceReadingStatusSetPayloadSchema,
   sourcesListPayloadSchema,
   updateSourceMetadataPayloadSchema,
+  type SourceDeletePayload,
+  type SourceDeleteResult,
   type SourceListResult,
   type SourceListRow,
   type SourceMetadata,
@@ -212,12 +215,25 @@ export async function getSourceOverview(sourceId: string): Promise<SourceOvervie
   };
 }
 
+/** The library and reader write manual changes; automatic traffic keeps the rule. */
+export interface ReadingStatusWriteOptions {
+  /**
+   * `true` is the user's explicit choice and writes in either direction.
+   * Absent or `false` never downgrades.
+   */
+  manual?: boolean;
+}
+
 /**
- * Sets one source's reading status, never downgrading.
+ * Sets one source's reading status.
  *
- * The desktop command returns the stored status, which is the current one when
- * the request was a downgrade. The browser fallback applies `canTransition`
- * before writing, so both paths answer the same way.
+ * Automatic writes (the reader's timers) never downgrade: a lower request
+ * returns the stored status unchanged. A manual write (`{ manual: true }`) is
+ * the user's explicit choice and stores exactly what was asked, so the library
+ * can move a paper from `read` back to `unread`.
+ *
+ * The desktop command returns the stored status. The browser fallback applies
+ * the same rule to its session map, so both paths answer alike.
  *
  * @throws {IpcError} `E_VALIDATION` for a bad status, `E_NOT_FOUND` for a
  * missing source.
@@ -225,8 +241,12 @@ export async function getSourceOverview(sourceId: string): Promise<SourceOvervie
 export async function setReadingStatus(
   sourceId: string,
   status: ReadingStatus,
+  options: ReadingStatusWriteOptions = {},
 ): Promise<SourceReadingStatus> {
-  const parsed = sourceReadingStatusSetPayloadSchema.safeParse({ sourceId, status });
+  const input: Record<string, unknown> = { sourceId, status };
+  if (options.manual !== undefined) input.manual = options.manual;
+
+  const parsed = sourceReadingStatusSetPayloadSchema.safeParse(input);
   if (!parsed.success) {
     const first = parsed.error.issues[0];
     throw new IpcError({
@@ -258,7 +278,12 @@ export async function setReadingStatus(
   }
 
   const current = readBrowserReadingStatus(parsed.data.sourceId) ?? legacyReadingStatus(source);
-  const effective = canTransition(current, parsed.data.status) ? parsed.data.status : current;
+  const effective =
+    parsed.data.manual === true
+      ? parsed.data.status
+      : canTransition(current, parsed.data.status)
+        ? parsed.data.status
+        : current;
   browserReadingStatus.set(parsed.data.sourceId, effective);
 
   return {
@@ -266,6 +291,44 @@ export async function setReadingStatus(
     readingStatus: effective,
     updatedAt: new Date().toISOString(),
   };
+}
+
+/** Deleting a paper is soft and desktop-only. */
+export const SOURCE_DELETE_NEEDS_DESKTOP_MESSAGE =
+  'Deleting papers needs the desktop app; a browser cannot change the library on disk.';
+
+function parseDeletePayload(input: unknown): SourceDeletePayload {
+  const parsed = sourceDeletePayloadSchema.safeParse(input);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    throw new IpcError({
+      code: 'E_VALIDATION',
+      message: first?.message ?? 'A source id is required.',
+      details: {
+        issues: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          code: issue.code,
+        })),
+      },
+    });
+  }
+  return parsed.data;
+}
+
+/**
+ * Soft-deletes one paper: it stops appearing in lists, search and projects,
+ * while its notes, briefs and stored files stay on disk for the purge job.
+ *
+ * @throws {IpcError} `E_VALIDATION` in browser mode (there is no library on
+ * disk), or from Rust for an unknown or already-deleted source.
+ */
+export async function deleteSource(sourceId: string): Promise<SourceDeleteResult> {
+  const payload = parseDeletePayload({ sourceId });
+  if (!isTauriRuntime()) {
+    throw new IpcError({ code: 'E_VALIDATION', message: SOURCE_DELETE_NEEDS_DESKTOP_MESSAGE });
+  }
+
+  return invoke<SourceDeleteResult>('source_delete', payload);
 }
 
 /** One stored PDF, decoded, with the lowercase SHA-256 recorded at import. */

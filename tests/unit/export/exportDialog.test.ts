@@ -10,17 +10,21 @@ import { describe, expect, it } from 'vitest';
 import type { Note, Source } from '../../../src/lib/db/types';
 import {
   buildExport,
+  buildExportFromCsl,
   countFor,
+  countForCsl,
+  cslRowToExportItem,
   exportFileName,
   FORMAT_OPTIONS,
   formatLabel,
+  resolveCslItems,
   resolveItems,
   sourceFromRow,
   sourceToExportItem,
   type ExportFormat,
   type ExportScope,
 } from '../../../src/features/export/exportModel';
-import type { SourceListRow } from '../../../src/services/contracts';
+import type { CslSourceRow, SourceListRow } from '../../../src/services/contracts';
 import { ExportError, runExport } from '../../../src/services/export';
 
 function source(
@@ -275,6 +279,163 @@ describe('format routing', () => {
     { format: 'ris', expected: 'library-2026-11-21.ris' },
   ])('names a $format file by slug and date', ({ format, expected }) => {
     expect(exportFileName(format, new Date('2026-11-21T10:00:00.000Z'))).toBe(expected);
+  });
+});
+
+describe('desktop export from stored CSL', () => {
+  /**
+   * The full live library as `sources_csl_list` returns it, in the same order as
+   * the source fixture above. `s1` carries the full stored record so fidelity
+   * can be asserted field by field.
+   */
+  function cslRow(sourceId: string, citeKey: string, csl: Record<string, unknown>): CslSourceRow {
+    return { sourceId, citeKey, csl };
+  }
+
+  const firstName = { family: 'Okafor', given: 'Mira' };
+
+  const rows: CslSourceRow[] = [
+    cslRow('s1', 'okafor2024sparse', {
+      id: 'ignored-csl-id',
+      type: 'article-journal',
+      title: 'Sparse Routing in Transformer Language Models',
+      author: [firstName],
+      issued: { 'date-parts': [[2024]] },
+      'container-title': 'Transactions on Testing',
+      volume: '7',
+      issue: '2',
+      page: '12-18',
+      publisher: 'ACM',
+      DOI: '10.1000/xyz123',
+      URL: 'https://example.test/sparse-routing',
+      abstract: 'A stored abstract that the list row never carries.',
+    }),
+    cslRow('s2', 'vaswani2017attention', {
+      type: 'article-journal',
+      title: 'Attention Is All You Need',
+      author: [{ family: 'Vaswani', given: 'Ashish' }],
+      issued: { 'date-parts': [[2017]] },
+      'container-title': 'Transactions on Testing',
+    }),
+    cslRow('s3', 'lewis2020retrievalaugmented', {
+      type: 'article-journal',
+      title: 'Retrieval-Augmented Generation for Knowledge-Intensive Tasks',
+      author: [{ family: 'Lewis', given: 'Patrick' }],
+      issued: { 'date-parts': [[2020]] },
+      'container-title': 'Transactions on Testing',
+    }),
+    cslRow('s4', 'halevy2009unreasonable', {
+      type: 'article-journal',
+      title: 'The Unreasonable Effectiveness of Data',
+      author: [{ family: 'Halevy', given: 'Alon' }],
+      issued: { 'date-parts': [[2009]] },
+      'container-title': 'Transactions on Testing',
+    }),
+  ];
+
+  /** What the screen filter leaves visible: s2 and s3 are filtered out. */
+  const filteredSources = sources.filter((source) => source.id === 's1' || source.id === 's4');
+
+  it('exports every live source for the library scope, not the filtered rows', () => {
+    expect(resolveItems({ kind: 'library' }, filteredSources, notes)).toHaveLength(2);
+    expect(countFor({ kind: 'library' }, filteredSources, notes)).toBe(2);
+
+    expect(countForCsl({ kind: 'library' }, rows, notes)).toBe(4);
+    expect(buildExportFromCsl({ kind: 'library' }, rows, notes, 'apa').count).toBe(4);
+    expect(resolveCslItems({ kind: 'library' }, rows, notes).map((item) => item.id)).toEqual([
+      's1',
+      's2',
+      's3',
+      's4',
+    ]);
+  });
+
+  it('includes a cited source the current filter hides', () => {
+    const cited = { kind: 'cited' as const, noteIds: ['n1'] };
+
+    // n1 cites s1 and s2; the filtered view only has s1.
+    expect(countFor(cited, filteredSources, notes)).toBe(1);
+    expect(countForCsl(cited, rows, notes)).toBe(2);
+    expect(resolveCslItems(cited, rows, notes).map((item) => item.id)).toEqual(['s1', 's2']);
+  });
+
+  it('includes collection members that the current filter hides', () => {
+    const collection = { kind: 'collection' as const, ids: ['s1', 's2', 's3'] };
+
+    expect(countFor(collection, filteredSources, notes)).toBe(1);
+    expect(countForCsl(collection, rows, notes)).toBe(3);
+    expect(resolveCslItems(collection, rows, notes).map((item) => item.id)).toEqual([
+      's1',
+      's2',
+      's3',
+    ]);
+  });
+
+  it('includes a selected id the current filter hides', () => {
+    const selection = { kind: 'selection' as const, ids: ['s2', 's3'] };
+
+    expect(countFor(selection, filteredSources, notes)).toBe(0);
+    expect(countForCsl(selection, rows, notes)).toBe(2);
+  });
+
+  it('keeps the count and the built document equal for every scope', () => {
+    const scopes: ExportScope[] = [
+      { kind: 'library' },
+      { kind: 'selection', ids: ['s2', 's3'] },
+      { kind: 'collection', ids: ['s1', 's4'] },
+      { kind: 'cited', noteIds: ['n1', 'n2'] },
+    ];
+
+    for (const scope of scopes) {
+      expect(buildExportFromCsl(scope, rows, notes, 'bibtex').count).toBe(
+        countForCsl(scope, rows, notes),
+      );
+    }
+  });
+
+  it('preserves the full stored record and the stored cite key', () => {
+    const item = cslRowToExportItem(rows[0]!);
+    // `abstract` is outside the minimal CslItem subset but still stored.
+    const raw = item as unknown as Record<string, unknown>;
+
+    expect(item).toMatchObject({
+      id: 's1',
+      'citation-key': 'okafor2024sparse',
+      type: 'article-journal',
+      title: 'Sparse Routing in Transformer Language Models',
+      'container-title': 'Transactions on Testing',
+      volume: '7',
+      issue: '2',
+      page: '12-18',
+      publisher: 'ACM',
+      DOI: '10.1000/xyz123',
+      URL: 'https://example.test/sparse-routing',
+    });
+    expect(raw.abstract).toBe('A stored abstract that the list row never carries.');
+  });
+
+  it('renders DOI, pages, volume and publisher into BibTeX', () => {
+    const built = buildExportFromCsl({ kind: 'selection', ids: ['s1'] }, rows, notes, 'bibtex');
+
+    expect(built.text).toContain('@article{okafor2024sparse,');
+    expect(built.text).toContain('volume = {7},');
+    expect(built.text).toContain('number = {2},');
+    expect(built.text).toContain('pages = {12--18},');
+    expect(built.text).toContain('publisher = {ACM},');
+    expect(built.text).toContain('doi = {10.1000/xyz123},');
+    expect(built.text).toContain('url = {https://example.test/sparse-routing},');
+  });
+
+  it('exports a null-record row under its stored key instead of dropping it', () => {
+    const empty = [cslRow('s9', 'anon2099untitled', {})];
+    const item = cslRowToExportItem(empty[0]!);
+
+    expect(item).toMatchObject({
+      id: 's9',
+      'citation-key': 'anon2099untitled',
+      type: 'other',
+    });
+    expect(buildExportFromCsl({ kind: 'library' }, empty, notes, 'bibtex').count).toBe(1);
   });
 });
 

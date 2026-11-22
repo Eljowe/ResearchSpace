@@ -5,14 +5,16 @@
 //! authoritative `csl_json` for every row. Tag and collection filters compose:
 //! tags are matched through `json_each`, collections through `collection_items`.
 //!
-//! Reading status only ever moves forward. `source_reading_status_set` ranks
-//! `unread < skimming < read` and ignores a request that would downgrade, which
-//! mirrors `src/lib/readingStatus.ts` and UX section 14.
+//! Reading status ranks `unread < skimming < read`. Automatic reports only ever
+//! move forward and a lower request is ignored, which mirrors
+//! `src/lib/readingStatus.ts` and UX section 14. The user's explicit choice is
+//! passed as `manual` and writes the requested status in either direction.
 
 use rusqlite::{named_params, Connection, OptionalExtension};
 use serde::Serialize;
 use thiserror::Error;
 
+use super::projects::{self, ProjectError};
 use super::DbError;
 
 /// The three reading states in UX section 14. `Serialize` yields their wire
@@ -121,6 +123,19 @@ pub struct SourceListRow {
     pub tags: Vec<String>,
     pub metadata_incomplete: bool,
     pub added_at: String,
+}
+
+/// The CSL record of one live source, as the exporters consume it; mirrors
+/// `cslSourceRowSchema` in `src/services/contracts.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CslSourceRow {
+    pub source_id: String,
+    pub cite_key: String,
+    /// The stored `csl_json`, verbatim. A row whose record is `null` (the
+    /// canonical column is NOT NULL and JSON-valid) yields an empty object so an
+    /// exporter can still key it without failing the whole export.
+    pub csl: serde_json::Value,
 }
 
 struct RawSourceListRow {
@@ -247,6 +262,63 @@ pub fn list_sources(
         .collect()
 }
 
+/// Live sources with the CSL record and cite key the exporters need.
+///
+/// Without `project_id` every live source is returned; with one, only that
+/// project's members (the same `project_sources` EXISTS scope as
+/// [`list_sources`]). An unknown project id is [`ProjectError::NotFound`], not
+/// an empty list, because an export scoped to a project that does not exist is
+/// a caller mistake rather than a legitimate empty result.
+pub fn list_csl_sources(
+    connection: &Connection,
+    project_id: Option<&str>,
+) -> Result<Vec<CslSourceRow>, ProjectError> {
+    if let Some(project_id) = project_id {
+        projects::ensure_project_exists(connection, project_id)?;
+    }
+
+    let mut statement = connection.prepare(
+        "SELECT s.id, s.cite_key, s.csl_json
+           FROM sources s
+          WHERE s.deleted_at IS NULL
+            AND (
+              :project_id IS NULL OR EXISTS (
+                SELECT 1 FROM project_sources ps
+                 WHERE ps.project_id = :project_id AND ps.source_id = s.id
+              )
+            )
+          ORDER BY s.added_at, s.id",
+    )?;
+    let rows = statement
+        .query_map(named_params! { ":project_id": project_id }, |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    rows.into_iter()
+        .map(|(source_id, cite_key, csl_json)| {
+            let csl = serde_json::from_str::<serde_json::Value>(&csl_json).map_err(|error| {
+                ProjectError::Db(DbError::Config(format!(
+                    "the stored CSL for {source_id} could not be parsed: {error}"
+                )))
+            })?;
+            let csl = match csl {
+                serde_json::Value::Null => serde_json::Value::Object(serde_json::Map::new()),
+                other => other,
+            };
+            Ok(CslSourceRow {
+                source_id,
+                cite_key,
+                csl,
+            })
+        })
+        .collect()
+}
+
 /// Failures from a reading-status write. A missing or deleted id is `NotFound`.
 #[derive(Debug, Error)]
 pub enum SourceStatusError {
@@ -272,16 +344,18 @@ pub struct SourceReadingStatusRow {
     pub updated_at: String,
 }
 
-/// Sets the reading status, never downgrading.
+/// Sets the reading status, never downgrading an automatic report.
 ///
-/// A request ranked at or below the current status leaves the row untouched and
-/// returns the stored status, so a late auto-upgrade can never undo a manual
-/// `read`. Only a genuinely higher status writes `reading_status` and
-/// `updated_at`.
+/// `manual` marks the user's explicit choice: it writes `requested` in either
+/// direction, including `read -> unread`. Without it, a request ranked at or
+/// below the current status leaves the row untouched and returns the stored
+/// status, so a late auto-upgrade can never undo a manual `read`. Only a write
+/// updates `reading_status` and `updated_at`.
 pub fn set_reading_status(
     connection: &Connection,
     source_id: &str,
     requested: ReadingStatus,
+    manual: bool,
 ) -> Result<SourceReadingStatusRow, SourceStatusError> {
     let transaction = connection.unchecked_transaction()?;
 
@@ -305,7 +379,7 @@ pub fn set_reading_status(
         )))
     })?;
 
-    let effective = if requested.rank() > current_status.rank() {
+    let effective = if manual || requested.rank() > current_status.rank() {
         let timestamp: String =
             transaction.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |row| {
                 row.get(0)
@@ -731,7 +805,7 @@ mod tests {
     }
 
     #[test]
-    fn reading_status_upgrades_and_never_downgrades() {
+    fn reading_status_upgrades_automatically_and_a_manual_choice_can_downgrade() {
         let (_temp, db) = open("sources-status");
         insert_source(
             &db,
@@ -743,22 +817,24 @@ mod tests {
             &[],
         );
 
-        let set = |status: ReadingStatus| {
-            db.with_connection(|connection| Ok(set_reading_status(connection, "src-1", status)))
-                .expect("the connection should be available")
+        let set = |status: ReadingStatus, manual: bool| {
+            db.with_connection(|connection| {
+                Ok(set_reading_status(connection, "src-1", status, manual))
+            })
+            .expect("the connection should be available")
         };
 
-        let skimming = set(ReadingStatus::Skimming).expect("the upgrade should succeed");
+        let skimming = set(ReadingStatus::Skimming, false).expect("the upgrade should succeed");
         assert_eq!(skimming.reading_status, ReadingStatus::Skimming);
 
-        let read = set(ReadingStatus::Read).expect("the upgrade should succeed");
+        let read = set(ReadingStatus::Read, false).expect("the upgrade should succeed");
         assert_eq!(read.reading_status, ReadingStatus::Read);
 
-        let downgraded = set(ReadingStatus::Unread).expect("the no-op should succeed");
+        let downgraded = set(ReadingStatus::Unread, false).expect("the no-op should succeed");
         assert_eq!(downgraded.reading_status, ReadingStatus::Read);
         assert_eq!(
             downgraded.updated_at, read.updated_at,
-            "a downgrade must not write"
+            "an automatic downgrade must not write"
         );
 
         let stored: String = db
@@ -771,6 +847,20 @@ mod tests {
             })
             .expect("the row should be readable");
         assert_eq!(stored, "read");
+
+        let manual = set(ReadingStatus::Unread, true).expect("the manual downgrade should write");
+        assert_eq!(manual.reading_status, ReadingStatus::Unread);
+
+        let stored: String = db
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT reading_status FROM sources WHERE id = ?1",
+                    params!["src-1"],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("the row should be readable");
+        assert_eq!(stored, "unread", "the user's choice is stored exactly");
     }
 
     #[test]
@@ -783,6 +873,7 @@ mod tests {
                     connection,
                     "missing",
                     ReadingStatus::Read,
+                    false,
                 ))
             })
             .expect("the connection should be available");
@@ -808,9 +899,126 @@ mod tests {
 
         let deleted = db
             .with_connection(|connection| {
-                Ok(set_reading_status(connection, "src-1", ReadingStatus::Read))
+                Ok(set_reading_status(
+                    connection,
+                    "src-1",
+                    ReadingStatus::Read,
+                    false,
+                ))
             })
             .expect("the connection should be available");
         assert!(matches!(deleted, Err(SourceStatusError::NotFound(_))));
+    }
+
+    fn insert_csl_source(db: &Db, id: &str, cite_key: &str, csl_json: &str, added_at: &str) {
+        db.with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO sources (id, csl_json, cite_key, title, added_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                params![id, csl_json, cite_key, format!("Title {id}"), added_at],
+            )?;
+            Ok(())
+        })
+        .expect("the CSL source row should insert");
+    }
+
+    fn csl_rows(db: &Db, project: Option<&str>) -> Vec<CslSourceRow> {
+        db.with_connection(|connection| Ok(list_csl_sources(connection, project)))
+            .expect("the connection should be available")
+            .expect("the CSL list should query")
+    }
+
+    #[test]
+    fn csl_rows_return_every_live_record_verbatim_and_null_as_an_empty_object() {
+        let (_temp, db) = open("sources-csl-rows");
+        let first = r#"{"type":"article-journal","title":"One","author":[{"family":"Doe","given":"Jane"}],"DOI":"10.1000/one"}"#;
+        let second = r#"{"type":"book","title":"Two","publisher":"Press"}"#;
+        insert_csl_source(&db, "src-1", "doe2020", first, "2026-01-01T00:00:00.000Z");
+        insert_csl_source(&db, "src-2", "roe2021", second, "2026-01-02T00:00:00.000Z");
+        insert_csl_source(&db, "src-3", "nullcsl", "null", "2026-01-03T00:00:00.000Z");
+
+        let rows = csl_rows(&db, None);
+
+        assert_eq!(rows.len(), 3);
+        let one = rows
+            .iter()
+            .find(|row| row.source_id == "src-1")
+            .expect("the first record should be listed");
+        assert_eq!(one.cite_key, "doe2020");
+        assert_eq!(
+            one.csl,
+            serde_json::from_str::<serde_json::Value>(first).expect("the fixture is valid JSON")
+        );
+
+        let two = rows
+            .iter()
+            .find(|row| row.source_id == "src-2")
+            .expect("the second record should be listed");
+        assert_eq!(two.cite_key, "roe2021");
+        assert_eq!(
+            two.csl,
+            serde_json::from_str::<serde_json::Value>(second).expect("the fixture is valid JSON")
+        );
+
+        let null_row = rows
+            .iter()
+            .find(|row| row.source_id == "src-3")
+            .expect("the null record should be listed");
+        assert_eq!(
+            null_row.csl,
+            serde_json::json!({}),
+            "a null canonical record is returned as an empty object"
+        );
+    }
+
+    #[test]
+    fn csl_rows_are_scoped_to_a_project_and_hide_deleted_sources() {
+        let (_temp, db) = open("sources-csl-project");
+        let csl = r#"{"type":"article-journal","title":"Paper"}"#;
+        insert_csl_source(&db, "src-1", "one2020", csl, "2026-01-01T00:00:00.000Z");
+        insert_csl_source(&db, "src-2", "two2021", csl, "2026-01-02T00:00:00.000Z");
+        insert_csl_source(&db, "src-3", "three2022", csl, "2026-01-03T00:00:00.000Z");
+        db.with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO projects (id, name) VALUES ('prj-1', 'Thesis')",
+                [],
+            )?;
+            connection.execute(
+                "INSERT INTO project_sources (project_id, source_id) VALUES ('prj-1', 'src-1')",
+                [],
+            )?;
+            connection.execute(
+                "INSERT INTO project_sources (project_id, source_id) VALUES ('prj-1', 'src-2')",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("the project should be seeded");
+
+        let scoped: Vec<String> = csl_rows(&db, Some("prj-1"))
+            .into_iter()
+            .map(|row| row.source_id)
+            .collect();
+        assert_eq!(scoped, vec!["src-1", "src-2"]);
+
+        let unknown = db
+            .with_connection(|connection| Ok(list_csl_sources(connection, Some("missing"))))
+            .expect("the connection should be available")
+            .expect_err("an unknown project must not read as an empty scope");
+        assert!(matches!(unknown, ProjectError::NotFound(ref id) if id == "missing"));
+
+        db.with_connection(|connection| {
+            connection.execute(
+                "UPDATE sources SET deleted_at = '2026-02-01T00:00:00.000Z' WHERE id = 'src-1'",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("the soft delete should succeed");
+        let after_delete: Vec<String> = csl_rows(&db, Some("prj-1"))
+            .into_iter()
+            .map(|row| row.source_id)
+            .collect();
+        assert_eq!(after_delete, vec!["src-2"]);
     }
 }

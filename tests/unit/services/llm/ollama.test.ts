@@ -154,4 +154,10 @@ describe('createOllamaProvider', () => {
     expect(provider.promptBudget).toEqual({ sectionCharBudget: 2000, maxOutputTokens: 2500 });
     expect(provider.promptBudget).toBe(OLLAMA_PROMPT_BUDGET);
   });
+
+  it('selects the local prompt profile', () => {
+    const { port } = scriptedPort(okOutcome());
+
+    expect(createOllamaProvider({ model: 'qwen3:4b', port }).promptProfile).toBe('local');
+  });
 });

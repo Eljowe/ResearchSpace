@@ -132,6 +132,15 @@ export function providerChipLabel(resolution: BriefProviderResolution | null): s
   return resolution.reason;
 }
 
+/**
+ * True only for a missing or unusable key: the one provider failure the reader
+ * may offer an explicit switch to the local model for. Any other code is a
+ * configuration or validation problem that a provider switch would hide.
+ */
+export function canUseLocalFallback(code: string | undefined): boolean {
+  return code === 'E_LLM_AUTH';
+}
+
 export interface BriefProvenance {
   /** Who produced the shown brief; the configured provider when none is shown. */
   label: string;

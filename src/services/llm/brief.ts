@@ -12,8 +12,13 @@
  *
  * Only the `LlmProvider` interface is used here, so any provider (mock today,
  * Anthropic/OpenAI/Google later) plugs in unchanged.
+ *
+ * A provider with `promptProfile: 'local'` gets the numbered-sentence prompt:
+ * the model answers with `cites` (sentence numbers) instead of quote text, and
+ * every answer is rewritten through `resolveCitedQuotes` before validation.
  */
 
+import { resolveCitedQuotes, type LocalSentenceIndex } from '../../lib/brief/citations';
 import type { Brief } from '../../lib/brief/schema';
 import {
   validateBriefCandidate,
@@ -21,7 +26,12 @@ import {
   type Result,
 } from '../../lib/brief/validate';
 import type { CompletionRequest, LlmProvider, TokenUsage } from './provider';
-import { buildBriefPrompt, type BriefPromptSection, type BriefPromptSource } from './prompts';
+import {
+  buildBriefPrompt,
+  type BriefPromptProfile,
+  type BriefPromptSection,
+  type BriefPromptSource,
+} from './prompts';
 
 /**
  * Output budget for one brief. A multi-section brief runs roughly 150-250
@@ -35,6 +45,10 @@ export const DEFAULT_MAX_OUTPUT_TOKENS = 12_000;
 export const BRIEF_SYSTEM_PROMPT =
   'You summarise research papers. You return STRICT JSON only, and every claim ' +
   'you make carries verbatim quotes copied from the supplied section text.';
+
+export const LOCAL_BRIEF_SYSTEM_PROMPT =
+  'You summarise research papers. You return STRICT JSON only, and every claim cites the ' +
+  'numbers of the sentences that support it; the application copies them verbatim.';
 
 export interface BriefUsage {
   inputTokens: number;
@@ -73,6 +87,8 @@ export interface GenerateBriefResult {
   brief: Brief;
   usage: BriefUsage;
   attempts: number;
+  /** Prompt version of the template that produced this brief. */
+  promptVersion: string;
 }
 
 function addUsage(total: BriefUsage | undefined, next: TokenUsage | undefined): BriefUsage {
@@ -98,22 +114,57 @@ export function buildBriefRetryTurn(issues: readonly BriefValidationError[]): st
   ].join('\n');
 }
 
+/**
+ * The local retry turn. It names the same issues but asks for sentence numbers
+ * again, so a small model is not nudged back into writing quote text.
+ */
+export function buildLocalBriefRetryTurn(issues: readonly BriefValidationError[]): string {
+  const lines = issues.map((issue, index) => `${index + 1}. ${issue.line}`);
+  return [
+    'Your previous output failed validation:',
+    ...lines,
+    '',
+    'Return the complete corrected JSON only. For every claim, cites must list 1-3 ' +
+      'sentence numbers shown in that section; do not write quote text. Drop a claim ' +
+      'that has no supporting sentence.',
+  ].join('\n');
+}
+
+/**
+ * Rewrite a local answer so each claim's `cites` becomes `quotes` before
+ * validation. Text that is not JSON is returned untouched so validation reports
+ * the original problem.
+ */
+function withCitedQuotes(text: string, index: readonly LocalSentenceIndex[]): string {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return JSON.stringify(resolveCitedQuotes(parsed, index));
+  } catch {
+    return text;
+  }
+}
+
 export async function generateBrief(
   provider: LlmProvider,
   options: GenerateBriefOptions,
 ): Promise<Result<GenerateBriefResult, BriefGenerationError>> {
-  const { prompt } = buildBriefPrompt({
+  const profile: BriefPromptProfile = provider.promptProfile === 'local' ? 'local' : 'standard';
+  const isLocal = profile === 'local';
+  const build = buildBriefPrompt({
     source: options.source,
     sections: options.sections,
+    profile,
     ...(provider.promptBudget === undefined
       ? {}
       : { sectionCharBudget: provider.promptBudget.sectionCharBudget }),
   });
+  const { prompt, promptVersion } = build;
+  const localIndex = build.localIndex ?? [];
   const sectionIds = options.sections.map((section) => section.id);
 
   const request: CompletionRequest = {
     model: options.model ?? provider.id,
-    system: BRIEF_SYSTEM_PROMPT,
+    system: isLocal ? LOCAL_BRIEF_SYSTEM_PROMPT : BRIEF_SYSTEM_PROMPT,
     user: prompt,
     // A caller's budget wins; a local model's smaller output budget is the
     // fallback before the shared default.
@@ -127,12 +178,13 @@ export async function generateBrief(
 
   const first = await provider.complete(request);
   const firstUsage = addUsage(undefined, first.usage);
-  const firstCheck = validateBriefCandidate(first.text, { sectionIds });
+  const firstText = isLocal ? withCitedQuotes(first.text, localIndex) : first.text;
+  const firstCheck = validateBriefCandidate(firstText, { sectionIds });
 
   if (firstCheck.ok) {
     return {
       ok: true,
-      value: { brief: firstCheck.value, usage: firstUsage, attempts: 1 },
+      value: { brief: firstCheck.value, usage: firstUsage, attempts: 1, promptVersion },
     };
   }
 
@@ -152,15 +204,19 @@ export async function generateBrief(
     };
   }
 
+  const retryTurn = isLocal
+    ? buildLocalBriefRetryTurn(firstCheck.error)
+    : buildBriefRetryTurn(firstCheck.error);
   const retry = await provider.complete({
     ...request,
-    user: `${request.user}\n\n${buildBriefRetryTurn(firstCheck.error)}`,
+    user: `${request.user}\n\n${retryTurn}`,
   });
   const usage = addUsage(firstUsage, retry.usage);
-  const retryCheck = validateBriefCandidate(retry.text, { sectionIds });
+  const retryText = isLocal ? withCitedQuotes(retry.text, localIndex) : retry.text;
+  const retryCheck = validateBriefCandidate(retryText, { sectionIds });
 
   if (retryCheck.ok) {
-    return { ok: true, value: { brief: retryCheck.value, usage, attempts: 2 } };
+    return { ok: true, value: { brief: retryCheck.value, usage, attempts: 2, promptVersion } };
   }
 
   return {

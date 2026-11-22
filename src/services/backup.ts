@@ -12,6 +12,8 @@
 
 import {
   backupCreatePayloadSchema,
+  backupListInPayloadSchema,
+  backupRestoreFromPayloadSchema,
   backupRestorePayloadSchema,
   IpcError,
   type BackupInfo,
@@ -26,7 +28,7 @@ export const BACKUP_NEEDS_DESKTOP_MESSAGE =
 /** A backup call attempted in browser mode. */
 export class BackupNeedsDesktopError extends IpcError {
   constructor() {
-    super({ code: 'E_NOT_FOUND', message: BACKUP_NEEDS_DESKTOP_MESSAGE });
+    super({ code: 'E_VALIDATION', message: BACKUP_NEEDS_DESKTOP_MESSAGE });
     this.name = 'BackupNeedsDesktopError';
   }
 }
@@ -79,4 +81,44 @@ export async function restoreBackup(path: string): Promise<RestoreResult> {
 export async function listBackups(): Promise<BackupInfo[]> {
   if (!isTauriRuntime()) throw new BackupNeedsDesktopError();
   return invoke<BackupInfo[]>('backup_list');
+}
+
+/**
+ * Lists the backup folders directly inside a folder the user chose.
+ *
+ * Unlike `listBackups`, this folder must exist; the error names what is wrong
+ * so Settings can show it next to the field. At most 200 entries come back.
+ *
+ * @throws {BackupNeedsDesktopError} in browser mode.
+ * @throws {IpcError} with `E_VALIDATION` for a relative or empty path.
+ */
+export async function listBackupsIn(folder: string): Promise<BackupInfo[]> {
+  if (!isTauriRuntime()) throw new BackupNeedsDesktopError();
+
+  const parsed = backupListInPayloadSchema.safeParse({ folder });
+  if (!parsed.success) {
+    throw validationError('Choose the absolute folder that holds the backups.');
+  }
+
+  return invoke<BackupInfo[]>('backup_list_in', parsed.data);
+}
+
+/**
+ * Restores the backup folder `name` directly inside `folder`.
+ *
+ * The swap and the safety copy are the same as `restoreBackup`; only the
+ * location comes from the user's chosen folder.
+ *
+ * @throws {BackupNeedsDesktopError} in browser mode.
+ * @throws {IpcError} with `E_VALIDATION` for a bad path or name.
+ */
+export async function restoreBackupFrom(folder: string, name: string): Promise<RestoreResult> {
+  if (!isTauriRuntime()) throw new BackupNeedsDesktopError();
+
+  const parsed = backupRestoreFromPayloadSchema.safeParse({ folder, name });
+  if (!parsed.success) {
+    throw validationError('Choose the backup folder and one backup inside it.');
+  }
+
+  return invoke<RestoreResult>('backup_restore_from', parsed.data);
 }

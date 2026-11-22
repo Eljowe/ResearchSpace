@@ -6,6 +6,9 @@ import {
   searchAllPayloadSchema,
   searchHitSchema,
   searchResultSchema,
+  sourceBodySetPayloadSchema,
+  sourceBodySetResultSchema,
+  sourcesBackfillResultSchema,
 } from '../../src/services/contracts';
 import { searchAll, searchInBrowser } from '../../src/services/search';
 
@@ -13,6 +16,32 @@ describe('search contracts', () => {
   it('registers the command and its result schema', () => {
     expect(commandResultSchemas).toHaveProperty('search_all');
     expect(searchResultSchema.parse({ results: [] })).toEqual({ results: [] });
+  });
+
+  it('registers the body-index and backfill contracts', () => {
+    expect(commandResultSchemas).toHaveProperty('source_fts_body_set');
+    expect(commandResultSchemas).toHaveProperty('sources_fts_backfill');
+
+    expect(sourceBodySetPayloadSchema.parse({ sourceId: 'src-1', text: '' })).toEqual({
+      sourceId: 'src-1',
+      text: '',
+    });
+    expect(sourceBodySetPayloadSchema.safeParse({ sourceId: '  ', text: 'x' }).success).toBe(false);
+    expect(sourceBodySetPayloadSchema.safeParse({ sourceId: 'src-1', text: 1 }).success).toBe(
+      false,
+    );
+
+    expect(sourceBodySetResultSchema.parse({ bytes: 0 })).toEqual({ bytes: 0 });
+    expect(sourceBodySetResultSchema.safeParse({ bytes: -1 }).success).toBe(false);
+
+    expect(sourcesBackfillResultSchema.parse({ updated: 2, skipped: 1, failed: 0 })).toEqual({
+      updated: 2,
+      skipped: 1,
+      failed: 0,
+    });
+    expect(
+      sourcesBackfillResultSchema.safeParse({ updated: 0, skipped: 0, failed: -1 }).success,
+    ).toBe(false);
   });
 
   it('parses the query payload and clamps nothing silently', () => {
@@ -56,18 +85,21 @@ describe('search contracts', () => {
           score: -0.5,
         },
       ],
+      hasIndexedBody: true,
     });
     expect(parsed.results).toHaveLength(1);
+    expect(parsed.hasIndexedBody).toBe(true);
   });
 });
 
 describe('browser search fallback', () => {
   it('scans titles, bodies, and tags case-insensitively', async () => {
-    const hits = await searchAll('ATTENTION');
-    const ids = hits.map((hit) => hit.id);
+    const response = await searchAll('ATTENTION');
+    const ids = response.hits.map((hit) => hit.id);
 
     expect(ids).toContain('src-002');
     expect(ids).toContain('note-002');
+    expect(response.hasIndexedBody).toBeUndefined();
   });
 
   it('marks the matched term in every snippet', () => {
@@ -78,16 +110,16 @@ describe('browser search fallback', () => {
   });
 
   it('returns nothing for an empty or exotic query without throwing', async () => {
-    expect(await searchAll('')).toEqual([]);
-    expect(await searchAll('   ')).toEqual([]);
-    expect(await searchAll('(')).toEqual([]);
-    expect(Array.isArray(await searchAll('AND OR NOT'))).toBe(true);
+    expect((await searchAll('')).hits).toEqual([]);
+    expect((await searchAll('   ')).hits).toEqual([]);
+    expect((await searchAll('(')).hits).toEqual([]);
+    expect(Array.isArray((await searchAll('AND OR NOT')).hits)).toBe(true);
     expect(() => searchInBrowser({ query: '"unterminated' })).not.toThrow();
   });
 
   it('honours the limit', async () => {
-    const hits = await searchAll('e', 1);
-    expect(hits).toHaveLength(1);
+    const response = await searchAll('e', 1);
+    expect(response.hits).toHaveLength(1);
   });
 });
 

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import promptSource from '../../../../prompts/brief.v3.md?raw';
 import {
+  LOCAL_PROMPT_VERSION,
   PROMPT_VERSION,
   SECTION_CHAR_BUDGET,
   TRUNCATION_MARKER,
   buildBriefPrompt,
+  promptVersionForProfile,
 } from '../../../../src/services/llm/prompts';
 
 const source = {
@@ -129,5 +131,73 @@ describe('buildBriefPrompt', () => {
   it('keeps the prompt file ASCII-only', () => {
     // CI check for the prompt contract: no smart quotes or em dashes.
     expect(promptSource).toMatch(/^[\x00-\x7F]*$/);
+  });
+});
+
+describe('buildBriefPrompt local profile', () => {
+  const localSections = [
+    {
+      id: 's1',
+      charStart: 0,
+      charEnd: 66,
+      text: 'We introduce a routing policy. It sends each token to two experts.',
+    },
+  ];
+
+  it('renders numbered sentences and returns brief-local@1', () => {
+    const build = buildBriefPrompt({ source, sections: localSections, profile: 'local' });
+
+    expect(build.promptVersion).toBe('brief-local@1');
+    expect(build.promptVersion).toBe(LOCAL_PROMPT_VERSION);
+    expect(build.prompt).toContain(
+      '## id: s1\n0-66\n[1] We introduce a routing policy.\n[2] It sends each token to two experts.',
+    );
+    expect(build.prompt).toContain('"cites": [2, 5]');
+    expect(build.localIndex?.[0]?.sentences).toEqual([
+      'We introduce a routing policy.',
+      'It sends each token to two experts.',
+    ]);
+  });
+
+  it('numbers the kept head and tail around the truncation line', () => {
+    const text = Array.from(
+      { length: 20 },
+      (_, index) => `Sentence number ${index + 1} has several words in it.`,
+    ).join(' ');
+    const build = buildBriefPrompt({
+      source,
+      sections: [{ id: 's-long', charStart: 0, charEnd: text.length, text }],
+      sectionCharBudget: 200,
+      profile: 'local',
+    });
+
+    expect(build.truncatedSectionIds).toEqual(['s-long']);
+    expect(build.prompt).toContain('\n[truncated]\n');
+    const entry = build.localIndex?.[0];
+    expect(entry).toBeDefined();
+    if (entry === undefined) return;
+    expect(entry.truncated).toBe(true);
+    expect(entry.headSentenceCount).toBeGreaterThan(0);
+    expect(entry.headSentenceCount).toBeLessThan(entry.sentences.length);
+    entry.sentences.forEach((sentence, position) => {
+      expect(build.prompt).toContain(`[${position + 1}] ${sentence}`);
+    });
+    expect(build.prompt).not.toContain(`[${entry.sentences.length + 1}] `);
+  });
+
+  it('leaves the standard profile unchanged', () => {
+    const standard = buildBriefPrompt({ source, sections });
+    const explicit = buildBriefPrompt({ source, sections, profile: 'standard' });
+
+    expect(explicit.prompt).toBe(standard.prompt);
+    expect(explicit.promptVersion).toBe(PROMPT_VERSION);
+    expect(explicit.localIndex).toBeUndefined();
+    expect(standard.prompt).not.toContain('[1] ');
+  });
+
+  it('maps a profile to its stored prompt version', () => {
+    expect(promptVersionForProfile(undefined)).toBe(PROMPT_VERSION);
+    expect(promptVersionForProfile('standard')).toBe(PROMPT_VERSION);
+    expect(promptVersionForProfile('local')).toBe(LOCAL_PROMPT_VERSION);
   });
 });

@@ -10,6 +10,9 @@
 //! them base64-encoded (the renderer parses every IPC response as JSON, so a raw
 //! byte array would not survive `invoke`). Its payload and result are mirrored
 //! by `sourcePdfReadPayloadSchema` and `sourcePdfReadResultSchema`.
+//!
+//! `source_delete` soft-deletes one paper: the row keeps `deleted_at`, while the
+//! `sources/<id>/` tree and every dependent row stay for `maintenance.purge`.
 
 use rusqlite::{named_params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -17,7 +20,7 @@ use serde_json::{json, Value};
 use tauri::{Manager, State};
 
 use crate::commands::import::MAX_PDF_BYTES;
-use crate::db::sources::{self, SourceMetadataError, SourceMetadataRow};
+use crate::db::sources::{self, SourceDeleteError, SourceMetadataError, SourceMetadataRow};
 use crate::db::sources_list::{
     self, ReadingStatus, SortOrder, SourceListRow, SourceReadingStatusRow, SourceSort,
     SourceStatusError,
@@ -69,6 +72,14 @@ pub struct SourcesListResult {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SourceReadingStatusResult {
     pub source: SourceReadingStatusRow,
+}
+
+/// `source_delete` result; mirrors `sourceDeleteResultSchema` in
+/// `src/services/contracts.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceDeleteResult {
+    pub source_id: String,
 }
 
 fn database_error(error: DbError) -> CommandError {
@@ -146,35 +157,89 @@ pub fn sources_list(
     Ok(SourcesListResult { rows })
 }
 
-/// Sets one source's reading status. The database layer never downgrades:
-/// a lower request returns the stored status unchanged.
+/// Parses the wire value for `source_reading_status_set`. Unknown values are a
+/// validation error and never reach the database.
+fn parse_reading_status(value: &str) -> Result<ReadingStatus, CommandError> {
+    ReadingStatus::parse(value.trim()).ok_or_else(|| {
+        invalid_field(
+            "status",
+            "The reading status must be unread, skimming, or read.",
+        )
+    })
+}
+
+/// Sets one source's reading status.
+///
+/// Automatic reports (`manual` absent or `false`) never downgrade: a lower
+/// request returns the stored status unchanged. `manual: true` is the user's
+/// explicit choice and writes the requested status in either direction.
 #[tauri::command]
 pub fn source_reading_status_set(
     db: State<'_, Db>,
     source_id: String,
     status: String,
+    manual: Option<bool>,
 ) -> Result<SourceReadingStatusResult, CommandError> {
-    if source_id.trim().is_empty() {
+    let source = set_reading_status_into(db.inner(), &source_id, &status, manual.unwrap_or(false))?;
+
+    Ok(SourceReadingStatusResult { source })
+}
+
+/// Validates the id and status, then applies the monotonic or manual write.
+pub(crate) fn set_reading_status_into(
+    db: &Db,
+    source_id: &str,
+    status: &str,
+    manual: bool,
+) -> Result<SourceReadingStatusRow, CommandError> {
+    let source_id = source_id.trim();
+    if source_id.is_empty() {
         return Err(invalid_field("sourceId", "A source id is required."));
     }
 
-    let status = ReadingStatus::parse(status.trim()).ok_or_else(|| {
+    let status = parse_reading_status(status)?;
+
+    db.with_connection(|connection| {
+        Ok(sources_list::set_reading_status(
+            connection, source_id, status, manual,
+        ))
+    })
+    .map_err(database_error)?
+    .map_err(CommandError::from)
+}
+
+/// Soft-deletes one paper; its files stay on disk for `maintenance.purge`.
+#[tauri::command]
+pub fn source_delete(
+    db: State<'_, Db>,
+    source_id: String,
+) -> Result<SourceDeleteResult, CommandError> {
+    delete_source_into(db.inner(), &source_id)
+}
+
+/// Validates the id with the store path guard, then soft-deletes the row.
+///
+/// The id is checked before any database access; a source that is unknown or
+/// already deleted is `E_NOT_FOUND`. Nothing under `sources/<id>/` is removed.
+pub(crate) fn delete_source_into(
+    db: &Db,
+    source_id: &str,
+) -> Result<SourceDeleteResult, CommandError> {
+    let source_id = source_id.trim();
+    paths::validate_segment(source_id, "source id").map_err(|error| {
         invalid_field(
-            "status",
-            "The reading status must be unread, skimming, or read.",
+            "sourceId",
+            &format!("That source id is not valid: {error}."),
         )
     })?;
 
-    let source = db
-        .with_connection(|connection| {
-            Ok(sources_list::set_reading_status(
-                connection, &source_id, status,
-            ))
-        })
+    db.with_connection(|connection| Ok(sources::soft_delete_source(connection, source_id)))
         .map_err(database_error)?
         .map_err(CommandError::from)?;
 
-    Ok(SourceReadingStatusResult { source })
+    Ok(SourceDeleteResult {
+        source_id: source_id.to_string(),
+    })
 }
 
 /// `source_pdf_read` result. Mirrors `sourcePdfReadResultSchema` in
@@ -321,6 +386,20 @@ fn base64_encode(bytes: &[u8]) -> String {
         }
     }
     encoded
+}
+
+impl From<SourceDeleteError> for CommandError {
+    fn from(error: SourceDeleteError) -> Self {
+        match error {
+            SourceDeleteError::NotFound(id) => {
+                CommandError::not_found(format!("No live source with id {id}."))
+            }
+            SourceDeleteError::Db(source) => {
+                CommandError::internal("The library database could not delete the paper.")
+                    .with_details(json!({ "reason": source.to_string() }))
+            }
+        }
+    }
 }
 
 impl From<SourceStatusError> for CommandError {
@@ -543,5 +622,228 @@ trailer\n<< /Root 1 0 R >>\n%%EOF\n";
             "unexpected message: {}",
             error.message
         );
+    }
+
+    fn listed(env: &PdfEnv, project: Option<&str>) -> Vec<String> {
+        env.db
+            .with_connection(|connection| {
+                sources_list::list_sources(
+                    connection,
+                    SourceSort::Added,
+                    SortOrder::Asc,
+                    None,
+                    None,
+                    None,
+                    project,
+                )
+            })
+            .expect("the list query should run")
+            .into_iter()
+            .map(|row| row.id)
+            .collect()
+    }
+
+    fn searched(env: &PdfEnv, query: &str) -> Vec<String> {
+        env.db
+            .with_connection(|connection| {
+                crate::db::search::search_all(connection, query, 10, None)
+            })
+            .expect("the search should run")
+            .into_iter()
+            .map(|hit| hit.id)
+            .collect()
+    }
+
+    #[test]
+    fn deleting_a_paper_removes_it_from_the_list_search_and_project_members() {
+        let env = PdfEnv::new("source-delete-hides");
+        let (source_id, _) = env.import();
+
+        env.db
+            .with_connection(|connection| -> Result<(), DbError> {
+                crate::db::search::set_source_body(
+                    connection,
+                    &source_id,
+                    "quantum routing apparatus",
+                )?;
+                connection.execute(
+                    "INSERT INTO projects (id, name) VALUES ('prj-1', 'Thesis')",
+                    [],
+                )?;
+                connection.execute(
+                    "INSERT INTO project_sources (project_id, source_id) VALUES ('prj-1', ?1)",
+                    [&source_id],
+                )?;
+                Ok(())
+            })
+            .expect("the search body and project should be seeded");
+
+        assert_eq!(listed(&env, None), vec![source_id.clone()]);
+        assert_eq!(searched(&env, "quantum"), vec![source_id.clone()]);
+        assert_eq!(listed(&env, Some("prj-1")), vec![source_id.clone()]);
+
+        delete_source_into(&env.db, &source_id).expect("the delete should succeed");
+
+        assert!(listed(&env, None).is_empty(), "the library list hides it");
+        assert!(
+            searched(&env, "quantum").is_empty(),
+            "the FTS row survives soft delete but must be joined out"
+        );
+        assert!(
+            listed(&env, Some("prj-1")).is_empty(),
+            "project membership hides it"
+        );
+
+        let projects = env
+            .db
+            .with_connection(|connection| crate::db::projects::list_projects(connection, false))
+            .expect("the project list should run");
+        assert_eq!(projects.len(), 1, "the project survives its last paper");
+        assert_eq!(projects[0].source_count, 0);
+    }
+
+    #[test]
+    fn deleting_a_paper_keeps_its_brief_and_notes_rows() {
+        let env = PdfEnv::new("source-delete-keeps-rows");
+        let (source_id, _) = env.import();
+
+        env.db
+            .with_connection(|connection| -> Result<(), DbError> {
+                connection.execute(
+                    "INSERT INTO briefs
+                         (id, source_id, content_hash, prompt_version, model, status, file_path)
+                     VALUES
+                         ('brief-1', ?1, 'hash', 'brief@1', 'mock', 'ready', 'sources/brief.json')",
+                    [&source_id],
+                )?;
+                connection.execute(
+                    "INSERT INTO notes (id, title, body_md, source_id)
+                     VALUES ('note-1', 'Reading log', 'kept', ?1)",
+                    [&source_id],
+                )?;
+                Ok(())
+            })
+            .expect("the dependent rows should be seeded");
+
+        delete_source_into(&env.db, &source_id).expect("the delete should succeed");
+
+        let (briefs, notes): (i64, i64) = env
+            .db
+            .with_connection(|connection| {
+                Ok((
+                    connection.query_row(
+                        "SELECT COUNT(*) FROM briefs WHERE source_id = ?1",
+                        [&source_id],
+                        |row| row.get(0),
+                    )?,
+                    connection.query_row(
+                        "SELECT COUNT(*) FROM notes WHERE source_id = ?1",
+                        [&source_id],
+                        |row| row.get(0),
+                    )?,
+                ))
+            })
+            .expect("the dependent rows should be countable");
+        assert_eq!(briefs, 1, "a brief row is not part of the delete");
+        assert_eq!(notes, 1, "a note row is not part of the delete");
+    }
+
+    #[test]
+    fn deleting_the_same_paper_twice_is_not_found() {
+        let env = PdfEnv::new("source-delete-twice");
+        let (source_id, _) = env.import();
+
+        delete_source_into(&env.db, &source_id).expect("the first delete should succeed");
+
+        let again = delete_source_into(&env.db, &source_id).expect_err("a repeat delete must fail");
+        assert_eq!(again.code, ErrorCode::NotFound);
+
+        let unknown = delete_source_into(&env.db, "0192f3a1-7c4b-7d2e-9f00-1a2b3c4d5e6f")
+            .expect_err("an unknown id must fail");
+        assert_eq!(unknown.code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn rejects_invalid_source_ids_before_deleting() {
+        let env = PdfEnv::new("source-delete-invalid");
+
+        for id in [
+            "",
+            " ",
+            "..",
+            "../escape",
+            "..\\escape",
+            "a/b",
+            "/etc/passwd",
+            "C:\\Windows\\System32",
+        ] {
+            let error = delete_source_into(&env.db, id).expect_err("an invalid id must fail");
+
+            assert_eq!(error.code, ErrorCode::Validation, "accepted {id}");
+            assert_eq!(
+                error.details,
+                Some(serde_json::json!({ "field": "sourceId" }))
+            );
+        }
+    }
+
+    #[test]
+    fn reading_status_accepts_only_the_three_documented_values() {
+        for value in ["unread", "skimming", "read", "  read  "] {
+            assert!(
+                parse_reading_status(value).is_ok(),
+                "the documented value {value:?} was rejected"
+            );
+        }
+
+        // `queued`/`running` belong to jobs and `archived` to projects; neither
+        // is a reading status, and the write must not reach the database.
+        for value in ["queued", "reading", "archived", "", "READ", "done"] {
+            let error = parse_reading_status(value).expect_err("an unknown status must fail");
+
+            assert_eq!(error.code, ErrorCode::Validation, "accepted {value:?}");
+            assert_eq!(
+                error.details,
+                Some(serde_json::json!({ "field": "status" }))
+            );
+        }
+    }
+
+    #[test]
+    fn automatic_status_reports_never_downgrade_but_a_manual_choice_does() {
+        let env = PdfEnv::new("source-status-manual");
+        let (source_id, _) = env.import();
+
+        let read = set_reading_status_into(&env.db, &source_id, "read", false)
+            .expect("the automatic upgrade should apply");
+        assert_eq!(read.reading_status, ReadingStatus::Read);
+
+        let kept = set_reading_status_into(&env.db, &source_id, "unread", false)
+            .expect("an automatic downgrade is a no-op");
+        assert_eq!(
+            kept.reading_status,
+            ReadingStatus::Read,
+            "an automatic report must not undo a read"
+        );
+
+        let manual = set_reading_status_into(&env.db, &source_id, "unread", true)
+            .expect("the manual downgrade should apply");
+        assert_eq!(manual.reading_status, ReadingStatus::Unread);
+
+        let stored: String = env
+            .db
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT reading_status FROM sources WHERE id = ?1",
+                    [&source_id],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("the row should be readable");
+        assert_eq!(stored, "unread", "the user's choice is stored exactly");
+
+        let unknown = set_reading_status_into(&env.db, &source_id, "archived", true)
+            .expect_err("an unknown status must fail even for a manual write");
+        assert_eq!(unknown.code, ErrorCode::Validation);
     }
 }

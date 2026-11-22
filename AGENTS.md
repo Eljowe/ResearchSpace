@@ -135,6 +135,7 @@ Rules: `src/lib/**` may import only from `src/lib/**`. `src/services/**` may imp
 ## 8. Prompt and cache rules
 
 - `PROMPT_VERSION` is `brief@N` and is stored on every brief row and in every cache key.
+- The local prompt profile uses `brief-local@N` (`brief-local@1` today), stored on local brief rows and in their cache key; changing either prompt file bumps its own version, so one family's change cannot silently reuse the other's cache.
 - The brief cache key is `(contentHash, promptVersion, model)`. Changing the prompt without bumping the version invalidates trust in the evals, not just the cache.
 - Prompt text lives in `prompts/`, not in TS template literals. Variable interpolation is documented at the top of each prompt file.
 - The grounding rule is part of the prompt and the validator: claims must carry verbatim quotes of at most 35 words; quotes are rejected if longer.

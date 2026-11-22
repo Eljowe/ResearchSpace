@@ -66,8 +66,10 @@ pub const OLLAMA_EXE: &str = "ollama.exe";
 
 /// GitHub redirects the asset to `objects.githubusercontent.com`.
 const MAX_REDIRECTS: usize = 10;
-/// The download itself may take minutes; only the connect step is bounded.
+/// The download itself may take minutes; the connect step is bounded tighter.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Total budget for one archive download, so a stalled socket fails instead of hanging.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(3600);
 /// Progress is published at most about this often.
 const PROGRESS_STEP: u64 = 1_048_576;
 /// Bytes read from the socket per iteration.
@@ -413,6 +415,7 @@ fn download_archive(dest: &Path) -> Result<(), RuntimeError> {
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
         .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(DOWNLOAD_TIMEOUT)
         .user_agent(USER_AGENT)
         .build()
         .map_err(|_| RuntimeError::Network)?;

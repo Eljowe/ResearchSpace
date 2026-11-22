@@ -2,19 +2,21 @@
  * Note references and source backlinks (TASKS M3-05, M3-06, M3-08).
  *
  * Desktop: `note_refs_sync` reconciles a note's refs from its Markdown,
- * `note_refs_list` reads them back, `passage_ref_save` stores an unresolved
- * passage, and `backlinks_for_source` answers the inspector and reader rails.
- * Every response is parsed against `src/services/contracts.ts`.
+ * `note_refs_list` reads them back, `passage_ref_save` stores a passage and,
+ * when the reader resolved the selection, its single anchor, and
+ * `backlinks_for_source` answers the inspector and reader rails. Every response
+ * is parsed against `src/services/contracts.ts`.
  *
  * Browser: there is no SQLite, so the same records are derived on demand from
  * the shared in-memory repository with the pure functions in
- * `src/lib/anchor/noteRef.ts`. A saved passage quote is kept in a module-level
- * overlay, which is the browser's stand-in for the persisted row. Nothing is
- * stored that the note body could not reproduce, so the two paths do not drift.
+ * `src/lib/anchor/noteRef.ts`. A saved passage quote and anchor are kept in
+ * module-level overlays, which are the browser's stand-in for the persisted
+ * rows. Nothing is stored that the note body could not reproduce, so the two
+ * paths do not drift.
  *
- * Passage resolution is deliberately split: both paths persist a row with no
- * page and no anchor until the renderer resolves it (M3-01 has not shipped), so
- * the reader shows a pending state instead of a fake jump.
+ * A passage saved without an anchor stays pending: a typed `[@key, p. 12]`
+ * marker has no rectangles, so the reader says so instead of faking a jump.
+ * A later save that carries an anchor replaces the ref's one anchor row.
  */
 
 import { repository } from '../db/memory';
@@ -36,6 +38,7 @@ import {
   noteRefsListPayloadSchema,
   noteRefsSyncPayloadSchema,
   passageRefSavePayloadSchema,
+  type AnchorRecord,
   type BacklinkRowRecord,
   type BacklinksForSourceResult,
   type NoteRefRecord,
@@ -43,6 +46,7 @@ import {
   type NoteRefsListPayload,
   type NoteRefsListResult,
   type NoteRefsSyncPayload,
+  type PassageAnchor,
   type PassageRefSavePayload,
 } from './contracts';
 import { invoke, isTauriRuntime } from './ipc';
@@ -50,10 +54,13 @@ import { listSources } from './sources';
 
 /** Saved passage quotes for the browser build, keyed by derived ref id. */
 const browserPassageQuotes = new Map<string, string>();
+/** Resolved passage anchors, keyed by the same derived ref id. */
+const browserPassageAnchors = new Map<string, AnchorRecord>();
 
-/** Restores the browser overlay; tests call this between cases. */
+/** Restores the browser overlays; tests call this between cases. */
 export function resetBrowserNoteRefs(): void {
   browserPassageQuotes.clear();
+  browserPassageAnchors.clear();
 }
 
 function browserSources(): NoteRefSource[] {
@@ -71,12 +78,53 @@ function toRecord(ref: NoteRef): NoteRefRecord {
     page: null,
     anchorId: null,
     createdAt: new Date().toISOString(),
+    anchor: null,
   };
 }
 
-function withBrowserQuote(record: NoteRefRecord): NoteRefRecord {
+function withBrowserOverlay(record: NoteRefRecord): NoteRefRecord {
   const quote = browserPassageQuotes.get(record.id);
-  return quote === undefined ? record : { ...record, quote };
+  const anchor = browserPassageAnchors.get(record.id);
+  if (quote === undefined && anchor === undefined) return record;
+
+  return {
+    ...record,
+    ...(quote === undefined ? {} : { quote }),
+    ...(anchor === undefined ? {} : { anchor, anchorId: anchor.id, page: anchor.page }),
+  };
+}
+
+/**
+ * Mirrors `save_passage_ref` in Rust: one anchor per ref at `quote_index = 0`.
+ * The browser has no anchor command, so this row lives in the overlay above.
+ */
+function anchorRecordFor(
+  refId: string,
+  sourceId: string,
+  payload: PassageRefSavePayload,
+  anchor: PassageAnchor,
+): AnchorRecord {
+  const now = new Date().toISOString();
+  return {
+    id: `anchor-${refId}`,
+    sourceId,
+    sectionId: null,
+    ownerKind: 'note_ref',
+    ownerId: refId,
+    quoteIndex: 0,
+    quote: payload.quote,
+    page: anchor.page,
+    rects: anchor.rects,
+    prefix: payload.prefix ?? '',
+    suffix: payload.suffix ?? '',
+    charStart: anchor.charStart,
+    charEnd: anchor.charEnd,
+    method: anchor.method,
+    confidence: anchor.confidence,
+    createdAt: now,
+    updatedAt: now,
+    orphanedAt: null,
+  };
 }
 
 function derivedRefs(noteId: string, body: string, sources: readonly NoteRefSource[]): NoteRef[] {
@@ -84,7 +132,7 @@ function derivedRefs(noteId: string, body: string, sources: readonly NoteRefSour
 }
 
 function browserRecords(noteId: string, body: string, sources: readonly NoteRefSource[]) {
-  return derivedRefs(noteId, body, sources).map(toRecord).map(withBrowserQuote);
+  return derivedRefs(noteId, body, sources).map(toRecord).map(withBrowserOverlay);
 }
 
 function browserNote(noteId: string): Note {
@@ -217,8 +265,8 @@ export async function getNoteRef(id: string): Promise<NoteRefRecord> {
 }
 
 /**
- * Saves one passage citation. The row stays unresolved (no page, no anchor);
- * the reader shows a pending state until the renderer can resolve it.
+ * Saves one passage citation. With an `anchor` the ref owns exactly one anchor
+ * row; without one the row stays pending and the reader shows why.
  */
 export async function savePassageRef(input: {
   noteId: string;
@@ -227,6 +275,7 @@ export async function savePassageRef(input: {
   locator?: string | null;
   prefix?: string;
   suffix?: string;
+  anchor?: PassageAnchor;
 }): Promise<NoteRefRecord> {
   const payload = parsePassagePayload(input);
 
@@ -241,7 +290,13 @@ export async function savePassageRef(input: {
 
     if (existing !== undefined) {
       browserPassageQuotes.set(existing.id, payload.quote);
-      return withBrowserQuote(toRecord(existing));
+      if (payload.anchor !== undefined) {
+        browserPassageAnchors.set(
+          existing.id,
+          anchorRecordFor(existing.id, payload.sourceId, payload, payload.anchor),
+        );
+      }
+      return withBrowserOverlay(toRecord(existing));
     }
 
     const source = repository.listSources().find((candidate) => candidate.id === payload.sourceId);
@@ -262,7 +317,13 @@ export async function savePassageRef(input: {
       ...(locator === null ? {} : { locator, quote: locator }),
     });
     browserPassageQuotes.set(created.id, payload.quote);
-    return withBrowserQuote(created);
+    if (payload.anchor !== undefined) {
+      browserPassageAnchors.set(
+        created.id,
+        anchorRecordFor(created.id, payload.sourceId, payload, payload.anchor),
+      );
+    }
+    return withBrowserOverlay(created);
   }
 
   const result = await invoke<NoteRefResult>('passage_ref_save', payload);

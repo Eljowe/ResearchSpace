@@ -169,7 +169,7 @@ CREATE TABLE briefs (
   id                 TEXT PRIMARY KEY,
   source_id          TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
   content_hash       TEXT NOT NULL,
-  prompt_version     TEXT NOT NULL,              -- brief@1
+  prompt_version     TEXT NOT NULL,              -- brief@3 (hosted) / brief-local@1 (local)
   model              TEXT NOT NULL,              -- anthropic/claude-...
   status             TEXT NOT NULL DEFAULT 'queued'
                        CHECK (status IN ('queued','running','ready','failed','stale')),
@@ -223,6 +223,10 @@ CREATE INDEX ix_note_refs_anchor ON note_refs(anchor_id);
 ```
 
 `note_refs` is the passage-level link. The citation picker inserts the Markdown marker (`[@key]` or `[@key, p. 4]`) and the row; the row lets the exporter and backlink view work without parsing Markdown.
+
+A passage ref owns at most one anchor: `anchors.owner_kind = 'note_ref'`, `anchors.owner_id = note_refs.id`, `quote_index = 0`, and `note_refs.anchor_id` points back at it. Re-saving the same passage deletes and replaces that one row, so the unique owner index is never tripped. The anchor keeps the quote, context and char range; `note_refs.page` mirrors the anchor page for list queries. A ref saved without a selected passage keeps `anchor_id` and `page` NULL and reads as pending.
+
+`anchors.owner_id` is not a foreign key, so cleanup is explicit: deleting a ref deletes its anchor, and a note's cascade through `note_refs` takes those anchors with it (the note refresh path in `db::note_refs` does the same for rows a body no longer cites).
 
 ### collections
 ```sql
@@ -442,7 +446,14 @@ CREATE TRIGGER trg_notes_fts_delete AFTER DELETE ON notes BEGIN
 END;
 ```
 
-`source_fts.body` is filled after extraction by an explicit `UPDATE source_fts SET body = ? WHERE source_id = ?` (normalised page text, no layout). Metadata triggers must not overwrite it, which is why the update trigger lists its columns.
+`source_fts.body` holds the paper's text layer (`docText`, no layout). Its lifecycle:
+
+- **Write on import.** After a successful extraction the renderer calls `source_fts_body_set(sourceId, text)` once. The command validates the id against the store path guard, rejects text over **8 MiB** with `E_VALIDATION`, strips NUL and other control characters (keeping `\n` and `\t`), truncates to the cap on a character boundary, and runs `UPDATE source_fts SET body = ? WHERE source_id = ?`. It never touches `sources`, so the metadata triggers cannot clobber it (the update trigger lists only title, authors, and abstract). An unknown source is `E_NOT_FOUND`; empty text is allowed and clears the row.
+- **Durable copy.** The same sanitized text is written to `sources/<id>/search-body.txt` (plain UTF-8). This is the file the backfill reads. It is deliberately not `text.json`, which is reserved for the structured extraction cache described in `docs/ARCHITECTURE.md` section 12.
+- **Backfill on launch.** Once per app start, after `app:ready`, the renderer calls `sources_fts_backfill()`. For every live source (`deleted_at IS NULL`) it reads `search-body.txt`, sanitizes/truncates it, and rewrites the FTS row. The result is `{ updated, skipped, failed }`: `updated` rows were re-indexed (including a cleared empty body), `skipped` live sources have no stored text yet (not extracted, or a metadata-only import), and `failed` rows had a file that could not be read or decoded. The sweep is idempotent, per-row failures never abort it, and soft-deleted sources are ignored. It re-indexes copies that were stored on import; it **cannot recover a paper whose text was never stored** (any import from before this lifecycle landed), so those papers stay title/abstract-only until they are re-imported or the reader persists their extracted text.
+- **Truth signal.** `search_all` also returns `hasIndexedBody`: `false` when no live source has a non-empty body. The Search page uses it for the "paper text is indexed after import" hint instead of pretending the index is warm.
+
+A source with no body still matches on title, authors, and abstract.
 
 Search: `SELECT source_id, snippet(source_fts,3,'[',']','...',12) FROM source_fts WHERE source_fts MATCH ? ORDER BY bm25(source_fts) LIMIT 50`. Tag filter: `EXISTS (SELECT 1 FROM json_each(tags_json) WHERE value = ? COLLATE NOCASE)`.
 
@@ -464,7 +475,7 @@ Search: `SELECT source_id, snippet(source_fts,3,'[',']','...',12) FROM source_ft
 ## 6. Deletion and retention
 | Action | Behaviour |
 |---|---|
-| Delete paper | `sources.deleted_at = now`; list/search exclude it; files stay 30 days |
+| Delete paper | `sources.deleted_at = now`; list, search and project membership counts exclude it; its notes, briefs, collection rows and `sources/<id>/` files stay until purge |
 | Purge paper | `maintenance.purge` deletes rows (cascade) and `sources/<id>/` |
 | Delete note | Soft delete; board node stays but renders "deleted note" until removed |
 | Delete annotation | Soft delete; anchors kept for note references |

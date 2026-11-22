@@ -22,6 +22,7 @@
  */
 
 import type { DocIndex } from '../../lib/anchor/types';
+import { evaluateMonthlyBudget } from '../../lib/brief/budget';
 import type { ClaimAnchor, CoverageStats } from '../../lib/brief/coverage';
 import { computeCoverage } from '../../lib/brief/coverage';
 import type { Brief, BriefSection } from '../../lib/brief/schema';
@@ -29,11 +30,18 @@ import type { BriefValidationError } from '../../lib/brief/validate';
 import type { BriefRecord, Repository } from '../../lib/db/types';
 import type { SectionNode } from '../../lib/text/sections';
 import { repository as memoryRepository } from '../../db/memory';
+import { IpcError, type MonthUsage } from '../contracts';
+import { invoke, isTauriRuntime } from '../ipc';
 import { generateBrief, type BriefGenerationCode, type BriefUsage } from '../llm/brief';
 import type { LlmProvider } from '../llm/provider';
-import { PROMPT_VERSION, type BriefPromptSection, type BriefPromptSource } from '../llm/prompts';
+import {
+  promptVersionForProfile,
+  type BriefPromptSection,
+  type BriefPromptSource,
+} from '../llm/prompts';
 import { LlmProviderError, type LlmErrorCode } from '../llm/registry';
 import { anchorBrief } from './anchor';
+import { generateLocalBrief } from './local';
 import { createBriefStore, createBrowserBriefStore, type BriefStore } from './persistence';
 
 /** Source metadata lookup; a caller-supplied repository satisfies it. */
@@ -43,7 +51,7 @@ export type BriefRepository = Pick<Repository, 'getSource'>;
 export type BriefGenerationPhase = 'prompt' | 'model' | 'grounding';
 
 export type BriefPipelineCode =
-  BriefGenerationCode | LlmErrorCode | 'E_BRIEF_INPUT' | 'E_LLM_PROVIDER';
+  BriefGenerationCode | LlmErrorCode | 'E_BRIEF_INPUT' | 'E_LLM_PROVIDER' | 'E_LLM_BUDGET';
 
 export interface BriefPipelineError {
   code: BriefPipelineCode;
@@ -146,6 +154,56 @@ export async function briefContentHash(
 ): Promise<string> {
   const ranges = sections.map((section) => `${section.charStart}-${section.charEnd}`).join(',');
   return sha256Hex(`${normText}${SEGMENT_SEPARATOR}${ranges}`);
+}
+
+/* ------------------------------------------------------------ monthly budget */
+
+/**
+ * The current UTC month's stored brief usage. Fetched once per session because
+ * the budget must not issue a database read before every click; a failed read is
+ * not cached, so a Retry reaches the command again.
+ *
+ * Browser mode has no persistent brief table, so the typed fallback says so
+ * instead of reporting a made-up zero.
+ */
+let monthUsagePromise: Promise<MonthUsage> | null = null;
+
+/** Drops the session cache; tests call this between cases. */
+export function resetMonthlyUsageCache(): void {
+  monthUsagePromise = null;
+}
+
+export function monthlyUsage(): Promise<MonthUsage> {
+  if (!isTauriRuntime()) {
+    return Promise.reject(
+      new IpcError({
+        code: 'E_VALIDATION',
+        message: "This month's usage needs the desktop app.",
+      }),
+    );
+  }
+
+  if (monthUsagePromise === null) {
+    monthUsagePromise = invoke<MonthUsage>('brief_usage_month').catch((error: unknown) => {
+      monthUsagePromise = null;
+      throw error;
+    });
+  }
+  return monthUsagePromise;
+}
+
+/**
+ * The refusal sentence when the configured budget cannot fund another run, or
+ * null when the run may proceed. A zero budget means unlimited; browser mode has
+ * no stored usage, so no check applies there.
+ */
+export async function budgetRefusalFor(budgetUsd: number): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const budget = Number.isFinite(budgetUsd) && budgetUsd > 0 ? budgetUsd : 0;
+  if (budget === 0) return null;
+
+  const verdict = evaluateMonthlyBudget({ budgetUsd: budget, usage: await monthlyUsage() });
+  return verdict.status === 'exceeded' ? verdict.message : null;
 }
 
 /**
@@ -271,7 +329,7 @@ async function runPipeline(
   const repo = input.repository ?? memoryRepository;
   const store = resolveStore(input);
   const source = resolveSource(input.sourceId, repo, input.source);
-  const promptVersion = PROMPT_VERSION;
+  const promptVersion = promptVersionForProfile(input.provider.promptProfile);
   const model = input.model ?? input.provider.id;
   const createdAt = input.now === undefined ? new Date().toISOString() : input.now();
 
@@ -289,12 +347,20 @@ async function runPipeline(
   input.onPhase?.('model');
   let generation;
   try {
-    generation = await generateBrief(input.provider, {
-      source,
-      sections: input.sections,
-      model,
-      ...(input.signal === undefined ? {} : { signal: input.signal }),
-    });
+    generation =
+      input.provider.promptProfile === 'local'
+        ? await generateLocalBrief(input.provider, {
+            source,
+            sections: input.sections,
+            model,
+            ...(input.signal === undefined ? {} : { signal: input.signal }),
+          })
+        : await generateBrief(input.provider, {
+            source,
+            sections: input.sections,
+            model,
+            ...(input.signal === undefined ? {} : { signal: input.signal }),
+          });
   } catch (error) {
     return {
       status: 'failed',

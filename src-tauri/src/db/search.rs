@@ -12,7 +12,7 @@
 
 use std::collections::HashSet;
 
-use rusqlite::{named_params, Connection};
+use rusqlite::{named_params, params, Connection};
 use serde::Serialize;
 
 use super::DbError;
@@ -23,6 +23,11 @@ const SNIPPET_TOKENS: i64 = 12;
 const MAX_QUERY_TOKENS: usize = 32;
 /// Most hits returned by one search, mirroring the `LIMIT 50` in the data model.
 pub const MAX_SEARCH_LIMIT: u32 = 50;
+/// Largest body accepted for one source, in UTF-8 bytes.
+///
+/// A paper's text layer is far below this; the cap keeps a pathological or
+/// malicious extraction from bloating the index and the IPC payload.
+pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 
 /// Which table a hit came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -207,6 +212,63 @@ fn kind_order(kind: SearchKind) -> u8 {
         SearchKind::Source => 0,
         SearchKind::Note => 1,
     }
+}
+
+/// Whether any live source has a non-empty indexed body.
+///
+/// The Search page uses this to tell "paper text is not indexed yet" apart
+/// from "the query simply found no body text".
+pub fn has_source_body(connection: &Connection) -> Result<bool, DbError> {
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(
+             SELECT 1
+               FROM source_fts
+               JOIN sources s ON s.id = source_fts.source_id
+              WHERE s.deleted_at IS NULL
+                AND source_fts.body <> ''
+         )",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(exists)
+}
+
+/// Replaces one source's extraction text in `source_fts`.
+///
+/// Returns `false` when no row has that id, which the command reports as
+/// `E_NOT_FOUND`. Only the FTS row changes; `sources` and its metadata
+/// triggers are untouched.
+pub fn set_source_body(
+    connection: &Connection,
+    source_id: &str,
+    body: &str,
+) -> Result<bool, DbError> {
+    let updated = connection.execute(
+        "UPDATE source_fts SET body = ?1 WHERE source_id = ?2",
+        params![body, source_id],
+    )?;
+    Ok(updated > 0)
+}
+
+/// Strips NUL and other control characters and caps `text` at
+/// [`MAX_BODY_BYTES`], never splitting a multi-byte character.
+///
+/// Newlines and tabs survive so snippets stay readable. FTS5 can store NULs,
+/// but they make snippets and the stored text file awkward, and no PDF text
+/// layer needs them.
+pub fn sanitize_body(text: &str) -> String {
+    let mut body = String::with_capacity(text.len().min(MAX_BODY_BYTES));
+    for character in text.chars() {
+        let keep = !character.is_control() || character == '\n' || character == '\t';
+        if !keep {
+            continue;
+        }
+        if body.len() + character.len_utf8() > MAX_BODY_BYTES {
+            break;
+        }
+        body.push(character);
+    }
+    body
 }
 
 #[cfg(test)]
@@ -508,5 +570,102 @@ mod tests {
             "an unknown project id keeps unfiled notes only"
         );
         assert_eq!(unknown[0].id, "note-shared");
+    }
+
+    #[test]
+    fn sanitize_body_strips_nul_and_control_but_keeps_newlines_and_tabs() {
+        let text = "first line\r\nsecond\tline\u{0} with \u{7}bell";
+        assert_eq!(sanitize_body(text), "first line\nsecond\tline with bell");
+
+        assert_eq!(sanitize_body(""), "");
+        assert_eq!(sanitize_body("plain text"), "plain text");
+    }
+
+    #[test]
+    fn sanitize_body_caps_at_the_byte_limit_without_splitting_a_character() {
+        let mut text = "a".repeat(MAX_BODY_BYTES - 1);
+        text.push('é');
+
+        let body = sanitize_body(&text);
+
+        assert_eq!(body.len(), MAX_BODY_BYTES - 1);
+        assert!(body.is_char_boundary(body.len()));
+    }
+
+    #[test]
+    fn setting_a_body_makes_its_sentence_searchable_without_touching_sources() {
+        let (_temp, db) = open("search-set-body");
+        insert_source(&db, "src-1", "A title", "Doe, Jane", "");
+
+        db.with_connection(|connection| {
+            assert!(set_source_body(
+                connection,
+                "src-1",
+                "The method couples sparse routing with a learned gate."
+            )?);
+
+            let hits = search_all(connection, "couples", 10, None)?;
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].id, "src-1");
+            assert!(hits[0].snippet.contains("couples"));
+
+            let title: String = connection.query_row(
+                "SELECT title FROM sources WHERE id = 'src-1'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(title, "A title");
+            Ok(())
+        })
+        .expect("setting the body should succeed");
+
+        assert!(!search(&db, "couples", 10).is_empty());
+    }
+
+    #[test]
+    fn setting_a_body_reports_an_unknown_source_and_clearing_removes_the_match() {
+        let (_temp, db) = open("search-set-body-missing");
+        insert_source(&db, "src-1", "A title", "Doe, Jane", "old body");
+
+        db.with_connection(|connection| {
+            assert!(!set_source_body(connection, "missing", "text")?);
+            assert!(set_source_body(connection, "src-1", "")?);
+            Ok(())
+        })
+        .expect("the body update should run");
+
+        assert!(search(&db, "old", 10).is_empty());
+    }
+
+    #[test]
+    fn has_source_body_tracks_live_sources_only() {
+        let (_temp, db) = open("search-has-body");
+        insert_source(&db, "src-1", "A title", "Doe, Jane", "");
+
+        assert!(!db
+            .with_connection(has_source_body)
+            .expect("the body check should run"));
+
+        db.with_connection(|connection| set_source_body(connection, "src-1", "indexed text"))
+            .expect("the body should set");
+
+        assert!(db
+            .with_connection(has_source_body)
+            .expect("the body check should run"));
+
+        db.with_connection(|connection| {
+            connection.execute(
+                "UPDATE sources SET deleted_at = '2026-11-21T10:00:00.000Z' WHERE id = 'src-1'",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("the soft delete should succeed");
+
+        assert!(
+            !db.with_connection(has_source_body)
+                .expect("the body check should run"),
+            "a soft-deleted source must not keep the hint hidden"
+        );
     }
 }

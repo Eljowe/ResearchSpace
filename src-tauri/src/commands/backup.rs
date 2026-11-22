@@ -5,7 +5,9 @@
 //!
 //! The payloads and results are mirrored by `backupCreatePayloadSchema`,
 //! `backupRestorePayloadSchema`, `backupInfoSchema`, `backupListResultSchema`
-//! and `restoreResultSchema` in `src/services/contracts.ts`.
+//! and `restoreResultSchema` in `src/services/contracts.ts`. The two
+//! chosen-folder commands reuse those shapes: `backup_list_in` returns the same
+//! entry list, and `backup_restore_from` returns the same restore result.
 
 use serde_json::json;
 use tauri::Manager;
@@ -47,6 +49,34 @@ pub fn backup_restore(
 pub fn backup_list(app: tauri::AppHandle) -> Result<Vec<BackupInfo>, CommandError> {
     let data_dir = data_dir(&app)?;
     backup::list_backups(&data_dir).map_err(CommandError::from)
+}
+
+/// Lists the backup folders inside a folder the user chose, newest first.
+///
+/// The folder must be absolute, exist, and be a directory; at most 200 entries
+/// are returned. The same validation as `backup_create`'s destination.
+#[tauri::command]
+pub fn backup_list_in(folder: String) -> Result<Vec<BackupInfo>, CommandError> {
+    backup::list_backups_in(std::path::Path::new(folder.trim())).map_err(CommandError::from)
+}
+
+/// Restores the backup folder `name` directly inside `folder`, a location the
+/// user chose.
+///
+/// `name` is one segment: separators, `..`, and an absolute path are refused,
+/// and the resolved folder must stay directly inside `folder`. The archive
+/// itself passes the same validation as [`backup_restore`], and the swap is
+/// that same implementation.
+#[tauri::command]
+pub fn backup_restore_from(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Db>,
+    folder: String,
+    name: String,
+) -> Result<RestoreResult, CommandError> {
+    let data_dir = data_dir(&app)?;
+    backup::restore_backup_from(&db, &data_dir, std::path::Path::new(folder.trim()), &name)
+        .map_err(CommandError::from)
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, CommandError> {

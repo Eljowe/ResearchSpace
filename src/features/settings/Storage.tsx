@@ -16,9 +16,15 @@ import {
   BACKUP_NEEDS_DESKTOP_MESSAGE,
   createBackup,
   listBackups,
+  listBackupsIn,
   restoreBackup,
+  restoreBackupFrom,
 } from '../../services/backup';
-import type { BackupInfo, RestoreResult } from '../../services/contracts';
+import {
+  ABSOLUTE_PATH_PATTERN,
+  type BackupInfo,
+  type RestoreResult,
+} from '../../services/contracts';
 import { messageFor } from '../../lib/errors';
 import { isTauriRuntime } from '../../services/ipc';
 
@@ -27,10 +33,109 @@ type ListState =
   | { status: 'ready'; backups: BackupInfo[] }
   | { status: 'failed'; message: string };
 
-type Activity = 'create' | 'restore';
+type FolderListState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'ready'; folder: string; backups: BackupInfo[] }
+  | { status: 'failed'; folder: string; message: string };
+
+type Activity = 'create' | 'list' | 'restore';
 
 type LastResult =
   { kind: 'created'; info: BackupInfo } | { kind: 'restored'; result: RestoreResult };
+
+/** One restore target: an app-data entry, or a named entry inside a chosen folder. */
+interface RestoreRequest {
+  backup: BackupInfo;
+  /** Null for `backup_list` / `backup_restore`; else the folder holding the entry. */
+  folder: string | null;
+}
+
+/** The last path segment, which `backup_restore_from` names inside its folder. */
+function folderName(path: string): string {
+  const parts = path.split(/[\\/]/).filter((part) => part.length > 0);
+  return parts[parts.length - 1] ?? path;
+}
+
+/** Browser mode gets the panel's own sentence; every other failure its message. */
+function failureText(failure: unknown): string {
+  return failure instanceof BackupNeedsDesktopError
+    ? BACKUP_NEEDS_DESKTOP_MESSAGE
+    : messageFor(failure);
+}
+
+interface BackupListProps {
+  backups: BackupInfo[];
+  /** Null for app-data entries; else the folder the restore names. */
+  folder: string | null;
+  disabled: boolean;
+  onRestore: (request: RestoreRequest) => void;
+}
+
+/** One list of backup folders, shared by the app-data and chosen-folder sections. */
+function BackupList({ backups, folder, disabled, onRestore }: BackupListProps) {
+  return (
+    <ul
+      style={{
+        listStyle: 'none',
+        margin: '8px 0 0',
+        padding: 0,
+        display: 'grid',
+        gap: 8,
+      }}
+    >
+      {backups.map((backup) => (
+        <li
+          key={backup.path}
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'minmax(0, 1fr) auto',
+            alignItems: 'start',
+            gap: 10,
+            padding: '8px 10px',
+            border: '1px solid var(--line)',
+            borderRadius: 'var(--radius-md)',
+            background: 'var(--panel-2)',
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <p
+              className="mono"
+              style={{
+                margin: 0,
+                fontSize: 12,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={backup.path}
+            >
+              {backup.path}
+            </p>
+            <p className="field__hint" style={{ margin: 0 }}>
+              <span className="meta-line">
+                <span>{formatWhen(backup.createdAt)}</span>
+                <span>{formatSize(backup.bytes)}</span>
+                <span>
+                  {backup.sources} {backup.sources === 1 ? 'source' : 'sources'}
+                </span>
+              </span>
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn--sm"
+            onClick={() => onRestore({ backup, folder })}
+            disabled={disabled}
+            aria-label={`Restore backup ${backup.path}`}
+          >
+            Restore…
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /** `1.4 MB` style; MySQLite pages and source PDFs are the only content. */
 function formatSize(bytes: number): string {
@@ -51,16 +156,20 @@ export default function Storage(): JSX.Element {
   const desktop = isTauriRuntime();
   const baseId = useId();
   const destinationId = `${baseId}-destination`;
+  const folderId = `${baseId}-folder`;
   const confirmTitleId = `${baseId}-restore-confirm`;
 
   const [state, setState] = useState<ListState>(() =>
     isTauriRuntime() ? { status: 'loading' } : { status: 'ready', backups: [] },
   );
   const [destination, setDestination] = useState('');
+  const [folder, setFolder] = useState('');
+  const [folderState, setFolderState] = useState<FolderListState>({ status: 'idle' });
+  const [folderPathError, setFolderPathError] = useState<string | null>(null);
   const [activity, setActivity] = useState<Activity | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<LastResult | null>(null);
-  const [pendingRestore, setPendingRestore] = useState<BackupInfo | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<RestoreRequest | null>(null);
 
   const load = useCallback(async () => {
     if (!isTauriRuntime()) return;
@@ -69,6 +178,15 @@ export default function Storage(): JSX.Element {
       setState({ status: 'ready', backups: await listBackups() });
     } catch (failure) {
       setState({ status: 'failed', message: messageFor(failure) });
+    }
+  }, []);
+
+  const loadFolder = useCallback(async (target: string) => {
+    setFolderState({ status: 'loading' });
+    try {
+      setFolderState({ status: 'ready', folder: target, backups: await listBackupsIn(target) });
+    } catch (failure) {
+      setFolderState({ status: 'failed', folder: target, message: failureText(failure) });
     }
   }, []);
 
@@ -91,33 +209,48 @@ export default function Storage(): JSX.Element {
       setDestination('');
       await load();
     } catch (failure) {
-      setError(
-        failure instanceof BackupNeedsDesktopError
-          ? BACKUP_NEEDS_DESKTOP_MESSAGE
-          : messageFor(failure),
-      );
+      setError(failureText(failure));
     } finally {
       setActivity(null);
     }
   };
 
-  const handleRestore = async (backup: BackupInfo): Promise<void> => {
+  const handleListFolder = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    const target = folder.trim();
+    if (target.length === 0 || activity !== null) return;
+
+    setFolderPathError(null);
+    if (!ABSOLUTE_PATH_PATTERN.test(target)) {
+      setFolderPathError('Choose an absolute folder, such as D:\\researchSpace-backups.');
+      return;
+    }
+
+    setActivity('list');
+    try {
+      await loadFolder(target);
+    } finally {
+      setActivity(null);
+    }
+  };
+
+  const handleRestore = async (request: RestoreRequest): Promise<void> => {
     if (activity !== null) return;
 
     setActivity('restore');
     setError(null);
     setLastResult(null);
     try {
-      const result = await restoreBackup(backup.path);
+      const result =
+        request.folder === null
+          ? await restoreBackup(request.backup.path)
+          : await restoreBackupFrom(request.folder, folderName(request.backup.path));
       setLastResult({ kind: 'restored', result });
       setPendingRestore(null);
       await load();
+      if (request.folder !== null) await loadFolder(request.folder);
     } catch (failure) {
-      setError(
-        failure instanceof BackupNeedsDesktopError
-          ? BACKUP_NEEDS_DESKTOP_MESSAGE
-          : messageFor(failure),
-      );
+      setError(failureText(failure));
     } finally {
       setActivity(null);
     }
@@ -205,7 +338,8 @@ export default function Storage(): JSX.Element {
                 Restored {lastResult.result.sources}{' '}
                 {lastResult.result.sources === 1 ? 'source' : 'sources'} from{' '}
                 <span className="mono">{lastResult.result.restoredFrom}</span>. The replaced library
-                is kept at <span className="mono">{lastResult.result.preRestorePath}</span>.
+                is kept at <span className="mono">{lastResult.result.preRestorePath}</span>. Restart
+                the app if any screen still shows the old library.
               </p>
             )}
           </div>
@@ -262,64 +396,99 @@ export default function Storage(): JSX.Element {
             ) : null}
 
             {state.status === 'ready' && state.backups.length > 0 ? (
-              <ul
-                style={{
-                  listStyle: 'none',
-                  margin: '8px 0 0',
-                  padding: 0,
-                  display: 'grid',
-                  gap: 8,
-                }}
-              >
-                {state.backups.map((backup) => (
-                  <li
-                    key={backup.path}
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'minmax(0, 1fr) auto',
-                      alignItems: 'start',
-                      gap: 10,
-                      padding: '8px 10px',
-                      border: '1px solid var(--line)',
-                      borderRadius: 'var(--radius-md)',
-                      background: 'var(--panel-2)',
+              <BackupList
+                backups={state.backups}
+                folder={null}
+                disabled={activity !== null}
+                onRestore={setPendingRestore}
+              />
+            ) : null}
+          </div>
+        ) : null}
+
+        {desktop ? (
+          <div style={{ marginTop: 18, borderTop: '1px solid var(--line)', paddingTop: 14 }}>
+            <h3 className="settings__card-title" style={{ fontSize: 14 }}>
+              Backups in another folder
+            </h3>
+            <form onSubmit={(event) => void handleListFolder(event)} style={{ marginTop: 8 }}>
+              <div className="field">
+                <label className="field__label" htmlFor={folderId}>
+                  Backup folder to browse
+                </label>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    id={folderId}
+                    className="input"
+                    style={{ flex: 1, minWidth: 220 }}
+                    value={folder}
+                    onChange={(event) => {
+                      setFolder(event.target.value);
+                      setFolderPathError(null);
                     }}
+                    placeholder="D:\\researchSpace-backups"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-invalid={folderPathError !== null || undefined}
+                    disabled={activity !== null}
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn--sm"
+                    disabled={activity !== null || folder.trim().length === 0}
                   >
-                    <div style={{ minWidth: 0 }}>
-                      <p
-                        className="mono"
-                        style={{
-                          margin: 0,
-                          fontSize: 12,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                        title={backup.path}
-                      >
-                        {backup.path}
-                      </p>
-                      <p className="field__hint" style={{ margin: 0 }}>
-                        <span className="meta-line">
-                          <span>{formatWhen(backup.createdAt)}</span>
-                          <span>{formatSize(backup.bytes)}</span>
-                          <span>
-                            {backup.sources} {backup.sources === 1 ? 'source' : 'sources'}
-                          </span>
-                        </span>
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn--sm"
-                      onClick={() => setPendingRestore(backup)}
-                      disabled={activity !== null}
-                    >
-                      Restore…
-                    </button>
-                  </li>
-                ))}
-              </ul>
+                    {activity === 'list' ? 'Listing…' : 'List backups there'}
+                  </button>
+                </div>
+                <span className="field__hint">
+                  An absolute folder path. Each <span className="mono">researchspace-backup-…</span>{' '}
+                  folder directly inside it is listed; nothing is copied.
+                </span>
+                {folderPathError === null ? null : (
+                  <span className="field__hint" role="alert" style={{ color: 'var(--danger)' }}>
+                    {folderPathError}
+                  </span>
+                )}
+              </div>
+            </form>
+
+            {folderState.status === 'loading' ? (
+              <p className="key-meta" role="status">
+                Looking for backups…
+              </p>
+            ) : null}
+
+            {folderState.status === 'failed' ? (
+              <div role="alert" style={{ marginTop: 8 }}>
+                <p className="field__hint">{folderState.message}</p>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  style={{ marginTop: 8 }}
+                  onClick={() => {
+                    setFolderPathError(null);
+                    void loadFolder(folderState.folder);
+                  }}
+                  disabled={activity !== null}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
+
+            {folderState.status === 'ready' && folderState.backups.length === 0 ? (
+              <p className="key-meta" role="status">
+                No backups found in <span className="mono">{folderState.folder}</span>.
+              </p>
+            ) : null}
+
+            {folderState.status === 'ready' && folderState.backups.length > 0 ? (
+              <BackupList
+                backups={folderState.backups}
+                folder={folderState.folder}
+                disabled={activity !== null}
+                onRestore={setPendingRestore}
+              />
             ) : null}
           </div>
         ) : null}
@@ -340,9 +509,9 @@ export default function Storage(): JSX.Element {
               Restore this backup?
             </p>
             <p className="field__hint" style={{ marginTop: 6 }}>
-              <span className="mono">{pendingRestore.path}</span> replaces the current database and
-              sources folder. Nothing is replaced until it has been read and checked. Before the
-              swap, a safety copy of the current library is kept in a{' '}
+              <span className="mono">{pendingRestore.backup.path}</span> replaces the current
+              database and sources folder. Nothing is replaced until it has been read and checked.
+              Before the swap, a safety copy of the current library is kept in a{' '}
               <span className="mono">pre-restore-…</span> folder in the app data directory; its
               exact path is shown when the restore finishes.
             </p>

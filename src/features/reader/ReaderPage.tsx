@@ -10,9 +10,10 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { ArrowLeftIcon, CheckIcon, QuoteIcon } from '../../components/Icons';
+import { requestSearchFocus } from '../../app/searchFocus';
 import { sampleArticle, sampleArticleText } from '../../db/seed';
 import { buildDocIndex } from '../../lib/anchor/docIndex';
-import type { NoteRefSource } from '../../lib/anchor/noteRef';
+import { normalizeNoteRefLocator, type NoteRefSource } from '../../lib/anchor/noteRef';
 import { anchorFromSelection } from '../../lib/anchor/fromSelection';
 import { resolveQuote } from '../../lib/anchor/resolve';
 import type { AnchorMatch, DocIndex } from '../../lib/anchor/types';
@@ -22,6 +23,7 @@ import { detectSections, type SectionNode } from '../../lib/text/sections';
 import { truncateWords } from '../../lib/text/sentences';
 import {
   briefContentHash,
+  budgetRefusalFor,
   buildPromptSections,
   generateGroundedBrief,
   regenerateBriefSection,
@@ -33,9 +35,16 @@ import { createBriefStore } from '../../services/brief/persistence';
 import { buildMockBrief, createMockProvider } from '../../services/llm/mock';
 import type { Claim, LlmProvider } from '../../services/llm/provider';
 import type { BriefPromptSection } from '../../services/llm/prompts';
-import { resolveBriefProvider, type BriefProviderResolution } from '../../services/llm/selection';
+import {
+  resolveBriefProvider,
+  resolvedModel,
+  type BriefProviderResolution,
+} from '../../services/llm/selection';
 import type { BriefUsage } from '../../services/llm/brief';
-import { backlinksForSource, getNoteRef } from '../../services/noteRefs';
+import { getLocalServiceStatus } from '../../services/localRuntime';
+import { backlinksForSource, getNoteRef, savePassageRef } from '../../services/noteRefs';
+import { createNote, getNote, listNotes, updateNote } from '../../services/notes';
+import { indexSourceBody } from '../../services/search';
 import {
   createAnnotation,
   deleteAnnotation,
@@ -51,8 +60,18 @@ import type {
 import { extractPaper } from '../../services/pdf/extract';
 import { densityFromCounts, isLikelyScanned } from '../../services/pdf/diagnostics';
 import { isTauriRuntime } from '../../services/ipc';
-import { getKey, getLlmSettings, subscribeLlmSettings } from '../../services/settings';
-import { getSourceOverview, readSourcePdf, type SourceOverview } from '../../services/sources';
+import {
+  getKey,
+  getLlmSettings,
+  saveLlmSettings,
+  subscribeLlmSettings,
+} from '../../services/settings';
+import {
+  getSourceOverview,
+  readSourcePdf,
+  setReadingStatus as setSourceReadingStatus,
+  type SourceOverview,
+} from '../../services/sources';
 import {
   loadPdfJsHandle,
   openDocument,
@@ -77,7 +96,8 @@ import {
   isOrphanedAnnotation,
   undoWindow,
 } from './annotationModel';
-import { SelectionToolbar } from './SelectionToolbar';
+import { SelectionToolbar, type CiteNoteChoice, type CiteSaved } from './SelectionToolbar';
+import { appendCiteMarker, citeNoteBody, citeNoteTitle, recentCiteNotes } from './citeModel';
 import { providerLabelForId } from './briefAckModel';
 import { generateDisabledReason, providerChipLabel } from './briefPaneModel';
 import { announcementFor, jumpScrollTarget } from './jumpTarget';
@@ -96,6 +116,8 @@ import { autoReadingStatus, isReadingStatus, type ReadingStatus } from './readin
 import { ResizeHandle } from './ResizeHandle';
 import { SectionRail } from './SectionRail';
 import { ReaderNotesPanel } from './ReaderNotesPanel';
+import { ShortcutSheet } from './ShortcutSheet';
+import { claimStep, shouldIgnoreShortcut } from './shortcuts';
 import {
   readerDocumentView,
   shouldReadStoredPdf,
@@ -283,7 +305,12 @@ function ReaderArticle() {
   const [backlinkRows, setBacklinkRows] = useState<BacklinkRowRecord[]>([]);
   const [backlinkToken, setBacklinkToken] = useState(0);
   const [focusRef, setFocusRef] = useState<NoteRefRecord | null>(null);
+  const [focusLoading, setFocusLoading] = useState(false);
   const [noteRefError, setNoteRefError] = useState<string | null>(null);
+  /** Set once the anchored focus jump has run for one ref id. */
+  const focusJumpDoneRef = useRef<string | null>(null);
+  /** Stub-mode equivalent of the anchored rects: the sentences to pulse. */
+  const [stubFocus, setStubFocus] = useState<{ start: number; end: number } | null>(null);
 
   // The rail line is source-side: how many notes cite this paper.
   useEffect(() => {
@@ -331,21 +358,31 @@ function ReaderArticle() {
     };
   }, [navigate, refParam]);
 
-  // `?focus=` is shown as an honest pending state; the row has no anchor
-  // rectangles until M3-01's selection flow resolves it.
+  // `?focus=` opens one cited passage. The ref carries its resolved anchor, so
+  // the reader can jump to it; only a ref with `anchor === null` is pending.
   useEffect(() => {
+    focusJumpDoneRef.current = null;
+    setStubFocus(null);
+
     if (focusRefId === null) {
       setFocusRef(null);
+      setFocusLoading(false);
       return undefined;
     }
 
     let cancelled = false;
+    setFocusLoading(true);
+    setFocusRef(null);
     getNoteRef(focusRefId)
       .then((ref) => {
-        if (!cancelled) setFocusRef(ref);
+        if (cancelled) return;
+        setFocusRef(ref);
+        setFocusLoading(false);
       })
       .catch(() => {
-        if (!cancelled) setFocusRef(null);
+        if (cancelled) return;
+        setFocusRef(null);
+        setFocusLoading(false);
       });
 
     return () => {
@@ -409,6 +446,11 @@ function ReaderArticle() {
   const [selection, setSelection] = useState<TextSelectionSnapshot | null>(null);
   const [selectionBusy, setSelectionBusy] = useState(false);
   const [selectionError, setSelectionError] = useState<string | null>(null);
+  const [citeNotes, setCiteNotes] = useState<CiteNoteChoice[]>([]);
+  const [citeLoading, setCiteLoading] = useState(false);
+  const [citeSaving, setCiteSaving] = useState(false);
+  const [citeError, setCiteError] = useState<string | null>(null);
+  const [citeSaved, setCiteSaved] = useState<CiteSaved | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{
     annotation: AnnotationRecord;
     deletedAt: number;
@@ -445,10 +487,137 @@ function ReaderArticle() {
     };
   }, [effectiveSourceId]);
 
+  /**
+   * `?focus=` jump for an anchored ref. A PDF widens to Fit width only when the
+   * user's zoom is below it, then centres the union of the page's rects and
+   * pulses them. The stub has no canvas geometry, so it scrolls to the sentence
+   * covering the stored char range and pulses it instead.
+   */
+  useEffect(() => {
+    const ref = focusRef;
+    if (ref === null || ref.anchor === null) return;
+    if (focusJumpDoneRef.current === ref.id) return;
+
+    const anchor = ref.anchor;
+
+    if (documentView === 'stub') {
+      const charStart = anchor.charStart;
+      const charEnd = anchor.charEnd;
+      if (charStart === null || charEnd === null || charEnd <= charStart) return;
+
+      focusJumpDoneRef.current = ref.id;
+      setStubFocus({ start: charStart, end: charEnd });
+
+      const sentence =
+        STUB.sentences.find(
+          (candidate) => charStart < candidate.end && charEnd > candidate.start,
+        ) ?? null;
+
+      if (sentence !== null) {
+        window.requestAnimationFrame(() => {
+          const target = stubScrollRef.current?.querySelector<HTMLElement>(
+            `[data-stub-start="${sentence.start}"]`,
+          );
+          target?.scrollIntoView({
+            block: 'center',
+            behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+          });
+        });
+      }
+
+      setPulseKey((key) => key + 1);
+      setAnnouncement(
+        sentence === null
+          ? 'Opened the cited passage in the stub document.'
+          : `Opened the cited passage in paragraph ${sentence.paragraphNumber}.`,
+      );
+      return;
+    }
+
+    if (pdfState.status !== 'ready') return;
+    const viewer = viewerRef.current;
+    if (viewer === null) return;
+
+    const rects = anchor.rects;
+    const page = anchor.page ?? rects[0]?.page ?? 1;
+    if (rects.length === 0) {
+      focusJumpDoneRef.current = ref.id;
+      setAnnouncement(`The cited passage on page ${page} has no rectangles to show.`);
+      return;
+    }
+
+    focusJumpDoneRef.current = ref.id;
+
+    const jump = (): void => {
+      const liveViewer = viewerRef.current;
+      if (liveViewer === null) return;
+
+      const pageRects = rects.filter((rect) => rect.page === page);
+      const placed = pageRects.length > 0 ? pageRects : rects;
+      const top = Math.min(...placed.map((rect) => rect.y));
+      const bottom = Math.max(...placed.map((rect) => rect.y + rect.h));
+      const metrics = liveViewer.getJumpMetrics(page);
+
+      liveViewer.setScrollTop(
+        jumpScrollTarget({
+          rectTopOnPage: (top + bottom) / 2,
+          pageTop: metrics.pageTop,
+          scale: metrics.scale,
+          viewportHeight: metrics.viewportHeight,
+        }),
+      );
+      setPulseKey((key) => key + 1);
+      setAnnouncement(`Opened the cited passage on page ${page}.`);
+    };
+
+    const fit = viewer.getFitWidthScale();
+    const current = viewer.getJumpMetrics(page).scale;
+    if (fit > 0 && current < fit - 0.01) {
+      viewer.fitWidth();
+      // Two frames: one for the zoom state to render, one for the new page tops.
+      window.requestAnimationFrame(() => window.requestAnimationFrame(jump));
+      return;
+    }
+
+    jump();
+  }, [documentView, focusRef, pdfState]);
+
   const handleTextSelected = useCallback((snapshot: TextSelectionSnapshot) => {
     setSelection(snapshot);
     setSelectionError(null);
+    setCiteSaved(null);
+    setCiteError(null);
   }, []);
+
+  /**
+   * The stub article has selectable text too, so the same toolbar (and the same
+   * anchor path) works without a PDF. The sentence's `data-stub-start` gives the
+   * original offset, and `STUB.index` turns it into a page for the resolver hint.
+   */
+  const handleStubSelection = useCallback(() => {
+    const native = window.getSelection();
+    if (native === null || native.isCollapsed || native.rangeCount === 0) return;
+
+    const text = native.toString().trim();
+    if (text.length === 0) return;
+
+    const range = native.getRangeAt(0);
+    const startNode = range.startContainer;
+    const startElement =
+      startNode instanceof Element ? startNode : (startNode.parentElement ?? null);
+    const sentence = startElement?.closest<HTMLElement>('[data-stub-start]') ?? null;
+    const start = sentence === null ? Number.NaN : Number(sentence.dataset.stubStart);
+    if (sentence === null || !Number.isFinite(start)) return;
+
+    const box = range.getBoundingClientRect();
+    if (box.width === 0 && box.height === 0) return;
+
+    handleTextSelected({
+      text,
+      page: STUB.index.pageAt(start),
+      rect: { left: box.left, top: box.top, width: box.width, height: box.height },
+    });
+  }, [handleTextSelected]);
 
   const handleCreateAnnotation = useCallback(
     async (color: AnnotationColor, kind: 'highlight' | 'note', body?: string) => {
@@ -508,6 +677,156 @@ function ReaderArticle() {
       }
     },
     [effectiveSourceId, pdfState, selection, detached],
+  );
+
+  /** Why citing cannot start now; the composer shows this instead of guessing. */
+  const citeBlockedReason = useMemo<string | null>(() => {
+    if (detached) {
+      return 'Import this PDF before citing a passage; a locally picked file is not in the library.';
+    }
+    if (sourceLookup === 'loading' || sourceLookup === 'idle') {
+      return 'Looking up this paper in the library…';
+    }
+    if (sourceOverview === null) {
+      return 'This paper is not in the library, so a passage cannot be cited into a note yet.';
+    }
+    if (projectId === undefined) {
+      return 'Choose or create a project to file this citation in a note.';
+    }
+    return null;
+  }, [detached, projectId, sourceLookup, sourceOverview]);
+
+  const handleCiteOpen = useCallback(() => {
+    setCiteError(null);
+    setCiteSaved(null);
+
+    if (projectId === undefined) {
+      setCiteNotes([]);
+      setCiteLoading(false);
+      return;
+    }
+
+    setCiteLoading(true);
+    listNotes(projectId)
+      .then((notes) => {
+        setCiteNotes(
+          recentCiteNotes(notes).map((note) => ({
+            id: note.id,
+            title: note.title ?? '',
+          })),
+        );
+      })
+      .catch((error: unknown) => setCiteError(messageOf(error)))
+      .finally(() => setCiteLoading(false));
+  }, [projectId]);
+
+  /**
+   * Cites the current selection into a new or existing note. The anchor comes
+   * from the same resolver the highlight flow uses, so the ref carries the
+   * verbatim quote, its rectangle map and the char range the reader jumps to.
+   */
+  const handleCiteConfirm = useCallback(
+    async (choice: { noteId: string | null; locator: string | null }) => {
+      if (selection === null || citeSaving) return;
+      if (citeBlockedReason !== null) {
+        setCiteError(citeBlockedReason);
+        return;
+      }
+      if (sourceOverview === null) {
+        setCiteError('This paper is not in the library, so a passage cannot be cited yet.');
+        return;
+      }
+
+      const docIndex =
+        pdfState.status === 'ready'
+          ? pdfState.docIndex
+          : documentView === 'stub'
+            ? STUB.index
+            : null;
+      if (docIndex === null) {
+        setCiteError('Citing a passage needs the extracted text layer for this PDF.');
+        return;
+      }
+
+      const resolved = anchorFromSelection(docIndex, selection.text, {
+        pageHint: selection.page,
+      });
+      if (!resolved.ok) {
+        setCiteError(resolved.message);
+        return;
+      }
+
+      const anchor = resolved.anchor;
+      const locator = normalizeNoteRefLocator(choice.locator);
+      const citeKey = sourceOverview.citeKey;
+
+      setCiteSaving(true);
+      setCiteError(null);
+      try {
+        let noteId: string;
+        let noteTitle: string;
+
+        if (choice.noteId === null) {
+          const title = citeNoteTitle(sourceOverview.title);
+          const created = await createNote({
+            title,
+            body: citeNoteBody({ quote: anchor.quote, citeKey, locator }),
+            ...(projectId === undefined ? {} : { projectId }),
+          });
+          noteId = created.id;
+          noteTitle = (created.title ?? '').trim() || title;
+        } else {
+          const note = await getNote(choice.noteId);
+          noteTitle = (note.title ?? '').trim() || 'Untitled note';
+          await updateNote({
+            id: note.id,
+            title: note.title,
+            body: appendCiteMarker(note.body, citeKey, locator),
+          });
+          noteId = note.id;
+        }
+
+        await savePassageRef({
+          noteId,
+          sourceId: sourceOverview.id,
+          quote: anchor.quote,
+          locator,
+          prefix: anchor.prefix,
+          suffix: anchor.suffix,
+          anchor: {
+            page: anchor.page,
+            rects: anchor.rects,
+            method: anchor.method === 'orphan' ? 'context' : anchor.method,
+            confidence: anchor.confidence,
+            charStart: anchor.charStart,
+            charEnd: anchor.charEnd,
+          },
+        });
+
+        setCiteSaved({ noteId, noteTitle });
+        window.getSelection()?.removeAllRanges();
+        handleBacklinksChanged();
+        setAnnouncement(
+          resolved.partial === true
+            ? `Cited the parts of the selection that matched the text layer in ${noteTitle}.`
+            : `Cited the passage in ${noteTitle}.`,
+        );
+      } catch (error: unknown) {
+        setCiteError(messageOf(error));
+      } finally {
+        setCiteSaving(false);
+      }
+    },
+    [
+      citeBlockedReason,
+      citeSaving,
+      documentView,
+      handleBacklinksChanged,
+      pdfState,
+      projectId,
+      selection,
+      sourceOverview,
+    ],
   );
 
   const flushPendingDelete = useCallback(
@@ -662,10 +981,14 @@ function ReaderArticle() {
   const [regeneratingSectionId, setRegeneratingSectionId] = useState<string | null>(null);
   /** A section regeneration that stopped before calling the provider. */
   const [regenerateFailure, setRegenerateFailure] = useState<BriefRegenerateFailure | null>(null);
+  /** The monthly budget read with the provider; 0 means no check. */
+  const budgetUsdRef = useRef(0);
   const [pulseKey, setPulseKey] = useState(0);
   const [announcement, setAnnouncement] = useState('');
   /** Scroll offset and claim to return to when Esc cancels a jump. */
   const savedJumpRef = useRef<{ scrollTop: number; claimId: string } | null>(null);
+  /** Set by `j`/`k` so the new brief row scrolls into view after it re-renders. */
+  const claimRowScrollRef = useRef(false);
   /** Ignore a late pipeline result once a newer run or PDF replaced it. */
   const briefRunRef = useRef(0);
 
@@ -705,6 +1028,7 @@ function ReaderArticle() {
   const resolveProviderNow = useCallback(async (): Promise<BriefProviderResolution> => {
     try {
       const settings = await getLlmSettings();
+      budgetUsdRef.current = settings.monthlyBudgetUsd;
       return await resolveBriefProvider({
         settings: {
           provider: settings.provider,
@@ -781,6 +1105,8 @@ function ReaderArticle() {
 
   const [paneWidths, setPaneWidths] = useState(readPaneWidths);
   const [briefOpen, setBriefOpen] = useState(false);
+  /** `?` sheet; non-modal, so the panes behind it keep working. */
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   useEffect(() => {
     const onResize = (): void => setViewportWidth(window.innerWidth);
@@ -824,6 +1150,42 @@ function ReaderArticle() {
     setNotesOpen(fitted.notes);
   }, [briefOpen, notesOpen, viewportWidth]);
 
+  /** A `n` that had to open the margin first focuses the composer once mounted. */
+  const pendingComposerFocus = useRef(false);
+
+  /** Put the caret in the margin's title field, reopening a collapsed composer. */
+  const focusNoteComposer = useCallback((): void => {
+    const input = document.getElementById('reader-notes-composer-title');
+    if (input instanceof HTMLInputElement) {
+      input.focus();
+      return;
+    }
+
+    const reopen = document.querySelector<HTMLButtonElement>('#reader-notes .reader-notes__write');
+    if (reopen === null) return;
+    reopen.click();
+    requestAnimationFrame(() => {
+      document.getElementById('reader-notes-composer-title')?.focus();
+    });
+  }, []);
+
+  /** `n`: open the notes margin when it is closed, then focus its composer. */
+  const openNoteComposer = useCallback((): void => {
+    if (notesOpen) {
+      focusNoteComposer();
+      return;
+    }
+    lastAuxPaneOpened.current = 'notes';
+    pendingComposerFocus.current = true;
+    setNotesOpen(true);
+  }, [focusNoteComposer, notesOpen]);
+
+  useEffect(() => {
+    if (!notesOpen || !pendingComposerFocus.current) return;
+    pendingComposerFocus.current = false;
+    focusNoteComposer();
+  }, [focusNoteComposer, notesOpen]);
+
   const statusKey = `researchSpace.reader.status.${sourceId ?? 'stub'}`;
   const [readingStatus, setReadingStatus] = useState<ReadingStatus>(() =>
     readReadingStatus(statusKey, sourceId === undefined ? 'read' : 'unread'),
@@ -840,6 +1202,22 @@ function ReaderArticle() {
     setReadingStatus(next);
     readingStatusRef.current = next;
   }, [sourceId, statusKey]);
+
+  /**
+   * Writes one status change to the library. Desktop only, and never for the
+   * sample or a detached file: those have no library row. Automatic traffic
+   * keeps the monotonic rule; the dropdown sends `manual: true` and may lower
+   * the stored status. A failed write leaves this session's chip alone.
+   */
+  const persistReadingStatus = useCallback(
+    (next: ReadingStatus, manual: boolean): void => {
+      if (!isTauriRuntime() || sourceId === undefined || isSampleSource) return;
+      void setSourceReadingStatus(sourceId, next, { manual }).catch(() => {
+        // The reader still shows the session status; the next transition retries.
+      });
+    },
+    [isSampleSource, sourceId],
+  );
 
   /* ------------------------------------------------------------ stub brief */
 
@@ -987,6 +1365,21 @@ function ReaderArticle() {
         setReadingStatus('unread');
         readingStatusRef.current = 'unread';
         writeReadingStatus(statusKey, 'unread');
+        persistReadingStatus('unread', false);
+
+        // A stored paper's extracted text feeds the search index once per open.
+        // Best effort: a failure leaves the previous body in place and the next
+        // launch's backfill retries. Only sizes are logged, never paper text.
+        const extractedText = extraction === null ? null : extraction.docText;
+        if (!local && extractedText !== null && isTauriRuntime()) {
+          void indexSourceBody(effectiveSourceId, extractedText).catch((error: unknown) => {
+            console.warn('Reading index was not updated.', {
+              sourceIdChars: effectiveSourceId.length,
+              textChars: extractedText.length,
+              errorChars: messageOf(error).length,
+            });
+          });
+        }
 
         // Restore a previously stored brief for this source. The content hash
         // keeps a brief from another version of the same file off the pane, and
@@ -1036,7 +1429,7 @@ function ReaderArticle() {
         });
       }
     },
-    [briefStore, sourceId, statusKey],
+    [briefStore, effectiveSourceId, sourceId, statusKey, persistReadingStatus],
   );
 
   const handleOpenFile = useCallback(
@@ -1176,10 +1569,31 @@ function ReaderArticle() {
     return first ?? null;
   }, [activeClaimId, briefState]);
 
-  const highlightAnchor = useMemo(() => {
+  const briefHighlightAnchor = useMemo(() => {
     if (activeAnchor === null || activeAnchor.rects.length === 0) return null;
     return { rects: activeAnchor.rects };
   }, [activeAnchor]);
+
+  /** An anchored `?focus=` wins over the brief highlight while it is open. */
+  const highlightAnchor = useMemo(() => {
+    const anchor = focusRef?.anchor;
+    if (anchor !== null && anchor !== undefined && anchor.rects.length > 0) {
+      return { rects: anchor.rects };
+    }
+    return briefHighlightAnchor;
+  }, [briefHighlightAnchor, focusRef]);
+
+  // `j`/`k` move the active claim and the document highlight through
+  // `activeClaimId`; only those keys pull the brief row itself into view.
+  useEffect(() => {
+    if (!claimRowScrollRef.current) return;
+    claimRowScrollRef.current = false;
+    if (activeClaimId === null) return;
+    document.querySelector<HTMLElement>(`[data-claim-id="${activeClaimId}"]`)?.scrollIntoView({
+      block: 'nearest',
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
+  }, [activeClaimId]);
 
   const handleGenerateBrief = useCallback(async () => {
     if (detached) return;
@@ -1210,6 +1624,37 @@ function ReaderArticle() {
 
     const provider = resolution.kind === 'mock' ? mockBriefProvider() : resolution.provider;
     const model = resolution.kind === 'mock' ? 'mock' : resolution.model;
+
+    // A configured budget is checked once per session's usage read, before the
+    // provider is called. Browser mode has no stored usage, so the check is a
+    // no-op there.
+    let budgetRefusal: string | null;
+    try {
+      budgetRefusal = await budgetRefusalFor(budgetUsdRef.current);
+    } catch (error) {
+      if (briefRunRef.current !== run) return;
+      setBriefState({
+        status: 'failed',
+        error: {
+          code: 'E_LLM_BUDGET',
+          message: `This month's spend could not be read, so the budget could not be checked. ${messageOf(error)}`,
+          issues: [],
+        },
+        issues: [],
+        hint: 'Settings → Providers',
+      });
+      return;
+    }
+    if (briefRunRef.current !== run) return;
+    if (budgetRefusal !== null) {
+      setBriefState({
+        status: 'failed',
+        error: { code: 'E_LLM_BUDGET', message: budgetRefusal, issues: [] },
+        issues: [],
+        hint: 'Raise the monthly budget in Settings, or wait until next month.',
+      });
+      return;
+    }
 
     setBriefState({ status: 'generating', phase: 'prompt' });
 
@@ -1244,6 +1689,52 @@ function ReaderArticle() {
     setBriefState({ status: 'ready', result });
     setActiveClaimId(result.brief.sections[0]?.claims[0]?.id ?? null);
   }, [detached, mockBriefProvider, pdfState, resolveProviderNow, sourceId]);
+
+  /**
+   * Explicit "use the local model" choice after a key failure. It saves the
+   * local preference (keeping the budget), then either generates at once or
+   * opens the provider settings when the runtime or model is not ready. A save
+   * failure leaves an app-authored message, never upstream text.
+   */
+  const handleUseLocalModel = useCallback(async () => {
+    try {
+      const settings = await getLlmSettings();
+      await saveLlmSettings({
+        provider: 'ollama',
+        model: '',
+        baseUrl: '',
+        monthlyBudgetUsd: settings.monthlyBudgetUsd,
+      });
+    } catch {
+      setBriefState({
+        status: 'failed',
+        error: {
+          code: 'E_LLM_PROVIDER',
+          message:
+            'The local model could not be selected. Open Settings → Providers and try again.',
+          issues: [],
+        },
+        hint: 'Settings → Providers',
+      });
+      return;
+    }
+
+    const model = resolvedModel('ollama', '');
+    try {
+      const service = await getLocalServiceStatus();
+      if (service.mode === 'notInstalled' || !service.models.includes(model)) {
+        navigate('/settings');
+        return;
+      }
+    } catch {
+      // Without a readable service no local run is possible; the setup card
+      // explains why instead of a raw IPC message.
+      navigate('/settings');
+      return;
+    }
+
+    await handleGenerateBrief();
+  }, [handleGenerateBrief, navigate]);
 
   const handleRegenerateSection = useCallback(
     async (sectionId: string) => {
@@ -1282,6 +1773,25 @@ function ReaderArticle() {
           code: 'E_LLM_PROVIDER',
           reason: `This brief was generated with ${existing.model}; finish or regenerate it before switching models.`,
         });
+        return;
+      }
+
+      let budgetRefusal: string | null;
+      try {
+        budgetRefusal = await budgetRefusalFor(budgetUsdRef.current);
+      } catch (error) {
+        if (briefRunRef.current !== run) return;
+        setRegeneratingSectionId(null);
+        setRegenerateFailure({
+          code: 'E_LLM_BUDGET',
+          reason: `This month's spend could not be read, so the budget could not be checked. ${messageOf(error)}`,
+        });
+        return;
+      }
+      if (briefRunRef.current !== run) return;
+      if (budgetRefusal !== null) {
+        setRegeneratingSectionId(null);
+        setRegenerateFailure({ code: 'E_LLM_BUDGET', reason: budgetRefusal });
         return;
       }
 
@@ -1421,16 +1931,21 @@ function ReaderArticle() {
       if (next !== readingStatusRef.current) {
         readingStatusRef.current = next;
         setReadingStatus(next);
+        persistReadingStatus(next, false);
       }
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [pdfState]);
+  }, [pdfState, persistReadingStatus]);
 
-  const handleManualStatus = useCallback((next: ReadingStatus) => {
-    readingStatusRef.current = next;
-    setReadingStatus(next);
-  }, []);
+  const handleManualStatus = useCallback(
+    (next: ReadingStatus) => {
+      readingStatusRef.current = next;
+      setReadingStatus(next);
+      persistReadingStatus(next, true);
+    },
+    [persistReadingStatus],
+  );
 
   /* --------------------------------------------------------- section rail */
 
@@ -1563,15 +2078,19 @@ function ReaderArticle() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (shouldIgnoreShortcut(event.target)) return;
 
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT')
-      ) {
+      if (event.key === '?') {
+        event.preventDefault();
+        setShortcutsOpen((open) => !open);
+        return;
+      }
+
+      // The sheet is non-modal but owns Escape while it is up, so closing it
+      // never also closes a pane behind it.
+      if (event.key === 'Escape' && shortcutsOpen) {
+        event.preventDefault();
+        setShortcutsOpen(false);
         return;
       }
 
@@ -1599,7 +2118,54 @@ function ReaderArticle() {
         }
       }
 
-      if (pdfState.status === 'ready') return;
+      // Focus the shell's search box; the shell owns the input and the focus.
+      if (event.key === '/') {
+        event.preventDefault();
+        requestSearchFocus();
+        return;
+      }
+
+      if (event.key === 'b') {
+        event.preventDefault();
+        handleToggleBrief();
+        return;
+      }
+
+      if (event.key === 'm') {
+        event.preventDefault();
+        handleToggleNotes();
+        return;
+      }
+
+      if (event.key === 'n') {
+        event.preventDefault();
+        openNoteComposer();
+        return;
+      }
+
+      // A real PDF's claims live in the brief pane, so `j`/`k` walk the same
+      // ordered claim list the pane prints and the highlight follows the id.
+      if (pdfState.status === 'ready') {
+        if (event.key === 'j' || event.key === 'k') {
+          if (briefClaims.length === 0) return;
+          event.preventDefault();
+          const current = briefClaims.findIndex((claim) => claim.id === activeClaimId);
+          const next = briefClaims[claimStep(current, event.key, briefClaims.length)];
+          if (next === undefined || next.id === activeClaimId) return;
+          claimRowScrollRef.current = true;
+          setActiveClaimId(next.id);
+          return;
+        }
+
+        if (event.key === 'Enter') {
+          if (activeClaimId === null) return;
+          event.preventDefault();
+          handleClaimActivate(activeClaimId);
+          return;
+        }
+
+        return;
+      }
 
       if (event.key === 'j' || event.key === 'k') {
         if (entries.length === 0) return;
@@ -1634,7 +2200,22 @@ function ReaderArticle() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeId, briefOpen, entries, notesOpen, pdfState.status, restoreJump, selection]);
+  }, [
+    activeClaimId,
+    activeId,
+    briefClaims,
+    briefOpen,
+    entries,
+    handleClaimActivate,
+    handleToggleBrief,
+    handleToggleNotes,
+    notesOpen,
+    openNoteComposer,
+    pdfState.status,
+    restoreJump,
+    selection,
+    shortcutsOpen,
+  ]);
 
   const handleDocumentKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -1953,6 +2534,7 @@ function ReaderArticle() {
                 {...(regenerateFailure === null ? {} : { regenerateFailure })}
                 sectionTitles={sectionTitles}
                 onGenerate={() => void handleGenerateBrief()}
+                onUseLocalModel={() => void handleUseLocalModel()}
                 onClaimActivate={handleClaimActivate}
                 onRegenerateSection={(sectionId) => void handleRegenerateSection(sectionId)}
               />
@@ -2059,22 +2641,42 @@ function ReaderArticle() {
               busy={selectionBusy}
               error={selectionError}
               disabledReason={detached ? DETACHED_ANNOTATION_REASON : null}
+              cite={{
+                loading: citeLoading,
+                notes: citeNotes,
+                saving: citeSaving,
+                error: citeError,
+                saved: citeSaved,
+                blockedReason: citeBlockedReason,
+                onConfirm: (choice) => void handleCiteConfirm(choice),
+              }}
+              onCiteOpen={handleCiteOpen}
               onHighlight={(color) => void handleCreateAnnotation(color, 'highlight')}
               onNote={(body) => void handleCreateAnnotation('yellow', 'note', body)}
               onDismiss={() => {
                 setSelection(null);
                 setSelectionError(null);
+                setCiteSaved(null);
+                setCiteError(null);
               }}
             />
           )}
-          {focusRefId !== null ? (
+          {focusRefId !== null &&
+          (focusLoading || (focusRef?.anchor != null && documentView === 'loading')) ? (
             <div className="library-notice" role="status" style={{ margin: '8px 12px 0' }}>
-              <strong>Passage pending resolution.</strong>{' '}
-              {focusRef === null
-                ? 'This citation is stored as a passage reference.'
-                : `“${focusRef.quote ?? focusRef.locator ?? 'Citation'}” (${focusRef.citeKey}).`}{' '}
-              The anchor has no rectangles yet, so there is nothing to jump to. Selecting text to
-              anchor a passage (M3-01) is not implemented.
+              <strong>Opening the cited passage…</strong>
+            </div>
+          ) : null}
+          {focusRefId !== null && focusRef !== null && focusRef.anchor === null ? (
+            <div className="library-notice" role="status" style={{ margin: '8px 12px 0' }}>
+              <strong>No anchor yet.</strong>{' '}
+              {`“${focusRef.quote ?? focusRef.locator ?? 'Citation'}” (${focusRef.citeKey}) was saved without a selected passage, so there is nothing to highlight. Cite it again from the reader to add the passage anchor.`}
+            </div>
+          ) : null}
+          {focusRefId !== null && !focusLoading && focusRef === null && noteRefError === null ? (
+            <div className="library-notice" role="status" style={{ margin: '8px 12px 0' }}>
+              <strong>This citation could not be opened.</strong> The reference may have been
+              removed from its note.
             </div>
           ) : null}
           {noteRefError !== null ? (
@@ -2118,6 +2720,8 @@ function ReaderArticle() {
                   aria-label="Stub document text"
                   onScroll={handleStubScroll}
                   onKeyDown={handleDocumentKeyDown}
+                  onMouseUp={handleStubSelection}
+                  onKeyUp={handleStubSelection}
                 >
                   <article className="doc__page">
                     <h1 className="doc__title">{sampleArticle.title}</h1>
@@ -2142,15 +2746,31 @@ function ReaderArticle() {
                             range !== undefined &&
                             activeResolved.charStart < range.end &&
                             activeResolved.charEnd > range.start;
+                          const isCited =
+                            stubFocus !== null &&
+                            range !== undefined &&
+                            stubFocus.start < range.end &&
+                            stubFocus.end > range.start;
                           return (
                             <span
                               key={`${paragraph.id}-${index}`}
-                              className={
-                                isActive ? 'doc__sentence doc__sentence--active' : 'doc__sentence'
-                              }
+                              className={[
+                                'doc__sentence',
+                                isActive ? 'doc__sentence--active' : '',
+                                isCited ? 'doc__sentence--focus' : '',
+                              ]
+                                .filter((name) => name.length > 0)
+                                .join(' ')}
                               data-claim-highlight={isActive ? 'true' : undefined}
+                              data-cited-passage={isCited ? 'true' : undefined}
                               data-stub-start={range?.start}
-                              title={isActive ? 'Highlighted by the active claim' : undefined}
+                              title={
+                                isActive
+                                  ? 'Highlighted by the active claim'
+                                  : isCited
+                                    ? 'Highlighted by the cited passage'
+                                    : undefined
+                              }
                             >
                               {sentence}
                               {index < paragraph.sentences.length - 1 ? ' ' : ''}
@@ -2215,6 +2835,8 @@ function ReaderArticle() {
           />
         ) : null}
       </div>
+
+      {shortcutsOpen ? <ShortcutSheet onClose={() => setShortcutsOpen(false)} /> : null}
 
       {pendingDelete === null ? null : (
         <div

@@ -47,6 +47,7 @@ The shell is constant: title bar with app mark, primary nav (Library, Board, Not
 - Row: checkbox, title (one line, ellipsis), authors (one line), year, venue, reading-status dot, coverage badge or `--`.
 - Coverage `< 80%` shows amber with `!`; clicking opens the coverage panel.
 - Selected row shows a right-side inspector when the window is >= 1280 px; below that, the inspector is a drawer. Inspector: metadata, abstract, tags, collections, reading status, actions (Open, Generate brief, Export citation, Delete).
+- Delete is in the inspector only. It opens an inline confirmation: “Delete “<title>”? Its notes and briefs stay; the PDF stays on disk.” Cancel keeps the paper; confirming soft-deletes it, clears the selection, drops the row and its counts, and shows a notice naming the paper. A failure stays inline in the inspector.
 - Sorting: Added, Title, Year, Last read. Filters combine: status, tag, collection, has PDF, metadata incomplete.
 - Bulk actions on selection: add to collection, tag, set status, export, delete.
 
@@ -134,17 +135,22 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 - Header: coverage badge, model used (small), regenerate menu (whole paper / this section).
 - Header model chip reads "Local, <model>" when the brief came from Local (Ollama); hosted briefs keep their provider and model label.
 - Local privacy: under the chip, one line says "Runs on this machine via Ollama; no text leaves this computer." The first-generation acknowledgement is not required for Mock or Local.
+- Local generation runs one section at a time, so it can take a little longer and a weak section is skipped rather than failing the whole brief; the progress line still shows the phase and elapsed time. Hosted providers keep the single call.
 - Meta line under the header: tokens, attempts, and an estimated cost for this brief, not a running total. It reads `~$0.018` for a listed hosted model, `free (local)` for Mock and Local (Ollama), `included in subscription` for OpenCode Go, and `price not listed` for a model without one. Hovering the estimate gives its basis: the stored usage times the model's list price per 1M input/output tokens.
 - TL;DR in 2-3 lines; section summaries grouped by section; claims under each summary as a vertical list.
 - Claim row: kind glyph (text label, not colour alone: `METHOD`, `RESULT`, `CLAIM`, `LIMIT`), claim text, quote count. Claims with unresolved quotes render with a dashed left border and "quote not found" label.
 - Terms and open questions collapse at the bottom.
 - If no brief: empty state with model selector, estimated cost, and one button. If brief failed: error code, message, "Try again", "Switch model".
+- Either state offers a secondary "Use local model instead" button, only when the failure is `E_LLM_AUTH` (no key or a rejected key), with the hint "Runs on this machine. If it is not set up yet, Settings opens the setup." It saves the provider as Local (Ollama) with the default model and keeps the monthly budget; if the local service already has the model it generates at once, otherwise it opens Settings → Providers at the Local setup card. It is an explicit switch, never an automatic fallback, and no other error code offers it.
+- Monthly budget: before Generate, Regenerate, Regenerate section and Run with provider, a nonzero budget is checked against this month's stored usage. When estimated spend has reached the budget, the brief pane shows `E_LLM_BUDGET` with "Monthly budget reached ($X of $Y). Raise it in Settings, or wait until next month." A section regeneration reports the same sentence above the retained brief. A zero budget means no limit; browser mode has no stored usage and skips the check. If the usage read itself fails, the pane says the spend could not be read and points at Settings rather than generating blind.
+- Settings → Providers shows, under the monthly budget field, "This month: $X across N calls" from the same usage read, plus a note when a model has no list price (its tokens count as zero). The read happens once per session; in a browser the line says this month's spend is not available there.
 
 ### 5.3 Document pane
 
 - Continuous vertical scroll, pages stacked with a 12 px gap.
 - Toolbar: page indicator, zoom out/in, Fit width, Fit page, rotate (view only), search in document (`Ctrl+F` local), annotation colour.
-- Text layer enabled for selection; selection opens a small toolbar: Highlight (4 colours), Underline, Add note, Copy quote, Cite in note.
+- Text layer enabled for selection; selection opens a small toolbar: Highlight (4 colours), Note, Cite passage and Close. Cite passage saves the selected quote into a new or existing note and stores its anchor, so the note's Jump to passage returns to the same sentence.
+- Cite passage offers the eight most recent notes of the active project plus "New note", an optional locator ("p. 12"), inline failures and a busy state. A locally picked file, a paper with no library row, or no active project explains why it cannot cite instead of creating an unattached row. The confirmation names the note and links to it with Open note.
 - Annotation overlay: translucent rects, 20% opacity, multiply blend; hover raises to 35% and shows the comment; click selects and shows the inspector popover.
 - Page thumbnails toggle in the toolbar; hidden by default.
 
@@ -155,6 +161,7 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 - The composer requires a body; a title alone is not saved. A saved note is an ordinary note filed under the active project, and the panel appends the paper's `[@citeKey]` when the body does not already cite it, so the note is backlinked here and appears on the Notes screen. A link with no library row saves the note unlinked and says so; it never borrows the sample paper's cite key.
 - Clicking a row expands an inline editor with the same 800 ms autosave as the Notes screen, `Ctrl+Enter` to save now, and `Esc` or Close to flush and collapse. Leaving the panel or opening another paper flushes the latest edit; a failed save keeps the editor open with Retry.
 - Loading, empty ("No notes on this paper yet") and failed states stay inside the margin; the failed state offers Retry, and the rest of the reader remains usable.
+- A passage cited from the document pane reaches this paper's notes through the note that carries its marker, and the note's Cited passages row jumps back to the anchored passage. The margin count refreshes after a save.
 
 ## 6. Claim row
 
@@ -182,10 +189,13 @@ Behaviour: the row is a button, reachable with `Tab` and activated with `Enter` 
 
 Reduced motion: no pulse; a static 2 px outline appears for 1.2 s instead. Jump duration is instant (`scrollTo` without smooth) when reduced motion is on.
 
+Anchored passage (`?focus=<refId>`): when the ref carries an anchor, the same rules apply. Fit width is used only when the current zoom is below it; the union of the passage's rectangles is centred and pulsed, the page announces "Opened the cited passage on page N", and no pending notice is shown. "Opening the cited passage…" covers the load. A ref saved without selected text has `anchor === null` and shows the pending notice instead of a jump; a member-style `Jump to passage` link in the note editor uses this route.
+
 ## 8. Annotations
 
 - Selection toolbar appears within 120 px of the selection, above it when space allows.
 - Highlight creates an `annotation` plus an `anchor` row; note annotations open a small composer with Markdown body.
+- Cite passage creates or appends to a note, writes the `note_refs` row and gives the ref one `anchor` at `quote_index = 0`; re-citing the same passage replaces that anchor instead of adding a second. A ref saved without a selection has no anchor and says "No anchor yet" in the note editor.
 - Annotation inspector: colour swatches, comment editor, "Cite in note", "Delete". Deleting is immediate with a 5 s undo toast.
 - Annotations are keyboard reachable from the rail; each is a button labelled `Highlight, page 4: "quote..."`.
 
@@ -285,7 +295,7 @@ Providers tab per provider: key status ("Stored in Windows Credential Manager"),
 
 **Local (Ollama).** A card, not a key form: Local shows no key fields and no "Save to keychain". It has a model field (default `qwen3:4b`, with `qwen3:8b`, `gemma3:4b` and `llama3.2:3b` offered as hints) and one "Set up local model" action. Before the click the card discloses the first-use downloads (about 1.6 GB runtime plus about 2.5 GB model, and about 7 GB free during setup) and says the runtime is not bundled with the installer. Setup runs through visible stages: runtime download with byte progress and Cancel, automatic private server start, model pull with progress and Cancel, then Ready with the endpoint, who serves it (your installed Ollama or the app's private one) and the installed models. An Ollama already running on `127.0.0.1:11434` is used as-is, without the runtime download or a server start, and the model pulls into that install's store. A failed step shows one plain sentence and "Try again"; browser mode says local models need the desktop app. A 4B model needs roughly 4-5 GB of RAM, and the first generation waits while the model loads into memory.
 
-Privacy tab states, in plain text: "Papers stay on this machine. Briefs send the text of selected sections to the provider you choose; Local (Ollama) keeps the call on this machine. Metadata lookups send DOIs/titles to Crossref and arXiv. No telemetry." First-time local setup downloads the Ollama runtime from GitHub and the selected model from Ollama's registry; neither carries paper text, and afterwards the model runs on this machine. Storage shows data dir, size, backup, restore, purge deleted.
+Privacy tab states, in plain text: "Papers stay on this machine. Briefs send the text of selected sections to the provider you choose; Local (Ollama) keeps the call on this machine. Metadata lookups send DOIs/titles to Crossref and arXiv. No telemetry." First-time local setup downloads the Ollama runtime from GitHub and the selected model from Ollama's registry; neither carries paper text, and afterwards the model runs on this machine. Storage shows data dir, size, backup, restore, purge deleted. It lists backups in the app data directory and, below that, accepts an absolute folder path with "List backups there"; each listed backup has its own Restore, which uses the same confirmation, safety copy and result summary as the app-data list. After a restore the panel says to restart the app if any screen still shows the old library.
 
 ### 12.1 Splash screen
 
@@ -318,29 +328,29 @@ Badge tooltip: `43 of 50 claims resolved (38 exact, 5 fuzzy, 7 orphaned)`. Panel
 | `skimming` | Opened, not finished | Auto after 20 s and <= 60% of pages viewed, or manual |
 | `read` | Finished or explicitly marked | Auto when the last page is viewed for 5 s, or manual |
 
-Auto transitions only upgrade (`unread -> skimming -> read`) and never downgrade; manual changes win and set `status_locked` in settings for that paper (a per-paper flag stored in `tags`? no: a `reading_status` update is manual, auto rules skip papers whose status changed in the last 24 h). The status menu is in the rail footer and the library inspector.
+Auto transitions only upgrade (`unread -> skimming -> read`) and never downgrade. A manual choice is written exactly as picked, in either direction, so the library can move a paper from `read` back to `unread`; the reader writes automatic changes through the monotonic path and the dropdown through the manual path. The status menu is in the rail footer and the library inspector.
 
 ## 15. Keyboard map
 
+Only shortcuts wired in this build are listed; the reader's `?` sheet lists the reader-scoped ones.
+
 | Keys | Action |
 |---|---|
-| `j` / `k` | Next / previous claim (brief pane) or result row |
-| `Enter` | Jump to focused claim's quote; open focused paper |
-| `Esc` | Dismiss popover; leave jump (return to brief); close dialog |
-| `o` | Open focused paper in reader |
-| `Ctrl+K` | Command palette |
-| `/` | Focus search in current screen |
-| `g` then `l` / `b` / `n` | Go to Library / Board / Notes |
-| `n` | New note (Notes screen) |
-| `h` | Highlight selection (document pane) |
-| `Ctrl+Enter` | Save note immediately |
-| `Ctrl+Shift+C` | Cite in note (Notes screen) |
-| `Ctrl+F` | Search inside the open PDF |
-| `?` | Shortcut help |
-| `0` | Fit page in reader; fit view on board |
-| `1`..`4` | Highlight colour (when a selection exists) |
+| `j` / `k` | Next / previous claim in the reader brief; next / previous row in the library |
+| `Enter` | Jump to the active claim's quote (reader); open the selected paper (library) |
+| `Esc` | Close the shortcut sheet, a dialog or popover; dismiss a selection; leave a jump; close a pane |
+| `o` | Open the selected paper in the reader (library) |
+| `Ctrl+K` | Focus the search box in the top bar |
+| `/` | Focus the search box in the top bar (reader) |
+| `n` | Open the notes margin and focus the Note title field (reader) |
+| `b` | Show or hide the brief pane (reader) |
+| `m` | Show or hide the notes pane (reader) |
+| `?` | Show or hide the reader's shortcut sheet |
+| `Ctrl+Enter` | Save the note being edited immediately |
+| `Ctrl+Shift+C` | Insert a citation at the caret (note editor) |
+| `0` | Fit the page in the reader |
 
-Single-letter shortcuts are ignored while an input, textarea, or contenteditable has focus.
+Single-letter shortcuts are ignored while an input, textarea, select, or contenteditable has focus, and while a modifier is held.
 
 ## 16. States
 
@@ -349,6 +359,7 @@ Single-letter shortcuts are ignored while an input, textarea, or contenteditable
 | Library | Illustration-free text, "Import your first papers", drop zone button | Skeleton rows; import queue visible | DB open failure: full-screen with data dir path and "Open folder" |
 | Reader | No paper: return to library | Page skeleton, "Extracting page 3 of 15" | PDF parse error code + "Re-import" |
 | Brief | Model selector, cost estimate, Generate | Streaming text with a subtle caret, coverage "pending" | Error code, retry, switch model, regenerate section |
+| Hosted key missing | Provider-issue block with "Use local model instead"; "Add key" stays in Settings | — | Rejected key: the same block and actions, with "Try again" |
 | Search | Recent searches, tags | Inline spinner in input, results skeleton | "Search index unavailable" + rebuild action |
 | Notes | "Write your first note" + create | Autosave indicator | "Could not save" with retry and local draft copy |
 | Board | Drop papers here / add from library | Imported nodes fade in | Layout load failure: "Start with an empty board" |

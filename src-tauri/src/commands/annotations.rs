@@ -111,6 +111,62 @@ fn validate_body(body: Option<&str>) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// Checks the resolved geometry every anchor writer shares: a 1-based page, a
+/// locating method, a non-empty range, confidence in 0..1 and finite rects.
+///
+/// Shared with `commands::note_refs`, where a passage citation attaches the
+/// anchor the reader resolved from a text selection.
+pub(crate) fn validate_anchor_geometry(
+    page: i64,
+    rects: &[AnchorRect],
+    method: &str,
+    confidence: f64,
+    char_start: i64,
+    char_end: i64,
+) -> Result<(), CommandError> {
+    if page < 1 {
+        return Err(CommandError::validation("An anchor needs a 1-based page.")
+            .with_details(json!({ "field": "anchor.page" })));
+    }
+    validate_method(method)?;
+
+    if char_start < 0 || char_end <= char_start {
+        return Err(CommandError::validation(
+            "The anchor range must be a non-empty, non-negative span.",
+        )
+        .with_details(json!({ "field": "anchor.charStart" })));
+    }
+    if !confidence.is_finite() || !(0.0..=1.0).contains(&confidence) {
+        return Err(
+            CommandError::validation("Anchor confidence must be between 0 and 1.")
+                .with_details(json!({ "field": "anchor.confidence" })),
+        );
+    }
+    if rects.len() > ANCHOR_RECTS_MAX {
+        return Err(CommandError::validation(format!(
+            "An anchor is limited to {ANCHOR_RECTS_MAX} rectangles."
+        ))
+        .with_details(json!({ "field": "anchor.rects", "max": ANCHOR_RECTS_MAX })));
+    }
+    for rect in rects {
+        if rect.page < 1
+            || !rect.x.is_finite()
+            || !rect.y.is_finite()
+            || !rect.w.is_finite()
+            || !rect.h.is_finite()
+            || rect.w < 0.0
+            || rect.h < 0.0
+        {
+            return Err(CommandError::validation(
+                "Every anchor rectangle needs a page and a finite, non-negative box.",
+            )
+            .with_details(json!({ "field": "anchor.rects" })));
+        }
+    }
+
+    Ok(())
+}
+
 fn validate_anchor(anchor: &AnchorInput) -> Result<(), CommandError> {
     let quote = anchor.quote.trim();
     if quote.is_empty() {
@@ -131,47 +187,15 @@ fn validate_anchor(anchor: &AnchorInput) -> Result<(), CommandError> {
         ))
         .with_details(json!({ "field": "anchor.prefix" })));
     }
-    if anchor.page < 1 {
-        return Err(CommandError::validation("An anchor needs a 1-based page.")
-            .with_details(json!({ "field": "anchor.page" })));
-    }
-    validate_method(&anchor.method)?;
 
-    if anchor.char_start < 0 || anchor.char_end <= anchor.char_start {
-        return Err(CommandError::validation(
-            "The anchor range must be a non-empty, non-negative span.",
-        )
-        .with_details(json!({ "field": "anchor.charStart" })));
-    }
-    if !anchor.confidence.is_finite() || !(0.0..=1.0).contains(&anchor.confidence) {
-        return Err(
-            CommandError::validation("Anchor confidence must be between 0 and 1.")
-                .with_details(json!({ "field": "anchor.confidence" })),
-        );
-    }
-    if anchor.rects.len() > ANCHOR_RECTS_MAX {
-        return Err(CommandError::validation(format!(
-            "An anchor is limited to {ANCHOR_RECTS_MAX} rectangles."
-        ))
-        .with_details(json!({ "field": "anchor.rects", "max": ANCHOR_RECTS_MAX })));
-    }
-    for rect in &anchor.rects {
-        if rect.page < 1
-            || !rect.x.is_finite()
-            || !rect.y.is_finite()
-            || !rect.w.is_finite()
-            || !rect.h.is_finite()
-            || rect.w < 0.0
-            || rect.h < 0.0
-        {
-            return Err(CommandError::validation(
-                "Every anchor rectangle needs a page and a finite, non-negative box.",
-            )
-            .with_details(json!({ "field": "anchor.rects" })));
-        }
-    }
-
-    Ok(())
+    validate_anchor_geometry(
+        anchor.page,
+        &anchor.rects,
+        &anchor.method,
+        anchor.confidence,
+        anchor.char_start,
+        anchor.char_end,
+    )
 }
 
 fn database_error(error: crate::db::DbError) -> CommandError {

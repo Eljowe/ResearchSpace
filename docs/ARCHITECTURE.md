@@ -60,13 +60,12 @@ Cross-boundary types are defined once: TS in `src/db/types.ts` and `src/services
 PDF file/DOI/arXiv
    -> import command (Rust): validate, hash, copy to sources/<id>/original.pdf, insert source
    -> job ingest.metadata (Rust): Crossref/arXiv or manual, CSL-JSON, cite key
-   -> job ingest.extract (renderer):
+   -> import/extract (renderer):
         pdf.js worker -> items + per-page text
         assemble docText + char ranges
         normalize -> segments
         detect sections
-        save text.json + layout.json (Rust)
-        FTS body update
+        source_fts_body_set (Rust): sources/<id>/search-body.txt + source_fts.body
    -> job brief.generate (renderer): LLM -> zod -> brief.json
    -> job brief.anchor (renderer): resolve quotes -> anchors rows -> coverage
    -> UI: reader, click-to-jump, annotations, notes, board, export
@@ -82,7 +81,7 @@ PDF file/DOI/arXiv
 6. **Assembly.** Sort items by page, then y, then x. Join within a line with a space when the horizontal gap exceeds `0.25 * avgCharWidth`; start a new line when `abs(y - lastY) > 0.5 * fontSize`; join lines with `\n`, inserting a dehyphenation marker when the line ends in `-` and the next starts lowercase. The assembled `docText` is the original coordinate system for all char offsets.
 7. **Normalisation.** `normalize(docText)` produces `norm` plus a segment map back to original offsets (section 6).
 8. **Sections.** `detectSections({ items, docText, norm, segments })` uses font-size/weight outliers and numbering patterns, returns a tree of ranges in original offsets. Fallback: one section per page.
-9. **Persist.** Write `text.json` (pages, docText, page char ranges), `layout.json` (items with bbox + char ranges), insert `sections`, update `source_fts.body`.
+9. **Persist.** The import queue extracts once (density check and search body share the result) and, only when the job was a fresh `imported` outcome, calls `source_fts_body_set`. That Rust command strips control characters, caps the text at 8 MiB, writes the durable copy to `sources/<id>/search-body.txt`, and updates `source_fts.body`; it never rewrites `sources`. The structured `text.json`/`layout.json` cache and `sections` rows are part of the reader design but are **not written by today's import path**; opening a PDF re-extracts it. When they land they are the cache in section 12, not the search copy. On each launch, after `app:ready`, `sources_fts_backfill` re-reads `search-body.txt` for every live source and re-indexes it, without re-opening PDFs. This heals a body stored by an earlier session; a paper imported before `search-body.txt` existed has no copy and stays title/abstract-only.
 10. **Finish.** Set source status `ready` (or `needs_attention` with warnings), release the job, emit `source:updated`.
 
 Extraction warnings are user-visible: `low_text` (< 100 chars/page average), `encrypted`, `no_text_layer` (likely scanned), `partial` (some pages failed), `timeout`.
@@ -249,7 +248,9 @@ Validation failures: one retry with the zod error appended ("Your previous outpu
 
 Caching: brief JSON stored at `sources/<id>/brief.json` and indexed in `briefs`; key `(contentHash, promptVersion, model)`. `contentHash = sha256(normText + "\u0000" + sectionRanges.join(","))` so a re-extraction invalidates. Token usage is stored per brief; the cost estimate is derived at display time (section 10).
 
-**Local provider.** Ollama is chosen explicitly in Settings and is keyless. Prompt assembly, zod validation, the single retry, anchoring, caching and the `E_LLM_*` codes are identical to every other provider; only the transport differs. `LlmProvider` carries an optional `promptBudget`, and the local adapter sets it to 2000 characters per section and 2500 output tokens so one brief fits the model's 8k context; hosted providers keep the 12000-character section budget and the pipeline's output budget. The shell resolves the endpoint: an Ollama already answering on `127.0.0.1:11434` is used as-is, otherwise the app starts its downloaded `ollama.exe serve` on a private loopback port (`11435`-`11445`, or an OS-assigned one) with `current_dir` at the executable, `OLLAMA_HOST=127.0.0.1:<port>`, `OLLAMA_MODELS=<local data>/models`, `OLLAMA_NO_CLOUD=1`, `OLLAMA_CONTEXT_LENGTH=8192`, `OLLAMA_KEEP_ALIVE=5m`, `OLLAMA_MAX_LOADED_MODELS=1` and `OLLAMA_NUM_PARALLEL=1`, no console window, discarded output, and the child killed on app exit. The selected model is pulled separately with `POST /api/pull`, which streams NDJSON progress. Each attempt is one `POST /api/chat` to the resolved endpoint with `stream: false`, `format: "json"`, `think: false`, `temperature: 0`, `seed: 42`, `keep_alive: "5m"`, `num_ctx: 8192` and `num_predict` set to the budget, under a 600 s timeout. There is no token streaming: the pane shows a loading state until a validated brief is ready. No automatic fallback exists; a missing hosted key stays an actionable "add a key" state rather than a silent switch to Local.
+**Local provider.** Ollama is chosen explicitly in Settings and is keyless. The transport, anchoring, caching and `E_LLM_*` codes are shared with every other provider; prompt assembly and validation follow the provider's prompt profile (below). `LlmProvider` carries an optional `promptBudget`, and the local adapter sets it to 2000 characters per section and 2500 output tokens so one brief fits the model's 8k context; hosted providers keep the 12000-character section budget and the pipeline's output budget. The shell resolves the endpoint: an Ollama already answering on `127.0.0.1:11434` is used as-is, otherwise the app starts its downloaded `ollama.exe serve` on a private loopback port (`11435`-`11445`, or an OS-assigned one) with `current_dir` at the executable, `OLLAMA_HOST=127.0.0.1:<port>`, `OLLAMA_MODELS=<local data>/models`, `OLLAMA_NO_CLOUD=1`, `OLLAMA_CONTEXT_LENGTH=8192`, `OLLAMA_KEEP_ALIVE=5m`, `OLLAMA_MAX_LOADED_MODELS=1` and `OLLAMA_NUM_PARALLEL=1`, no console window, discarded output, and the child killed on app exit. The selected model is pulled separately with `POST /api/pull`, which streams NDJSON progress. Each attempt is one `POST /api/chat` to the resolved endpoint with `stream: false`, `format: "json"`, `think: false`, `temperature: 0`, `seed: 42`, `keep_alive: "5m"`, `num_ctx: 8192` and `num_predict` set to the budget, under a 600 s timeout. There is no token streaming: the pane shows a loading state until a validated brief is ready. No automatic fallback exists; a missing hosted key stays an actionable "add a key" state rather than a silent switch to Local. The reader does offer an explicit "Use local model instead" action for a missing or rejected key, which saves the Local provider and opens the Settings setup card when the local model is not ready; nothing else changes the provider.
+
+**Local prompt profile.** Hosted providers keep `prompts/brief.v3.md` (`brief@3`): one call per brief, with verbatim quote text. A provider with `promptProfile: 'local'` uses `prompts/brief.local.v1.md` (`brief-local@1`): each section is rendered with numbered sentences (`[1] ...`), and the model returns `cites` (1-3 sentence numbers) instead of quotes; the app copies the cited sentences verbatim into `quotes` before validation. The local runner calls the model once per section, sequentially, and validates each section; a section that fails twice is skipped, and successful sections merge in input order with claim ids scoped to their section (`s1:c1`). Terms and open questions are deduped and capped, then one final call writes the paper-level `tldr` (<= 60 words), falling back to the first section's tldr and then its summary; the merged brief is validated once. Usage and attempts sum every call, including failed ones. Local briefs store `promptVersion = brief-local@1`, so the cache key `(contentHash, promptVersion, model)` never collides with a hosted brief, and each prompt file bumps its own version.
 
 ## 9. Job queue
 
@@ -285,11 +286,13 @@ WHERE id = (
 | `fileSha256` | PDF bytes | Duplicate detection, integrity, re-extraction trigger |
 | `extractHash` | extractor id + version + fileSha256 | Cache `text.json`/`layout.json` |
 | `contentHash` | normalised text + section ranges | Brief cache, anchor validity |
-| `promptVersion` | `brief@N` | Cache key |
+| `promptVersion` | `brief@N` (hosted) or `brief-local@N` (local) | Cache key |
 
 Cache invalidation is explicit and visible: changing the model or prompt version produces a new brief row; the old one is retained for comparison until purged.
 
-**Cost estimate.** Brief cost is derived at display time from the stored token usage, summed over every attempt including failed ones, and a list-price table keyed by model (as of 2026-11-22). It is not persisted: `briefs.cost_usd` stays reserved for a later persisted-totals feature, and nothing in the UI claims a running or monthly total. A later price-table change re-prices old briefs on display.
+**Cost estimate.** Brief cost is derived at display time from the stored token usage, summed over every attempt including failed ones, and a list-price table keyed by model (as of 2026-11-22). It is not persisted: `briefs.cost_usd` stays reserved for a later persisted-totals feature. A later price-table change re-prices old briefs on display.
+
+**Monthly budget.** The reader checks the configured `monthlyBudgetUsd` before every generation path (Generate, Regenerate, Regenerate section, Run with provider). When it is above zero, `brief_usage_month` is read once per session and priced with the same table; a model with no listed price contributes zero dollars but its calls still count. Reaching the budget refuses the run with `E_LLM_BUDGET` before the provider is called; a zero budget means no limit, and Settings shows the month's estimated spend and call count. The check lives in the renderer beside the generation pipeline, not in a command, because it needs the resolved provider and the user-facing refusal.
 
 ## 11. Error taxonomy
 
@@ -309,6 +312,7 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_LLM_SCHEMA` | Invalid brief JSON after retry | No | Regenerate, switch model |
 | `E_LLM_TRUNCATED` | Answer hit the output limit and failed validation; not retried because the same budget truncates again | No | Retry with a larger budget, or switch to a model with a larger output limit |
 | `E_LLM_CONTEXT` | Sections exceed context | No | Per-section generation |
+| `E_LLM_BUDGET` | Estimated monthly spend reached the configured budget; checked before Generate, Regenerate, Regenerate section and Run with provider | No | Raise the budget in Settings, or wait until next month |
 | `E_ANCHOR_UNRESOLVED` | Quote not found | No (per quote) | Claim marked ungrounded |
 | `E_VALIDATION` | Bad IPC payload | No | Bug; logged |
 | `E_DB` | SQLite failure | Sometimes | Restart, backup |
@@ -331,8 +335,9 @@ Each error has `{ code, message, details?, retryable }`. The command layer imple
   sources\
     01J9Z...\
       original.pdf
-      text.json                     { version, docText, pages:[{page,text,charStart,charEnd,widthPt,heightPt}] }
-      layout.json                   { version, items:[{id,page,charStart,charEnd,x,y,w,h,fontSize,fontName}] }
+      search-body.txt               plain UTF-8 text layer copied into source_fts.body by source_fts_body_set
+      text.json                     planned structured extraction cache (not written yet): { version, docText, pages:[{page,text,charStart,charEnd,widthPt,heightPt}] }
+      layout.json                   planned structured extraction cache (not written yet): { version, items:[{id,page,charStart,charEnd,x,y,w,h,fontSize,fontName}] }
       brief.json                    { promptVersion, model, contentHash, brief, warnings, coverage, usage }
   exports\
     2026-11-21-library.bib

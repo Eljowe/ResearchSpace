@@ -73,6 +73,8 @@ export interface PdfViewerHandle {
   scrollToLocation(target: { page: number; yFraction?: number }): void;
   fitWidth(): void;
   fitPage(): void;
+  /** Scale the current viewport would use for Fit width; 0 before layout. */
+  getFitWidthScale(): number;
   /** Current scroll offset, in CSS pixels. */
   getScrollTop(): number;
   /** Scroll to an absolute offset, easing unless the user asked for reduced motion. */
@@ -282,6 +284,13 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     scheduleMemorySave();
   }, [maxPageHeightPt, maxPageWidthPt, scheduleMemorySave, setScaleSafe]);
 
+  /** Current Fit width for this viewport; 0 until the scroll box has a width. */
+  const getFitWidthScale = useCallback((): number => {
+    const element = scrollRef.current;
+    if (element === null || element.clientWidth === 0) return 0;
+    return fitWidthScale(maxPageWidthPt, element.clientWidth, PAGE_H_PADDING);
+  }, [maxPageWidthPt]);
+
   const changeScale = useCallback(
     (next: number) => {
       setScaleSafe(next);
@@ -340,11 +349,20 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       scrollToLocation,
       fitWidth,
       fitPage,
+      getFitWidthScale,
       getScrollTop,
       setScrollTop: scrollToOffset,
       getJumpMetrics,
     }),
-    [fitPage, fitWidth, getJumpMetrics, getScrollTop, scrollToLocation, scrollToOffset],
+    [
+      fitPage,
+      fitWidth,
+      getFitWidthScale,
+      getJumpMetrics,
+      getScrollTop,
+      scrollToLocation,
+      scrollToOffset,
+    ],
   );
 
   const handleMeasured = useCallback((pageNumber: number, dims: PageSize) => {

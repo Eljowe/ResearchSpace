@@ -220,5 +220,6 @@ export function createOllamaProvider(options: OllamaProviderOptions): LlmProvide
     chat,
     complete,
     promptBudget: OLLAMA_PROMPT_BUDGET,
+    promptProfile: 'local',
   };
 }

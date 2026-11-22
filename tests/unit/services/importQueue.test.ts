@@ -47,7 +47,7 @@ function statuses(jobs: readonly ImportJob[]): string[] {
 }
 
 /** No pdf.js and no IPC in these tests; the warning is covered elsewhere. */
-const noDensity = (): Promise<undefined> => Promise.resolve(undefined);
+const noAnalysis = (): Promise<undefined> => Promise.resolve(undefined);
 
 describe('browser file batches', () => {
   it('runs every file in one batch through the browser path, not the desktop one', async () => {
@@ -62,7 +62,7 @@ describe('browser file batches', () => {
         seen.push(file.name);
         return Promise.resolve({ status: 'imported', sourceId: `src-${seen.length}` });
       },
-      checkDensity: noDensity,
+      analyze: noAnalysis,
     });
 
     queue.addBrowserFiles([pickedFile('first.pdf'), pickedFile('second.pdf')]);
@@ -88,7 +88,7 @@ describe('browser file batches', () => {
         if (attempts === 1) return Promise.reject(new Error('read failed'));
         return Promise.resolve({ status: 'imported', sourceId: 'src-retried' });
       },
-      checkDensity: noDensity,
+      analyze: noAnalysis,
     });
 
     queue.addBrowserFiles([pickedFile('broken.pdf')]);
@@ -115,7 +115,7 @@ describe('repeated adds', () => {
         seen.push(file.name);
         return Promise.resolve({ status: 'imported', sourceId: `src-${seen.length}` });
       },
-      checkDensity: noDensity,
+      analyze: noAnalysis,
     });
 
     queue.addBrowserFiles([pickedFile('same.pdf')]);
@@ -136,7 +136,7 @@ describe('id allocation after cancel', () => {
     const gate = deferred<ImportResult>();
     const queue = createImportQueue({
       importPdf: () => gate.promise,
-      checkDensity: noDensity,
+      analyze: noAnalysis,
     });
 
     queue.addPaths(['C:\\papers\\slow.pdf']);
@@ -169,7 +169,7 @@ describe('project target capture', () => {
           ? gate.promise
           : Promise.resolve({ status: 'imported', sourceId: 'src-second' });
       },
-      checkDensity: noDensity,
+      analyze: noAnalysis,
     });
 
     queue.addPaths(['C:\\papers\\first.pdf'], 'project-a');
@@ -199,7 +199,7 @@ describe('project target capture', () => {
         if (attempts === 1) return Promise.reject(new Error('disk full'));
         return Promise.resolve({ status: 'imported', sourceId: 'src-retried' });
       },
-      checkDensity: noDensity,
+      analyze: noAnalysis,
     });
 
     queue.addPaths(['C:\\papers\\retry.pdf'], 'project-a');
@@ -230,7 +230,7 @@ describe('dispose during an import', () => {
               sourceId: 'src-queued',
             });
       },
-      checkDensity: noDensity,
+      analyze: noAnalysis,
       onFinished: (job) => finished.push(`${job.name}:${job.status}`),
     });
 
@@ -246,5 +246,84 @@ describe('dispose during an import', () => {
     expect(started).toEqual(['slow.pdf']);
     expect(finished).toEqual(['slow.pdf:imported']);
     expect(statuses(queue.snapshot())).toEqual(['slow.pdf:imported', 'never.pdf:queued']);
+  });
+});
+
+describe('search body indexing', () => {
+  it('indexes the extracted text of an imported job and not a duplicate', async () => {
+    const indexed: { id: string; text: string }[] = [];
+    const queue = createImportQueue({
+      importPdf: (path) =>
+        Promise.resolve(
+          path.endsWith('new.pdf')
+            ? { status: 'imported', sourceId: 'src-new' }
+            : { status: 'duplicate', sourceId: 'src-existing' },
+        ),
+      analyze: () => Promise.resolve({ text: 'sparse routing couples gates' }),
+      indexBody: (sourceId, text) => {
+        indexed.push({ id: sourceId, text });
+        return Promise.resolve();
+      },
+    });
+
+    queue.addPaths(['C:\\papers\\new.pdf']);
+    await flush();
+    queue.addPaths(['C:\\papers\\old.pdf']);
+    await flush();
+
+    expect(indexed).toEqual([{ id: 'src-new', text: 'sparse routing couples gates' }]);
+    expect(statuses(queue.snapshot())).toEqual(['new.pdf:imported', 'old.pdf:duplicate']);
+  });
+
+  it('does not index when extraction returned no analysis', async () => {
+    const indexed: string[] = [];
+    const queue = createImportQueue({
+      importPdf: () => Promise.resolve({ status: 'imported', sourceId: 'src-1' }),
+      analyze: noAnalysis,
+      indexBody: (sourceId) => {
+        indexed.push(sourceId);
+        return Promise.resolve();
+      },
+    });
+
+    queue.addPaths(['C:\\papers\\a.pdf']);
+    await flush();
+
+    expect(indexed).toEqual([]);
+    expect(statuses(queue.snapshot())).toEqual(['a.pdf:imported']);
+  });
+
+  it('keeps a successful import when the index call fails', async () => {
+    const queue = createImportQueue({
+      importPdf: () => Promise.resolve({ status: 'imported', sourceId: 'src-1' }),
+      analyze: () => Promise.resolve({ text: 'attention text' }),
+      indexBody: () => Promise.reject(new Error('index unavailable')),
+    });
+
+    queue.addPaths(['C:\\papers\\a.pdf']);
+    await flush();
+
+    expect(statuses(queue.snapshot())).toEqual(['a.pdf:imported']);
+    expect(queue.snapshot()[0]?.errorCode).toBeUndefined();
+  });
+
+  it('still applies the density warning alongside indexing', async () => {
+    const indexed: string[] = [];
+    const queue = createImportQueue({
+      importPdf: () => Promise.resolve({ status: 'imported', sourceId: 'src-1' }),
+      analyze: () => Promise.resolve({ text: 'scan text', warning: 'scanned' }),
+      indexBody: (_sourceId, text) => {
+        indexed.push(text);
+        return Promise.resolve();
+      },
+    });
+
+    queue.addPaths(['C:\\papers\\scan.pdf']);
+    await flush();
+
+    const job = queue.snapshot()[0];
+    expect(job?.status).toBe('imported');
+    expect(job?.warning).toBe('scanned');
+    expect(indexed).toEqual(['scan text']);
   });
 });

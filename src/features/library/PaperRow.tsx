@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { canTransition, READING_STATUSES, type ReadingStatus } from '../../lib/readingStatus';
+import { READING_STATUSES, type ReadingStatus } from '../../lib/readingStatus';
 import { AddToProjectButton } from '../projects/AddToProject';
 import { LIBRARY_ROW_HEIGHT, type LibraryRow } from './libraryModel';
 
@@ -40,28 +40,25 @@ export interface ReadingStatusControlProps {
 }
 
 /**
- * Manual status control. A lower status is disabled because the write path
- * never downgrades; the service still enforces it if the click slips through.
+ * Manual status control. Every status is offered because a manual change writes
+ * exactly what the user picks in either direction; the automatic rule that
+ * never downgrades lives in the service, not here.
  */
 export function ReadingStatusControl({ status, onChange, disabled }: ReadingStatusControlProps) {
   return (
     <div className="chip-row" role="group" aria-label="Reading status">
-      {READING_STATUSES.map((candidate) => {
-        const allowed = canTransition(status, candidate);
-        return (
-          <button
-            key={candidate}
-            type="button"
-            className={status === candidate ? 'chip chip--active' : 'chip'}
-            aria-pressed={status === candidate}
-            disabled={disabled === true || !allowed}
-            title={allowed ? undefined : 'Reading status never downgrades'}
-            onClick={() => onChange(candidate)}
-          >
-            {STATUS_LABELS[candidate]}
-          </button>
-        );
-      })}
+      {READING_STATUSES.map((candidate) => (
+        <button
+          key={candidate}
+          type="button"
+          className={status === candidate ? 'chip chip--active' : 'chip'}
+          aria-pressed={status === candidate}
+          disabled={disabled === true}
+          onClick={() => onChange(candidate)}
+        >
+          {STATUS_LABELS[candidate]}
+        </button>
+      ))}
     </div>
   );
 }

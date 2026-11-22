@@ -52,6 +52,7 @@ export default function Search() {
   const [draft, setDraft] = useState(urlQuery);
   const [state, setState] = useState<SearchState>('idle');
   const [hits, setHits] = useState<SearchHit[]>([]);
+  const [hasIndexedBody, setHasIndexedBody] = useState<boolean | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [widen, setWiden] = useState(false);
@@ -97,9 +98,10 @@ export default function Search() {
     setHits([]);
 
     searchAll(urlQuery, 50, scopeId)
-      .then((results) => {
+      .then((response) => {
         if (cancelled) return;
-        setHits(results);
+        setHits(response.hits);
+        setHasIndexedBody(response.hasIndexedBody);
         setState('ready');
       })
       .catch((caught: unknown) => {
@@ -179,6 +181,13 @@ export default function Search() {
               Search
             </button>
           </form>
+
+          {state === 'ready' && hasIndexedBody === false ? (
+            <p className="field__hint" role="status" style={{ marginTop: 10 }}>
+              Paper text is indexed when a paper is imported. Papers imported earlier are searchable
+              by title, authors, and abstract.
+            </p>
+          ) : null}
 
           {state === 'loading' ? (
             <p className="field__hint" role="status" style={{ marginTop: 10 }}>

@@ -107,6 +107,49 @@ pub fn insert_imported_source(
     Ok(())
 }
 
+/// Failures from a source delete. An unknown or already deleted id is
+/// `NotFound`, which the command maps to `E_NOT_FOUND`.
+#[derive(Debug, Error)]
+pub enum SourceDeleteError {
+    #[error("no live source with id {0}")]
+    NotFound(String),
+    #[error(transparent)]
+    Db(#[from] DbError),
+}
+
+impl From<rusqlite::Error> for SourceDeleteError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Db(DbError::from(error))
+    }
+}
+
+/// Soft-deletes one live source in a transaction.
+///
+/// Only `sources.deleted_at` is written. The `sources/<id>/` tree, `source_files`
+/// rows, briefs, notes, and annotations stay, so `maintenance.purge` can remove
+/// them later (`docs/DATA-MODEL.md`, "Delete paper"). A source that is unknown or
+/// already deleted is `NotFound`, so a second delete cannot silently succeed.
+pub fn soft_delete_source(
+    connection: &Connection,
+    source_id: &str,
+) -> Result<(), SourceDeleteError> {
+    let transaction = connection.unchecked_transaction()?;
+
+    let deleted = transaction.execute(
+        "UPDATE sources
+            SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+          WHERE id = :id AND deleted_at IS NULL",
+        named_params! { ":id": source_id },
+    )?;
+
+    if deleted == 0 {
+        return Err(SourceDeleteError::NotFound(source_id.to_string()));
+    }
+
+    transaction.commit()?;
+    Ok(())
+}
+
 /// One `sources` row after a metadata edit, serialised to the renderer.
 ///
 /// Mirrors `sourceMetadataSchema` in `src/services/contracts.ts`.
@@ -893,6 +936,42 @@ mod tests {
         let error = update(&db, "missing", &full_csl()).expect_err("a missing id must fail");
 
         assert!(matches!(error, SourceMetadataError::NotFound(ref id) if id == "missing"));
+    }
+
+    #[test]
+    fn soft_deletes_a_live_source_once() {
+        let (_temp, db) = open("sources-soft-delete");
+        insert_source(
+            &db,
+            "src-1",
+            "import-0123abcd",
+            &json!({ "id": "src-1", "type": "document", "title": "Placeholder" }),
+        );
+
+        db.with_connection(|connection| Ok(soft_delete_source(connection, "src-1")))
+            .expect("the connection should be available")
+            .expect("the first delete should succeed");
+
+        let deleted_at: Option<String> = db
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT deleted_at FROM sources WHERE id = 'src-1'",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("the row should be readable");
+        assert!(deleted_at.is_some(), "the row must keep its tombstone");
+
+        let again = db
+            .with_connection(|connection| Ok(soft_delete_source(connection, "src-1")))
+            .expect("the connection should be available");
+        assert!(matches!(again, Err(SourceDeleteError::NotFound(ref id)) if id == "src-1"));
+
+        let missing = db
+            .with_connection(|connection| Ok(soft_delete_source(connection, "missing")))
+            .expect("the connection should be available");
+        assert!(matches!(missing, Err(SourceDeleteError::NotFound(ref id)) if id == "missing"));
     }
 
     #[test]
