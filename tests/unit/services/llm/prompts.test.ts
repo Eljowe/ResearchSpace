@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import promptSource from '../../../../prompts/brief.v2.md?raw';
+import promptSource from '../../../../prompts/brief.v3.md?raw';
 import {
   PROMPT_VERSION,
   SECTION_CHAR_BUDGET,
@@ -19,11 +19,12 @@ const sections = [
 ];
 
 describe('buildBriefPrompt', () => {
-  it('uses brief@2 and leaves no placeholder behind', () => {
-    expect(PROMPT_VERSION).toBe('brief@2');
+  it('uses brief@3 and leaves no placeholder behind', () => {
+    expect(PROMPT_VERSION).toBe('brief@3');
     const { prompt, promptVersion } = buildBriefPrompt({ source, sections });
 
-    expect(promptVersion).toBe('brief@2');
+    expect(promptVersion).toBe('brief@3');
+    expect(prompt).toContain('6 to 35 words');
     expect(prompt).not.toContain('{{');
   });
 
@@ -84,6 +85,32 @@ describe('buildBriefPrompt', () => {
 
     expect(atBudget.truncatedSectionIds).toEqual([]);
     expect(overBudget.truncatedSectionIds).toEqual(['s2']);
+  });
+
+  it('caps sections at 12000 characters when no override is given', () => {
+    const longText = 'e'.repeat(5_000);
+    const { prompt, truncatedSectionIds } = buildBriefPrompt({
+      source,
+      sections: [{ id: 's-default', charStart: 0, charEnd: longText.length, text: longText }],
+    });
+
+    expect(SECTION_CHAR_BUDGET).toBe(12_000);
+    expect(prompt).toContain('Each section is capped at 12000 characters');
+    expect(truncatedSectionIds).toEqual([]);
+  });
+
+  it('uses an explicit section budget for truncation and the note', () => {
+    const longText = 'd'.repeat(5_000);
+    const { prompt, truncatedSectionIds } = buildBriefPrompt({
+      source,
+      sections: [{ id: 's-local', charStart: 0, charEnd: longText.length, text: longText }],
+      sectionCharBudget: 2_000,
+    });
+
+    expect(prompt).toContain('Each section is capped at 2000 characters');
+    expect(prompt).toContain('[truncated]');
+    expect(prompt).not.toContain(longText);
+    expect(truncatedSectionIds).toEqual(['s-local']);
   });
 
   it('keeps the claim-kind taxonomy and the conservative tiebreak', () => {

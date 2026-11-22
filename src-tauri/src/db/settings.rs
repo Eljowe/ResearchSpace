@@ -16,7 +16,7 @@ use super::DbError;
 
 /// Mirrors `PROMPT_VERSION` in `src/services/llm/prompts.ts`. Change both in
 /// the same commit; brief cache keys depend on this string.
-pub const PROMPT_VERSION: &str = "brief@2";
+pub const PROMPT_VERSION: &str = "brief@3";
 
 /// Provider ids accepted in settings, mirroring `LLM_PROVIDER_IDS` in
 /// `src/services/contracts.ts`.
@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(settings.model, "");
         assert_eq!(settings.base_url, "");
         assert_eq!(settings.monthly_budget_usd, 0.0);
-        assert_eq!(settings.prompt_version, "brief@2");
+        assert_eq!(settings.prompt_version, "brief@3");
         assert_eq!(count_rows(&db), 0);
     }
 
@@ -300,7 +300,7 @@ mod tests {
         assert_eq!(written.model, "glm-5.3");
         assert_eq!(written.base_url, "https://gateway.example/v1");
         assert_eq!(written.monthly_budget_usd, 25.5);
-        assert_eq!(written.prompt_version, "brief@2");
+        assert_eq!(written.prompt_version, "brief@3");
         assert_eq!(count_rows(&db), 4);
 
         let read = get(&db);

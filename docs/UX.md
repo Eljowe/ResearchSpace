@@ -132,6 +132,8 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 ### 5.2 Brief pane
 
 - Header: coverage badge, model used (small), regenerate menu (whole paper / this section).
+- Header model chip reads "Local, <model>" when the brief came from Local (Ollama); hosted briefs keep their provider and model label.
+- Local privacy: under the chip, one line says "Runs on this machine via Ollama; no text leaves this computer." The first-generation acknowledgement is not required for Mock or Local.
 - TL;DR in 2-3 lines; section summaries grouped by section; claims under each summary as a vertical list.
 - Claim row: kind glyph (text label, not colour alone: `METHOD`, `RESULT`, `CLAIM`, `LIMIT`), claim text, quote count. Claims with unresolved quotes render with a dashed left border and "quote not found" label.
 - Terms and open questions collapse at the bottom.
@@ -280,7 +282,9 @@ Tabs: Providers, Models, Reading, Storage, Appearance, Privacy, About.
 
 Providers tab per provider: key status ("Stored in Windows Credential Manager"), model list with context and price, "Test connection", default model. Missing key shows an inline field with "Save to keychain"; the key is never displayed after save, only "Replace".
 
-Privacy tab states, in plain text: "Papers stay on this machine. Briefs send the text of selected sections to the provider you choose. Metadata lookups send DOIs/titles to Crossref and arXiv. No telemetry." Storage shows data dir, size, backup, restore, purge deleted.
+**Local (Ollama).** A card, not a key form: Local shows no key fields and no "Save to keychain". It has a model field (default `qwen3:4b`, with `qwen3:8b`, `gemma3:4b` and `llama3.2:3b` offered as hints), a "Check connection" button, and the list of models Ollama reports installed. The check has three visible states: running (the endpoint answered, list shown), not running ("Ollama is not running. Start Ollama, then check again."), and model missing ("<model> is not installed. Run `ollama pull <model>` in a terminal, then check again."). A 4B model needs roughly 4-5 GB of RAM, and the first generation waits while the model loads into memory.
+
+Privacy tab states, in plain text: "Papers stay on this machine. Briefs send the text of selected sections to the provider you choose; Local (Ollama) keeps the call on this machine. Metadata lookups send DOIs/titles to Crossref and arXiv. No telemetry." Storage shows data dir, size, backup, restore, purge deleted.
 
 ### 12.1 Splash screen
 
@@ -291,7 +295,7 @@ Startup shows a frameless splash window until the database opens and migrations 
 - Motion: the sheets drift slowly and out of step (5.6 s cycle) and the window fades in over ~190 ms. The progress track animates its width over 300 ms.
 - Reduced motion: under `prefers-reduced-motion: reduce` the sheet drift, the fade and the status pulse are disabled; the progress track still advances by phase and the status text still updates.
 - Behaviour: the frontend emits `app:ready` when startup completes and the splash closes; a 10 s hard cap closes it and reveals the main window regardless; a startup failure keeps the splash up with the error code and an Exit button.
-- Handover: the main window stays hidden until it has painted, so the splash closes onto content and never onto a white frame.
+- Handover: the main window stays hidden until it has painted, so the splash closes onto content and never onto a white frame. Readiness is announced after the first route has painted, not when the shell mounts, so a lazy route chunk cannot leave the window empty.
 - Status: implemented (M6-10). `SplashPage` renders at `#/splash` in the frameless `splash` window with the paper-stack mark, wordmark, version chip, progress track and phased status line; the `app:ready` handover and the 10 s cap run in `src-tauri/src/lib.rs`, and reduced motion disables the drift, fade and pulse.
 
 ## 13. Grounding coverage badge
@@ -348,6 +352,8 @@ Single-letter shortcuts are ignored while an input, textarea, or contenteditable
 | Notes | "Write your first note" + create | Autosave indicator | "Could not save" with retry and local draft copy |
 | Board | Drop papers here / add from library | Imported nodes fade in | Layout load failure: "Start with an empty board" |
 | Export | Nothing selected: disabled with reason | Progress per format | Per-item errors listed; successful files still written |
+| Local model, not running | Model field and pull hint visible | "Checking Ollama..." | "Ollama is not running" with "Check connection" and a start-Ollama hint |
+| Local model, model missing | Installed-model list shown, or empty | "Checking Ollama..." | "Model <model> is not installed" with `ollama pull <model>` and "Check connection" |
 
 ## 17. Design tokens
 

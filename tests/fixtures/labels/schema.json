@@ -47,7 +47,7 @@
             "minLength": 1
           },
           "quote": {
-            "description": "Verbatim quote text as it appears in the paper, normalized by the extractor (ligatures folded, hyphenation joined), at most 25 words.",
+            "description": "Verbatim quote text as it appears in the paper, normalized by the extractor (ligatures folded, hyphenation joined), at most 35 words.",
             "type": "string",
             "minLength": 1
           },

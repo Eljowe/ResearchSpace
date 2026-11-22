@@ -15,6 +15,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { anchorsForClaim, sectionCoverage } from '../../lib/brief/coverage';
+import { briefIssueLines, type BriefValidationError } from '../../lib/brief/validate';
 import { errorMessage } from '../../lib/errors';
 import type {
   BriefGenerationPhase,
@@ -34,9 +35,16 @@ import {
   writeAck,
   type PrivacyAck,
 } from './briefAckModel';
-import { briefProvenance, phaseText } from './briefPaneModel';
+import {
+  briefProvenance,
+  elapsedLabel,
+  generationStatusLine,
+  phaseIndex,
+  phaseText,
+} from './briefPaneModel';
 import { ClaimRow } from './ClaimRow';
 import { CoverageBadge } from './CoverageBadge';
+import './brief-progress.css';
 
 export type BriefPaneState =
   | { status: 'empty'; disabledReason: string | null }
@@ -51,6 +59,11 @@ export type BriefPaneState =
       model?: string;
       usage?: BriefUsage;
       attempts?: number;
+      /**
+       * Validation issues behind the failure, shown as up to three `path:
+       * message` lines. Defaults to `error.issues`; they never carry paper text.
+       */
+      issues?: BriefValidationError[];
       /** App-authored next step, e.g. where a missing key is added. */
       hint?: string;
     };
@@ -158,13 +171,40 @@ export function BriefPane({
    * different document's empty state clears it, so it never outlives its record.
    */
   const [previousReady, setPreviousReady] = useState<GroundedBriefReady | null>(null);
+  /** The Copy details button confirms the write for the current failure. */
+  const [detailsCopied, setDetailsCopied] = useState(false);
 
   useEffect(() => {
     if (state.status === 'ready') setPreviousReady(state.result);
     else if (state.status === 'empty' || state.status === 'failed') setPreviousReady(null);
   }, [state]);
 
+  useEffect(() => {
+    setDetailsCopied(false);
+  }, [state]);
+
   const busy = state.status === 'loading' || state.status === 'generating';
+
+  /**
+   * Elapsed time on the progress line, ticked once a second. `busy` spans the
+   * resolve and the generation, so the counter keeps running across the
+   * loading -> generating step and only resets when the run ends.
+   */
+  const [elapsedMs, setElapsedMs] = useState(0);
+
+  useEffect(() => {
+    if (!busy) {
+      setElapsedMs(0);
+      return undefined;
+    }
+    const startedAt = Date.now();
+    setElapsedMs(0);
+    const timer = window.setInterval(() => {
+      setElapsedMs(Date.now() - startedAt);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+
   const ready = state.status === 'ready' ? state.result : busy ? previousReady : null;
   const coverageSections = ready === null ? [] : sectionCoverage(ready.brief, ready.anchors);
   const record = recordFor(state, ready);
@@ -196,12 +236,47 @@ export function BriefPane({
     onGenerate();
   }
 
+  /**
+   * Copy only the validation lines: a path, a rule and a count. No paper text,
+   * no quote text and no provider payload ever reaches the clipboard.
+   */
+  function copyIssueDetails(lines: readonly string[]): void {
+    if (lines.length === 0) return;
+    try {
+      void navigator.clipboard.writeText(lines.join('\n')).then(
+        () => setDetailsCopied(true),
+        () => setDetailsCopied(false),
+      );
+    } catch {
+      setDetailsCopied(false);
+    }
+  }
+
   const recordMeta =
     record === null
       ? ''
       : record.failed || record.attempts > 1
         ? `${formatTokenUsage(record.usage)}, ${attemptsLabel(record.attempts)}`
         : formatTokenUsage(record.usage);
+
+  const issueLines =
+    state.status === 'failed' ? briefIssueLines(state.issues ?? state.error.issues) : [];
+
+  /**
+   * The live status line while a brief is busy, and the elapsed counter beside
+   * it. The status text changes only on a phase change; the counter is
+   * `aria-hidden` so a screen reader hears the phase once, not every second.
+   */
+  const progressStatus =
+    state.status === 'loading'
+      ? 'Resolving the configured provider'
+      : state.status === 'generating'
+        ? generationStatusLine({
+            phase: state.phase,
+            label: provider.label,
+            model: providerModel,
+          })
+        : '';
 
   return (
     <div className="brief-pane">
@@ -304,12 +379,23 @@ export function BriefPane({
           </>
         ) : null}
 
-        {state.status === 'generating' && ready === null ? (
-          <p className="tldr">Generating a grounded brief…</p>
-        ) : null}
-
-        {state.status === 'loading' && ready === null ? (
-          <p className="tldr">Resolving the configured provider…</p>
+        {busy ? (
+          <div className="brief-progress">
+            <div className="brief-progress__track" aria-hidden="true">
+              <span className="brief-progress__fill" />
+            </div>
+            <p className="brief-progress__line">
+              <span
+                className="brief-progress__status"
+                role={state.status === 'generating' ? 'status' : undefined}
+              >
+                {progressStatus}
+              </span>
+              <span className="brief-progress__elapsed" aria-hidden="true">
+                {elapsedLabel(elapsedMs)}
+              </span>
+            </p>
+          </div>
         ) : null}
 
         {state.status === 'empty' ? (
@@ -383,7 +469,9 @@ export function BriefPane({
                 <p className="field__hint">
                   {provider.id === 'mock'
                     ? 'Nothing is sent off this machine; the mock provider runs locally, so no cost is incurred.'
-                    : `Source text is sent to ${provider.label} only after you confirm.`}
+                    : provider.id === 'ollama'
+                      ? 'Runs on this machine via Ollama; no text leaves this computer.'
+                      : `Source text is sent to ${provider.label} only after you confirm.`}
                 </p>
               )
             ) : (
@@ -394,12 +482,19 @@ export function BriefPane({
 
         {state.status === 'generating' ? (
           <ol className="brief-phases" aria-label="Generation progress">
-            {PHASES.map((phase) => {
+            {PHASES.map((phase, index) => {
               const current = phase === state.phase;
+              const done = index < phaseIndex(state.phase);
               return (
                 <li
                   key={phase}
-                  className={current ? 'brief-phase brief-phase--current' : 'brief-phase'}
+                  className={
+                    current
+                      ? 'brief-phase brief-phase--current'
+                      : done
+                        ? 'brief-phase brief-phase--done'
+                        : 'brief-phase'
+                  }
                   aria-current={current ? 'step' : undefined}
                 >
                   <span className="brief-phase__dot" aria-hidden="true" />
@@ -428,6 +523,22 @@ export function BriefPane({
           <div className="brief-failed" role="alert">
             <p className="reader-pane-state__code mono">{state.error.code}</p>
             <p>{errorMessage(state.error)}</p>
+            {issueLines.length > 0 ? (
+              <div className="brief-failed__issues" role="alert">
+                <ul className="brief-failed__issues-list">
+                  {issueLines.map((line, index) => (
+                    <li key={`${index}:${line}`}>{line}</li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => copyIssueDetails(issueLines)}
+                >
+                  {detailsCopied ? 'Copied' : 'Copy details'}
+                </button>
+              </div>
+            ) : null}
             {state.hint === undefined ? null : <p className="field__hint">{state.hint}</p>}
             <div className="form-row">
               <button type="button" className="btn btn--primary" onClick={requestGenerate}>

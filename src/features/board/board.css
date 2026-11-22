@@ -4,9 +4,10 @@
  * Board additions for the printed-mark pass.
  *
  * The canvas grid, the card frame, radii and hairlines live in
- * `src/styles/base.css`; this file only settles the node identity marks and
- * the card typography: one neutral printed mark per kind, the accent reserved
- * for the selected card, and the numeric foot set in the body face.
+ * `src/styles/base.css`; this file settles the node identity marks, the card
+ * typography (one neutral printed mark per kind, the accent reserved for the
+ * selected card, the numeric foot set in the body face), and the Add popover's
+ * library picker.
  */
 
 /* Every kind carries the same neutral printed mark. */
@@ -70,4 +71,152 @@
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------- add picker */
+
+/*
+ * A second panel in the same popover, never a dialog: the picker sheet takes
+ * the tinted ground, rows stay on paper, and only hover/active take the tint
+ * back. Hairlines separate rows; nothing is nested in a card.
+ */
+.board-add__menu--picker {
+  width: 300px;
+  gap: 0;
+  padding: 0;
+  background: var(--panel-2);
+}
+
+.board-add__picker-title {
+  margin: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.board-add__search {
+  display: block;
+  width: calc(100% - 24px);
+  height: 32px;
+  margin: 12px;
+  padding: 0 8px;
+  border: 1px solid var(--line-field);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.board-add__search::placeholder {
+  color: var(--muted-2);
+}
+
+.board-add__search:focus {
+  border-color: var(--accent-strong);
+  outline: none;
+}
+
+.board-add__search:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+.board-add__list {
+  display: flex;
+  flex-direction: column;
+  max-height: 280px;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+/* No rows means the empty state carries the rule instead. */
+.board-add__list:empty {
+  border-top: 0;
+}
+
+.board-add__row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.board-add__row:last-child {
+  border-bottom: 0;
+}
+
+.board-add__row:hover {
+  background: var(--panel-2);
+}
+
+.board-add__row--active,
+.board-add__row:focus-visible {
+  background: var(--panel-2);
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}
+
+.board-add__row-title {
+  display: block;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-add__row-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.board-add__onboard {
+  margin-left: auto;
+  color: var(--muted-2);
+  font-size: 11px;
+}
+
+.board-add__empty {
+  padding: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.board-add__empty p {
+  margin: 0;
+}
+
+.board-add__clear {
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-strong);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.board-add__clear:hover {
+  color: var(--fg);
+}
+
+.board-add__clear:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }

@@ -2,15 +2,25 @@
  * Adding nodes from the board toolbar (TASKS M4-02).
  *
  * Every kind is placed at the centre of the current viewport. A paper or note
- * that already has a node is not duplicated: `planAddNode` reports `focus` and
- * the canvas centres the existing node instead.
+ * is chosen from the library in a second panel of the Add popover; one that
+ * already has a node is not duplicated, because `planAddNode` reports `focus`
+ * and the canvas centres the existing node instead.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { PlusIcon } from '../../components/Icons';
 import type { BoardNode, BoardNodeKind, BoardViewport, Note, Source } from '../../lib/db/types';
-import type { BoardCanvasSize } from './boardModel';
+import type { BoardCanvasSize, BoardCandidate, BoardCandidateRow } from './boardModel';
 import {
+  filterBoardCandidates,
   findNodeByRef,
   groupZ,
   planAddNode,
@@ -34,7 +44,8 @@ export interface BoardAddInputs {
 }
 
 export interface BoardAdd {
-  add(kind: BoardNodeKind): void;
+  /** `refId` picks a library row; without it the newest one is used. */
+  add(kind: BoardNodeKind, refId?: string): void;
   /** A paper or note can only be added while the library has one. */
   canAdd(kind: BoardNodeKind): boolean;
 }
@@ -60,7 +71,7 @@ export function useBoardAdd(inputs: BoardAddInputs): BoardAdd {
   );
 
   const add = useCallback(
-    (kind: BoardNodeKind): void => {
+    (kind: BoardNodeKind, refId?: string): void => {
       if (!canAdd(kind)) return;
 
       const position = viewportCenterPosition(viewport, canvas, NODE_SIZES[kind]);
@@ -74,12 +85,14 @@ export function useBoardAdd(inputs: BoardAddInputs): BoardAdd {
       };
 
       if (kind === 'paper') {
-        const source = newestSource(sources);
+        const source =
+          refId === undefined ? newestSource(sources) : sources.find((item) => item.id === refId);
         if (source === undefined) return;
         input.refId = source.id;
         input.title = source.title;
       } else if (kind === 'note') {
-        const note = newestNote(notes);
+        const note =
+          refId === undefined ? newestNote(notes) : notes.find((item) => item.id === refId);
         if (note === undefined) return;
         input.refId = note.id;
         input.title = note.title;
@@ -142,26 +155,51 @@ export interface AddNodeMenuProps {
   sources: readonly Source[];
   notes: readonly Note[];
   canAdd(kind: BoardNodeKind): boolean;
-  onAdd(kind: BoardNodeKind): void;
+  onAdd(kind: BoardNodeKind, refId?: string): void;
 }
 
-/** The header's "Add" popover: one button per node kind. */
+/** First author plus `et al.` and the year, as the picker's quiet meta line. */
+function candidateMeta(row: BoardCandidateRow): string {
+  if (row.kind !== 'paper') return '';
+  const first = row.authors[0]?.trim() ?? '';
+  const author = first.length === 0 ? '' : row.authors.length > 1 ? `${first} et al.` : first;
+  return [author, row.year === null ? '' : String(row.year)]
+    .filter((part) => part.length > 0)
+    .join(' · ');
+}
+
+/** The header's "Add" popover: kind buttons, then a library picker for paper and note. */
 export function AddNodeMenu({ nodes, sources, notes, canAdd, onAdd }: AddNodeMenuProps) {
   const [open, setOpen] = useState(false);
+  const [picking, setPicking] = useState<'paper' | 'note' | null>(null);
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const baseId = useId();
+  const listId = `board-add-list-${baseId}`;
+  const searchId = `board-add-search-${baseId}`;
+
+  const closeMenu = useCallback((): void => {
+    setOpen(false);
+    setPicking(null);
+    setQuery('');
+    setActiveIndex(0);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
 
     const handlePointerDown = (event: PointerEvent): void => {
       if (rootRef.current !== null && event.target instanceof Node) {
-        if (!rootRef.current.contains(event.target)) setOpen(false);
+        if (!rootRef.current.contains(event.target)) closeMenu();
       }
     };
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
-      setOpen(false);
+      closeMenu();
       triggerRef.current?.focus();
     };
 
@@ -171,7 +209,97 @@ export function AddNodeMenu({ nodes, sources, notes, canAdd, onAdd }: AddNodeMen
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [open]);
+  }, [open, closeMenu]);
+
+  useEffect(() => {
+    if (picking !== null) searchRef.current?.focus();
+  }, [picking]);
+
+  const candidates = useMemo((): BoardCandidate[] => {
+    if (picking === 'paper') {
+      return sources.map((source) => ({
+        id: source.id,
+        kind: 'paper',
+        title: source.title,
+        authors: source.authors,
+        year: source.year,
+      }));
+    }
+    if (picking === 'note') {
+      return notes.map((note) => ({
+        id: note.id,
+        kind: 'note',
+        title: note.title,
+        authors: [],
+        year: null,
+      }));
+    }
+    return [];
+  }, [picking, sources, notes]);
+
+  const rows = useMemo(
+    () => filterBoardCandidates(candidates, query, nodes),
+    [candidates, query, nodes],
+  );
+
+  const active = rows.length === 0 ? -1 : Math.min(activeIndex, rows.length - 1);
+  const activeOptionId = active >= 0 ? `${listId}-option-${active}` : undefined;
+
+  useEffect(() => {
+    if (picking === null || active < 0) return;
+    const option = listRef.current?.children[active];
+    if (option instanceof HTMLElement) option.scrollIntoView({ block: 'nearest' });
+  }, [active, picking]);
+
+  const chooseKind = (kind: BoardNodeKind): void => {
+    if (!canAdd(kind)) return;
+    if (kind === 'paper' || kind === 'note') {
+      setPicking(kind);
+      setQuery('');
+      setActiveIndex(0);
+      return;
+    }
+    closeMenu();
+    onAdd(kind);
+  };
+
+  const chooseRow = (row: BoardCandidateRow): void => {
+    if (picking === null) return;
+    const kind = picking;
+    closeMenu();
+    onAdd(kind, row.id);
+    triggerRef.current?.focus();
+  };
+
+  const move = (delta: number): void => {
+    if (rows.length === 0) return;
+    setActiveIndex((current) => {
+      const base = current < 0 ? 0 : current;
+      return (base + delta + rows.length) % rows.length;
+    });
+  };
+
+  const handleSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      move(1);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      move(-1);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const row = rows[active];
+      if (row !== undefined) chooseRow(row);
+    }
+  };
+
+  const clearSearch = (): void => {
+    setQuery('');
+    setActiveIndex(0);
+    searchRef.current?.focus();
+  };
+
+  const isPaperPicker = picking === 'paper';
 
   return (
     <div className="board-add" ref={rootRef}>
@@ -181,29 +309,134 @@ export function AddNodeMenu({ nodes, sources, notes, canAdd, onAdd }: AddNodeMen
         className="btn"
         aria-expanded={open}
         aria-haspopup="true"
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => {
+          if (open) {
+            closeMenu();
+          } else {
+            setOpen(true);
+            setPicking(null);
+            setQuery('');
+            setActiveIndex(0);
+          }
+        }}
       >
         <PlusIcon size={14} />
         Add
       </button>
       {open ? (
-        <div className="board-add__menu" role="group" aria-label="Add a card">
-          {BOARD_ADD_KINDS.map((kind) => (
-            <button
-              key={kind}
-              type="button"
-              className="board-add__item"
-              disabled={!canAdd(kind)}
-              onClick={() => {
-                setOpen(false);
-                onAdd(kind);
+        picking === null ? (
+          <div className="board-add__menu" role="group" aria-label="Add a card">
+            {BOARD_ADD_KINDS.map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                className="board-add__item"
+                disabled={!canAdd(kind)}
+                onClick={() => chooseKind(kind)}
+              >
+                <span className="board-add__name">{addLabel(kind)}</span>
+                <span className="board-add__hint">{addHint(kind, nodes, sources, notes)}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div
+            className="board-add__menu board-add__menu--picker"
+            role="group"
+            aria-label={`Add a ${isPaperPicker ? 'paper' : 'note'}`}
+          >
+            <p className="board-add__picker-title">{`Add a ${isPaperPicker ? 'paper' : 'note'}`}</p>
+
+            <label className="sr-only" htmlFor={searchId}>
+              {isPaperPicker ? 'Search papers' : 'Search notes'}
+            </label>
+            <input
+              id={searchId}
+              ref={searchRef}
+              className="board-add__search"
+              type="search"
+              role="combobox"
+              aria-expanded={true}
+              aria-controls={listId}
+              aria-autocomplete="list"
+              aria-activedescendant={activeOptionId}
+              placeholder={
+                isPaperPicker ? 'Search title, first author or year' : 'Search note titles'
+              }
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setActiveIndex(0);
               }}
+              onKeyDown={handleSearchKeyDown}
+            />
+
+            <div
+              ref={listRef}
+              id={listId}
+              className="board-add__list"
+              role="listbox"
+              aria-label={isPaperPicker ? 'Library papers' : 'Library notes'}
             >
-              <span className="board-add__name">{addLabel(kind)}</span>
-              <span className="board-add__hint">{addHint(kind, nodes, sources, notes)}</span>
-            </button>
-          ))}
-        </div>
+              {rows.map((row, index) => {
+                const meta = candidateMeta(row);
+                return (
+                  <button
+                    key={row.id}
+                    id={`${listId}-option-${index}`}
+                    type="button"
+                    role="option"
+                    aria-selected={index === active}
+                    className={
+                      index === active ? 'board-add__row board-add__row--active' : 'board-add__row'
+                    }
+                    tabIndex={-1}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onMouseEnter={() => setActiveIndex(index)}
+                    onClick={() => chooseRow(row)}
+                  >
+                    <span className="board-add__row-title">
+                      {row.title.length > 0
+                        ? row.title
+                        : row.kind === 'note'
+                          ? 'Untitled note'
+                          : 'Untitled paper'}
+                    </span>
+                    {meta.length > 0 || row.onBoard ? (
+                      <span className="board-add__row-meta">
+                        {meta.length > 0 ? <span>{meta}</span> : null}
+                        {row.onBoard ? <span className="board-add__onboard">On board</span> : null}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+
+            {rows.length === 0 ? (
+              <div className="board-add__empty">
+                {candidates.length === 0 ? (
+                  <p>
+                    {isPaperPicker
+                      ? 'No papers yet. Import one from the Library.'
+                      : 'No notes yet. Write one in Notes.'}
+                  </p>
+                ) : (
+                  <>
+                    <p>
+                      No {isPaperPicker ? 'papers' : 'notes'} match “{query.trim()}”.
+                    </p>
+                    <button type="button" className="board-add__clear" onClick={clearSearch}>
+                      Clear search
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : null}
+          </div>
+        )
       ) : null}
     </div>
   );

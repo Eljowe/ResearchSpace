@@ -69,8 +69,8 @@ const COMPARISON =
   /\b(?:compared (?:with|to)|higher than|lower than|more than|fewer than|less than|better than|worse than|outperforms?|outperformed)\b/i;
 
 /**
- * brief@2 claim-kind classifier for the deterministic providers. It is a
- * conservative approximation of `prompts/brief.v2.md`: requirements are never
+ * brief@3 claim-kind classifier for the deterministic providers. It is a
+ * conservative approximation of `prompts/brief.v3.md`: requirements are never
  * results, explicit outcome phrasing wins over method wording, and anything
  * ambiguous falls back to `claim`. The real providers are unaffected; this only
  * keeps offline fixtures from teaching the opposite taxonomy.
@@ -289,7 +289,7 @@ function fitQuote(text: string): string | null {
 /**
  * Sentence candidates for one section. A short sentence is joined with the
  * sentences after it until it reaches six words, because the quote schema
- * rejects shorter spans; a very long sentence is cut to 25 words. Joining with
+ * rejects shorter spans; a very long sentence is cut to the schema word cap.
  * a single space is safe because the resolver normalises whitespace.
  */
 function quoteCandidates(body: string): string[] {

@@ -13,6 +13,7 @@ import {
   decodeBoardViewport,
   edgesAfterNodeRemoval,
   encodeBoardViewport,
+  filterBoardCandidates,
   findNodeByRef,
   groupZ,
   hiddenNodeIds,
@@ -28,6 +29,7 @@ import {
   removeNodeFromBoard,
   viewportCenterPosition,
   visualOrder,
+  type BoardCandidate,
   type NewBoardNode,
 } from '../../../src/features/board/boardModel';
 import type { BoardEdge, BoardNode } from '../../../src/lib/db/types';
@@ -208,6 +210,58 @@ describe('adding nodes', () => {
     expect(isPlaceholderNode(nodes[0]!, false)).toBe(true);
     expect(isPlaceholderNode(nodes[0]!, true)).toBe(false);
     expect(isPlaceholderNode(node('t1', { kind: 'text' }), false)).toBe(false);
+  });
+});
+
+describe('add picker candidates', () => {
+  const candidates: BoardCandidate[] = [
+    {
+      id: 'src-001',
+      kind: 'paper',
+      title: 'Attention Is All You Need',
+      authors: ['Ashish Vaswani', 'Noam Shazeer'],
+      year: 2017,
+    },
+    {
+      id: 'src-002',
+      kind: 'paper',
+      title: 'Deep Residual Learning',
+      authors: ['Kaiming He'],
+      year: 2016,
+    },
+    { id: 'note-001', kind: 'note', title: 'Reading log', authors: [], year: null },
+  ];
+  const placed: BoardNode[] = [node('p1', { kind: 'paper', refId: 'src-002' })];
+
+  it.each([
+    {
+      label: 'an empty query in library order',
+      query: '',
+      expected: ['src-001', 'src-002', 'note-001'],
+    },
+    {
+      label: 'a whitespace-only query in library order',
+      query: '   ',
+      expected: ['src-001', 'src-002', 'note-001'],
+    },
+    { label: 'a case-insensitive title match', query: 'ATTENTION', expected: ['src-001'] },
+    { label: 'a first-author match', query: 'kaiming', expected: ['src-002'] },
+    { label: 'a year match', query: '2016', expected: ['src-002'] },
+    { label: 'a note title match', query: 'reading', expected: ['note-001'] },
+    { label: 'a co-author who is not first', query: 'shazeer', expected: [] },
+    { label: 'no match', query: 'diffusion', expected: [] },
+  ])('filters by $label', ({ query, expected }) => {
+    const rows = filterBoardCandidates(candidates, query, placed);
+    expect(rows.map((row) => row.id)).toEqual(expected);
+  });
+
+  it('keeps rows already placed and flags them instead of dropping them', () => {
+    const rows = filterBoardCandidates(candidates, '', placed);
+    expect(rows.map((row) => [row.id, row.onBoard])).toEqual([
+      ['src-001', false],
+      ['src-002', true],
+      ['note-001', false],
+    ]);
   });
 });
 

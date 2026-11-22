@@ -1,0 +1,104 @@
+/* Hallmark · v2.0.0 · theme: studio (by request) · genre: editorial · scope: app · shape: app screen · date: 2026-11-22 */
+/*
+ * The brief's working strip (TASKS M2-08..M2-10, UX 5.2).
+ *
+ * A provider call takes 20-60 s, so the pane has to show that it is alive: a
+ * 2px hairline track with one orange sweep, the current phase as a live line,
+ * and an elapsed counter in tabular figures. Only `transform` moves, so the
+ * animation never triggers layout. Reduced motion keeps a static 45% fill.
+ *
+ * The phase list itself is base.css's `.brief-phases`; this file only changes
+ * the marks, through a `.brief-phases` prefix so the rules win regardless of
+ * where base.css sits in the bundle.
+ */
+
+.brief-progress {
+  margin-top: 8px;
+}
+
+.brief-progress__track {
+  height: 2px;
+  overflow: hidden;
+  background: var(--line);
+}
+
+.brief-progress__fill {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  animation: brief-progress-sweep 1600ms ease-in-out infinite;
+}
+
+@keyframes brief-progress-sweep {
+  from {
+    transform: translateX(-100%) scaleX(0.45);
+  }
+
+  to {
+    transform: translateX(100%) scaleX(0.45);
+  }
+}
+
+.brief-progress__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.brief-progress__status {
+  color: var(--fg);
+}
+
+.brief-progress__elapsed {
+  flex: 0 0 auto;
+  min-width: 7ch;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Active step: orange 6x2 rule, ink text, no pulse. */
+.brief-phases .brief-phase {
+  color: var(--muted);
+}
+
+.brief-phases .brief-phase__dot {
+  background: var(--line);
+  box-shadow: none;
+  opacity: 1;
+  animation: none;
+}
+
+.brief-phases .brief-phase--done {
+  color: var(--muted);
+}
+
+.brief-phases .brief-phase--done .brief-phase__dot {
+  background: var(--muted);
+  opacity: 0.45;
+}
+
+.brief-phases .brief-phase--current {
+  color: var(--fg);
+}
+
+.brief-phases .brief-phase--current .brief-phase__dot {
+  background: var(--accent);
+  opacity: 1;
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brief-progress__fill {
+    animation: none;
+    transform: scaleX(0.45);
+  }
+}

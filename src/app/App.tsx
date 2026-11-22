@@ -12,6 +12,7 @@ import {
   type IconProps,
 } from '../components/Icons';
 import { AppRoutes } from './router';
+import { waitForFirstContent } from './firstPaint';
 import SplashPage from '../features/splash/SplashPage';
 import { ProjectChip } from '../features/projects/ProjectSwitcher';
 import { announceAppReady } from '../services/appReady';
@@ -49,6 +50,13 @@ function readTheme(): Theme {
   } catch {
     return 'light';
   }
+}
+
+/** One animation frame, so the route's paint lands before the window appears. */
+function nextAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
 }
 
 function Shell() {
@@ -94,9 +102,28 @@ function Shell() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // First render is done: tell Rust the main window may be revealed.
+  // The shell commits before the lazy route chunk resolves, so hold the splash
+  // until `.content` has painted real content, then hand over to Rust. The
+  // timeout releases the splash anyway so a broken screen is never covered.
   useEffect(() => {
-    void announceAppReady();
+    let cancelled = false;
+
+    const gate = async (): Promise<void> => {
+      // Resolves false on timeout or when the shell unmounts; the gate stops.
+      await waitForFirstContent(document.querySelector('.content'));
+      // Two frames: let the browser paint the route before the window appears.
+      await nextAnimationFrame();
+      await nextAnimationFrame();
+      if (cancelled) return;
+      document.documentElement.dataset.appReady = 'true';
+      void announceAppReady();
+    };
+
+    void gate();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {

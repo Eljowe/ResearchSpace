@@ -66,9 +66,9 @@ const FOUND_TARGET = 10;
 const FUZZY_TARGET = 3;
 const NOT_FOUND_TARGET = 2;
 
-/** `resolveQuote` caps a quote at 300 chars / 25 words; labels stay under it. */
+/** `resolveQuote` caps a quote at 300 chars / 35 words; labels stay under it. */
 const MAX_QUOTE_CHARS = 300;
-const MAX_QUOTE_WORDS = 25;
+const MAX_QUOTE_WORDS = 35;
 const MIN_SENTENCE_WORDS = 8;
 const MIN_SENTENCE_CHARS = 60;
 /** Fuzzy mutation cost budget: one dropped word well under the 10% edit line. */

@@ -45,6 +45,59 @@ export function phaseText(phase: BriefGenerationPhase): string {
   return PHASE_TEXT[phase];
 }
 
+const PHASE_INDEX: Record<BriefGenerationPhase, number> = {
+  prompt: 0,
+  model: 1,
+  grounding: 2,
+};
+
+/**
+ * Zero-based position of a phase, so a progress list can tell finished steps
+ * from the active one. The pipeline order is prompt, model, grounding.
+ */
+export function phaseIndex(phase: BriefGenerationPhase): number {
+  return PHASE_INDEX[phase];
+}
+
+const PHASE_STEP: Record<BriefGenerationPhase, string> = {
+  prompt: 'Preparing sections',
+  model: 'Waiting for the model',
+  grounding: 'Validating quotes',
+};
+
+/**
+ * The `role="status"` line while a brief generates: one phase of work, named
+ * only while the model is actually working. It changes on a phase change and
+ * never on the one-second tick, so a screen reader is not re-announced every
+ * second. The elapsed counter beside it is presentational.
+ */
+export function generationStatusLine(input: {
+  phase: BriefGenerationPhase;
+  /** Provider display label, e.g. `OpenAI`. */
+  label: string;
+  /** Effective model id, e.g. `gpt-6-luna`. */
+  model: string;
+}): string {
+  if (input.phase !== 'model') return PHASE_STEP[input.phase];
+  const label = input.label.trim();
+  const model = input.model.trim();
+  if (model.length === 0 || model === label) return `Asking ${label}`;
+  return `Asking ${label}, ${model}`;
+}
+
+/**
+ * A compact elapsed time for the progress line: whole seconds under a minute,
+ * then minutes and zero-padded seconds (`1 m 05 s`). Negative, NaN and
+ * infinite input clamp to `0 s`, so a bad clock cannot print `NaN`.
+ */
+export function elapsedLabel(ms: number): string {
+  const totalSeconds = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0;
+  if (totalSeconds < 60) return `${totalSeconds} s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes} m ${String(seconds).padStart(2, '0')} s`;
+}
+
 /**
  * The header line naming what a Generate/Regenerate click will actually call.
  * It comes from the same resolution generation uses, so the chip cannot claim

@@ -45,6 +45,8 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   E_LLM_TIMEOUT: 'The provider did not answer in time. Retry, or switch model in Settings.',
   E_LLM_SCHEMA:
     'The provider answered in a shape this app cannot use. Retry, or switch model in Settings.',
+  E_LLM_TRUNCATED:
+    'The provider answer was cut off at the output limit. Retry, or switch to a model with a larger output budget.',
   E_LLM_CONTEXT:
     'The chosen sections are too long for this model. Switch model or generate fewer sections.',
   E_LLM_UPSTREAM:

@@ -120,7 +120,7 @@ Rules: `src/lib/**` may import only from `src/lib/**`. `src/services/**` may imp
 
 ## 7. Recipes
 
-**Add an LLM provider.** Implement `LlmProvider` in `src/services/llm/<id>.ts` (`id`, `models()`, `complete()`), register it in `src/services/llm/registry.ts`, add a keychain account in `src-tauri/src/secrets.rs`, extend the settings zod schema, add a recorded-response test, and add the provider to the EVALS matrix. Providers never receive more than the prompt assembled by `buildBriefPrompt`; no hidden context.
+**Add an LLM provider.** Implement `LlmProvider` in `src/services/llm/<id>.ts` (`id`, `models()`, `complete()`), register it in `src/services/llm/registry.ts`, add a keychain account in `src-tauri/src/secrets.rs`, extend the settings zod schema, add a recorded-response test, and add the provider to the EVALS matrix. A keyless local provider (`ollama`) skips the keychain account and runs its HTTP call in the Rust shell; its tests inject the transport. Providers never receive more than the prompt assembled by `buildBriefPrompt`; no hidden context.
 
 **Add an exporter.** Pure `renderX(items: CslItem[], opts): string` in `src/lib/export/`, register in `src/lib/export/registry.ts`, add a round-trip fixture test, add the format to the export dialog and `docs/EXPORT.md`. Exporters may not read files or settings.
 
@@ -137,7 +137,7 @@ Rules: `src/lib/**` may import only from `src/lib/**`. `src/services/**` may imp
 - `PROMPT_VERSION` is `brief@N` and is stored on every brief row and in every cache key.
 - The brief cache key is `(contentHash, promptVersion, model)`. Changing the prompt without bumping the version invalidates trust in the evals, not just the cache.
 - Prompt text lives in `prompts/`, not in TS template literals. Variable interpolation is documented at the top of each prompt file.
-- The grounding rule is part of the prompt and the validator: claims must carry verbatim quotes of at most 25 words; quotes are rejected if longer.
+- The grounding rule is part of the prompt and the validator: claims must carry verbatim quotes of at most 35 words; quotes are rejected if longer.
 
 ## 9. Secrets, PDFs, and personal data
 

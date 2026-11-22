@@ -5,7 +5,10 @@ import type { BriefProviderResolution } from '../../../src/services/llm/selectio
 import { MISSING_KEY_MESSAGE } from '../../../src/services/llm/selection';
 import {
   briefProvenance,
+  elapsedLabel,
   generateDisabledReason,
+  generationStatusLine,
+  phaseIndex,
   phaseText,
   providerChipLabel,
   type BriefProvenanceConfig,
@@ -65,6 +68,94 @@ describe('phaseText', () => {
   it('gives every phase distinct copy', () => {
     const lines = cases.map((entry) => phaseText(entry.phase));
     expect(new Set(lines).size).toBe(cases.length);
+  });
+});
+
+describe('phaseIndex', () => {
+  const cases: { phase: BriefGenerationPhase; expected: number }[] = [
+    { phase: 'prompt', expected: 0 },
+    { phase: 'model', expected: 1 },
+    { phase: 'grounding', expected: 2 },
+  ];
+
+  it.each(cases)('puts $phase at step $expected', ({ phase, expected }) => {
+    expect(phaseIndex(phase)).toBe(expected);
+  });
+
+  it('follows the pipeline order', () => {
+    expect(phaseIndex('prompt')).toBeLessThan(phaseIndex('model'));
+    expect(phaseIndex('model')).toBeLessThan(phaseIndex('grounding'));
+  });
+});
+
+describe('generationStatusLine', () => {
+  const cases: {
+    label: string;
+    input: Parameters<typeof generationStatusLine>[0];
+    expected: string;
+  }[] = [
+    {
+      label: 'names the section work while the prompt is built',
+      input: { phase: 'prompt', label: 'OpenAI', model: 'gpt-6-luna' },
+      expected: 'Preparing sections',
+    },
+    {
+      label: 'names the provider and model while the model works',
+      input: { phase: 'model', label: 'OpenAI', model: 'gpt-6-luna' },
+      expected: 'Asking OpenAI, gpt-6-luna',
+    },
+    {
+      label: 'drops a model that repeats the provider label',
+      input: { phase: 'model', label: 'mock', model: 'mock' },
+      expected: 'Asking mock',
+    },
+    {
+      label: 'drops an empty model id',
+      input: { phase: 'model', label: 'Anthropic', model: '  ' },
+      expected: 'Asking Anthropic',
+    },
+    {
+      label: 'trims the provider label and model id',
+      input: { phase: 'model', label: ' OpenAI ', model: ' gpt-6-luna ' },
+      expected: 'Asking OpenAI, gpt-6-luna',
+    },
+    {
+      label: 'names the quote work while grounding',
+      input: { phase: 'grounding', label: 'OpenAI', model: 'gpt-6-luna' },
+      expected: 'Validating quotes',
+    },
+  ];
+
+  it.each(cases)('$label', ({ input, expected }) => {
+    expect(generationStatusLine(input)).toBe(expected);
+  });
+
+  it('changes between phases so the status region is not re-announced on a tick', () => {
+    const lines = (['prompt', 'model', 'grounding'] as const).map((phase) =>
+      generationStatusLine({ phase, label: 'OpenAI', model: 'gpt-6-luna' }),
+    );
+    expect(new Set(lines).size).toBe(3);
+  });
+});
+
+describe('elapsedLabel', () => {
+  const cases: { label: string; ms: number; expected: string }[] = [
+    { label: 'starts at zero', ms: 0, expected: '0 s' },
+    { label: 'rounds a part second down', ms: 999, expected: '0 s' },
+    { label: 'counts whole seconds', ms: 1000, expected: '1 s' },
+    { label: 'counts nine seconds', ms: 9000, expected: '9 s' },
+    { label: 'floors a part second', ms: 9500, expected: '9 s' },
+    { label: 'keeps the last second under a minute', ms: 59_999, expected: '59 s' },
+    { label: 'pads the seconds past a minute', ms: 60_000, expected: '1 m 00 s' },
+    { label: 'shows one minute and five seconds', ms: 65_000, expected: '1 m 05 s' },
+    { label: 'keeps counting minutes', ms: 615_000, expected: '10 m 15 s' },
+    { label: 'clamps a negative clock', ms: -5000, expected: '0 s' },
+    { label: 'clamps a non-finite clock', ms: Number.NaN, expected: '0 s' },
+    { label: 'clamps an infinite clock', ms: Number.POSITIVE_INFINITY, expected: '0 s' },
+  ];
+
+  it.each(cases)('$label', ({ ms, expected }) => {
+    expect(elapsedLabel(ms)).toBe(expected);
   });
 });
 

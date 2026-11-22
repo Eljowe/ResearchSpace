@@ -40,6 +40,23 @@ describe('resolveBriefProvider', () => {
     expect(resolution.model).toBe('claude-sonnet-4-6');
   });
 
+  it('resolves a keyless local provider without reading a key', async () => {
+    const getKey = vi.fn(async () => 'unused');
+
+    const resolution = await resolveBriefProvider({
+      settings: { provider: 'ollama', model: '' },
+      getKey,
+    });
+
+    expect(resolution.kind).toBe('provider');
+    if (resolution.kind !== 'provider') throw new Error('expected a local provider');
+    expect(resolution.id).toBe('ollama');
+    expect(resolution.label).toBe('Local (Ollama)');
+    expect(resolution.model).toBe('qwen3:4b');
+    expect(resolution.provider.id).toBe('ollama');
+    expect(getKey).not.toHaveBeenCalled();
+  });
+
   it('reports a missing key as unavailable with the Settings copy, never a provider', async () => {
     const getKey = async (): Promise<string> => {
       throw new IpcError({ code: 'E_NOT_FOUND', message: 'No key is stored for anthropic.' });

@@ -22,7 +22,7 @@ const request: CompletionRequest = {
   model: 'gemini-2.5-flash',
   system: 'Summarise the section.',
   user: 'Section text.',
-  maxOutputTokens: 100,
+  maxOutputTokens: OPENAI_COMPATIBLE_MAX_TOKENS,
   temperature: 0,
 };
 

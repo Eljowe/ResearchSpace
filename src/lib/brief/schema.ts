@@ -2,9 +2,9 @@
  * The brief contract. Every brief crosses an LLM boundary, so it is parsed
  * with these schemas before anything is stored or rendered.
  *
- * Rules encoded here are mirrored in `prompts/brief.v2.md` and enforced again
+ * Rules encoded here are mirrored in `prompts/brief.v3.md` and enforced again
  * by `validateBriefCandidate`:
- * - a claim carries one or more quotes, each a verbatim span of 6-25 words
+ * - a claim carries one or more quotes, each a verbatim span of 6-35 words
  *   and 6-300 characters (longer quotes are rejected, never truncated),
  * - claim ids are unique across the whole brief,
  * - `tldr` is at most 60 words, a section summary at most 80,
@@ -18,7 +18,7 @@ export const CLAIM_KINDS = ['method', 'result', 'claim', 'limitation'] as const;
 
 /** Quote bounds, mirrored in the prompt and by the anchor resolver. */
 export const QUOTE_MIN_WORDS = 6;
-export const QUOTE_MAX_WORDS = 25;
+export const QUOTE_MAX_WORDS = 35;
 export const QUOTE_MIN_CHARS = 6;
 export const QUOTE_MAX_CHARS = 300;
 

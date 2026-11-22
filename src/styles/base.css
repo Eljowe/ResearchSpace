@@ -3471,3 +3471,29 @@ a {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Brief failure diagnostics: the validation lines behind the human sentence. */
+.brief-failed__issues {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  align-self: stretch;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel-2);
+  color: var(--muted-2);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.brief-failed__issues-list {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.brief-failed__issues-list li {
+  overflow-wrap: anywhere;
+}

@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { Brief } from '../../../../src/lib/brief/schema';
+import { errorMessage } from '../../../../src/lib/errors';
 import type {
   CompletionRequest,
   CompletionResult,
   LlmProvider,
+  PromptBudget,
 } from '../../../../src/services/llm/provider';
-import { generateBrief } from '../../../../src/services/llm/brief';
+import {
+  DEFAULT_MAX_OUTPUT_TOKENS,
+  generateBrief,
+  type BriefGenerationCode,
+} from '../../../../src/services/llm/brief';
 import { createMockProvider } from '../../../../src/services/llm/mock';
 import { validBrief } from '../../brief/fixtures';
 
@@ -35,7 +41,10 @@ interface ScriptedProvider {
   requests: CompletionRequest[];
 }
 
-function scriptedProvider(results: CompletionResult[]): ScriptedProvider {
+function scriptedProvider(
+  results: CompletionResult[],
+  promptBudget?: PromptBudget,
+): ScriptedProvider {
   const requests: CompletionRequest[] = [];
   const queue = [...results];
 
@@ -50,6 +59,7 @@ function scriptedProvider(results: CompletionResult[]): ScriptedProvider {
       if (next === undefined) throw new Error('provider script exhausted');
       return next;
     },
+    ...(promptBudget === undefined ? {} : { promptBudget }),
   };
 
   return { provider, requests };
@@ -115,15 +125,23 @@ describe('generateBrief', () => {
     const result = await generateBrief(provider, { source, sections });
 
     expect(requests[1]?.user).toContain(
-      'E_BRIEF_QUOTE sections.0.claims.0.quotes.0.text: quote must be 6-25 words (got 5)',
+      'E_BRIEF_QUOTE sections.0.claims.0.quotes.0.text: quote must be 6-35 words (got 5)',
     );
     expect(result.ok).toBe(true);
   });
 
   it('returns E_LLM_SCHEMA after a second failure and keeps both usages', async () => {
     const { provider, requests } = scriptedProvider([
-      { text: '{"tldr": "bad', usage: { inputTokens: 120, outputTokens: 30 } },
-      { text: 'still not json', usage: { inputTokens: 90, outputTokens: 10 } },
+      {
+        text: '{"tldr": "bad',
+        usage: { inputTokens: 120, outputTokens: 30 },
+        finishReason: 'stop',
+      },
+      {
+        text: 'still not json',
+        usage: { inputTokens: 90, outputTokens: 10 },
+        finishReason: 'stop',
+      },
     ]);
 
     const result = await generateBrief(provider, { source, sections });
@@ -148,7 +166,8 @@ describe('generateBrief', () => {
 
     expect(requests[0]?.model).toBe('mock');
     expect(requests[0]?.temperature).toBe(0);
-    expect(requests[0]?.maxOutputTokens).toBe(4000);
+    expect(requests[0]?.maxOutputTokens).toBe(12_000);
+    expect(requests[0]?.maxOutputTokens).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
     expect(requests[0]?.signal).toBe(controller.signal);
   });
 
@@ -201,5 +220,100 @@ describe('generateBrief', () => {
       'E_BRIEF_SECTION sections.0.sectionId: unknown section id "s9"',
     );
     expect(result.ok).toBe(false);
+  });
+
+  it('returns E_LLM_TRUNCATED without retrying when the first answer is cut off', async () => {
+    const { provider, requests } = scriptedProvider([
+      {
+        text: '{"tldr": "cut off midway',
+        usage: { inputTokens: 120, outputTokens: 30 },
+        finishReason: 'length',
+      },
+    ]);
+
+    const result = await generateBrief(provider, { source, sections });
+
+    expect(requests).toHaveLength(1);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe('E_LLM_TRUNCATED');
+      expect(result.error.attempts).toBe(1);
+      expect(result.error.usage).toEqual({ inputTokens: 120, outputTokens: 30 });
+      expect(result.error.issues.length).toBeGreaterThan(0);
+      expect(result.error.message).toContain('cut off at the output limit');
+      expect(result.error.message).toContain('larger output budget');
+    }
+  });
+
+  it('accepts a valid brief even when the provider reports a length stop', async () => {
+    const { provider, requests } = scriptedProvider([
+      {
+        text: briefText(validBrief()),
+        usage: { inputTokens: 100, outputTokens: 40 },
+        finishReason: 'length',
+      },
+    ]);
+
+    const result = await generateBrief(provider, { source, sections });
+
+    expect(requests).toHaveLength(1);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.attempts).toBe(1);
+      expect(result.value.brief.sections).toHaveLength(2);
+    }
+  });
+
+  it('returns E_LLM_TRUNCATED when only the retry is cut off', async () => {
+    const { provider, requests } = scriptedProvider([
+      { text: 'not json at all', usage: { inputTokens: 120, outputTokens: 30 } },
+      {
+        text: '{"tldr": "still cut off',
+        usage: { inputTokens: 90, outputTokens: 10 },
+        finishReason: 'length',
+      },
+    ]);
+
+    const result = await generateBrief(provider, { source, sections });
+
+    expect(requests).toHaveLength(2);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe('E_LLM_TRUNCATED');
+      expect(result.error.attempts).toBe(2);
+      expect(result.error.usage).toEqual({ inputTokens: 210, outputTokens: 40 });
+    }
+  });
+
+  it('uses a provider prompt budget for section size and output tokens', async () => {
+    const { provider, requests } = scriptedProvider(
+      [{ text: briefText(validBrief()), usage: { inputTokens: 1, outputTokens: 1 } }],
+      { sectionCharBudget: 2000, maxOutputTokens: 2500 },
+    );
+    const longText = 'd'.repeat(5_000);
+
+    const result = await generateBrief(provider, {
+      source,
+      sections: [
+        { id: 's1', charStart: 0, charEnd: longText.length, text: longText },
+        { id: 's2', charStart: longText.length, charEnd: longText.length + 10, text: 'Short.' },
+      ],
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.maxOutputTokens).toBe(2500);
+    expect(requests[0]?.user).toContain('Each section is capped at 2000 characters');
+    expect(requests[0]?.user).toContain('[truncated]');
+    expect(result.ok).toBe(true);
+  });
+
+  it('maps E_LLM_TRUNCATED to an actionable sentence', () => {
+    const code: BriefGenerationCode = 'E_LLM_TRUNCATED';
+
+    const sentence = errorMessage({ code });
+
+    expect(sentence).toContain('output limit');
+    expect(sentence).toContain('larger output budget');
+    expect(sentence).not.toContain(code);
   });
 });

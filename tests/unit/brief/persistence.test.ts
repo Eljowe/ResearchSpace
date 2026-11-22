@@ -104,7 +104,7 @@ describe('browser brief store', () => {
 
     expect(sameCacheKey(stored, KEY)).toBe(true);
     expect(sameCacheKey(stored, { ...KEY, contentHash: 'hash-b' })).toBe(false);
-    expect(sameCacheKey(stored, { ...KEY, promptVersion: 'brief@2' })).toBe(false);
+    expect(sameCacheKey(stored, { ...KEY, promptVersion: 'brief@3' })).toBe(false);
     expect(sameCacheKey(stored, { ...KEY, model: 'another-model' })).toBe(false);
   });
 });

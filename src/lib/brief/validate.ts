@@ -73,9 +73,38 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'unknown parse error';
 }
 
+/**
+ * A markdown fence line is ``` alone or ```` ```json ```` (any case). Providers
+ * wrap JSON in one despite the prompt, so it is stripped before parsing; no
+ * other repair is attempted.
+ */
+const FENCE_LINE = /^```[ \t]*(?:json)?[ \t]*$/i;
+
+/**
+ * The candidate text without one surrounding markdown code fence. Trims first,
+ * then drops the opening ``` line and a closing ``` when both are present; an
+ * opening fence without a closing one still gets its body parsed, and text
+ * that does not start with a fence is returned trimmed and untouched.
+ */
+function stripCodeFence(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('```')) return trimmed;
+
+  const firstBreak = trimmed.search(/\r?\n/);
+  if (firstBreak === -1) return trimmed;
+  if (!FENCE_LINE.test(trimmed.slice(0, firstBreak).trim())) return trimmed;
+
+  let body = trimmed.slice(firstBreak).trimStart();
+  const withoutTrailing = body.trimEnd();
+  if (withoutTrailing.endsWith('```')) {
+    body = withoutTrailing.slice(0, -3);
+  }
+  return body.trim();
+}
+
 function parseJson(text: string): Result<unknown, BriefValidationError[]> {
   try {
-    const value: unknown = JSON.parse(text);
+    const value: unknown = JSON.parse(stripCodeFence(text));
     return { ok: true, value };
   } catch (error) {
     return {
@@ -85,6 +114,17 @@ function parseJson(text: string): Result<unknown, BriefValidationError[]> {
       ],
     };
   }
+}
+
+/**
+ * The diagnostic lines the brief pane shows and copies: `path: message` for the
+ * first `limit` issues. They name rules and counts, never the claim or quote
+ * text that broke them.
+ */
+export function briefIssueLines(issues: readonly BriefValidationError[], limit = 3): string[] {
+  return issues
+    .slice(0, Math.max(0, limit))
+    .map((issue) => (issue.path.length > 0 ? `${issue.path}: ${issue.message}` : issue.message));
 }
 
 /**

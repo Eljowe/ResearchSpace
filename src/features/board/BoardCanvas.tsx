@@ -6,7 +6,14 @@
  * instance is captured in `onInit` (no provider) so the page can fit the view.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   ReactFlow,
   type Connection,
@@ -118,6 +125,51 @@ export function BoardCanvas({
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [actions, openEdgeId]);
+
+  /**
+   * React Flow's drag suppresses the native focus, so clicking a card leaves
+   * focus on the document body and the card's own Enter handler never runs.
+   * Move focus to the card on press; interactive children keep their own focus.
+   */
+  const focusCardOnPress = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest('button, a, input, textarea, select, [contenteditable="true"]') !== null) {
+      return;
+    }
+    const nodeElement = target.closest('.react-flow__node');
+    if (nodeElement === null) return;
+    const card = nodeElement.querySelector<HTMLElement>('.board-node__card[tabindex]');
+    card?.focus({ preventScroll: true });
+  };
+
+  /**
+   * Enter/Space opens the node whose wrapper holds focus, the same action the
+   * inner card performs. The card's handler runs first and prevents the default
+   * for its own keys; this covers focus that lands on React Flow's wrapper.
+   */
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest('button, a, input, textarea, select, [contenteditable="true"]') !== null) {
+        return;
+      }
+      const nodeElement = target.closest('.react-flow__node');
+      if (nodeElement === null) return;
+      const id = nodeElement.getAttribute('data-id');
+      if (id === null) return;
+      const node = nodes.find((candidate) => candidate.id === id);
+      if (node === undefined) return;
+      event.preventDefault();
+      event.stopPropagation();
+      actions.open(node);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [actions, nodes]);
 
   /** Nodes with the drag preview applied; the stored layout stays untouched. */
   const previewNodes = useMemo((): readonly BoardNode[] => {
@@ -259,7 +311,7 @@ export function BoardCanvas({
       : { defaultViewport: initialViewport };
 
   return (
-    <div className="board-flow" ref={wrapRef}>
+    <div className="board-flow" ref={wrapRef} onPointerDownCapture={focusCardOnPress}>
       <ReactFlow<BoardFlowNode, BoardFlowEdge>
         {...viewportProps}
         nodes={flowNodes}

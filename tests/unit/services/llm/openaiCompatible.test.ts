@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import recorded from '../../../fixtures/llm/opencode/gpt-6-luna-E01.json';
 import {
+  OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS,
   OPENAI_COMPATIBLE_MAX_TOKENS,
+  OPENAI_COMPATIBLE_MIN_OUTPUT_TOKENS,
   createOpenAiCompatibleProvider,
+  outputTokenBudget,
   type FetchLike,
   type OpenAiChatRequestBody,
   type OpenAiCompatibleOptions,
@@ -19,7 +22,7 @@ const request: CompletionRequest = {
   model: 'glm-5.3',
   system: 'Summarise the section.',
   user: 'Section text.',
-  maxOutputTokens: 100,
+  maxOutputTokens: 4000,
   temperature: 0,
 };
 
@@ -137,7 +140,7 @@ describe('createOpenAiCompatibleProvider.complete', () => {
       { role: 'system', content: 'Summarise the section.' },
       { role: 'user', content: 'Section text.' },
     ]);
-    expect(body.max_completion_tokens).toBe(OPENAI_COMPATIBLE_MAX_TOKENS);
+    expect(body.max_completion_tokens).toBe(4000);
 
     expect(result).toEqual({
       text: 'hello from the gateway',
@@ -257,6 +260,54 @@ describe('createOpenAiCompatibleProvider.complete', () => {
     const warm = bodyOf(firstCall(warmScript));
     expect(warm.temperature).toBe(0.2);
   });
+});
+
+describe('outputTokenBudget', () => {
+  it.each([
+    { name: 'a 4000-token budget', requested: 4000, expected: 4000 },
+    { name: 'a 12000-token brief budget', requested: 12_000, expected: 12_000 },
+    { name: 'a 100-token budget', requested: 100, expected: OPENAI_COMPATIBLE_MIN_OUTPUT_TOKENS },
+    {
+      name: 'a 64000-token budget',
+      requested: 64_000,
+      expected: OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS,
+    },
+    {
+      name: 'an absent budget',
+      requested: undefined,
+      expected: OPENAI_COMPATIBLE_MAX_TOKENS,
+    },
+    {
+      name: 'a NaN budget',
+      requested: Number.NaN,
+      expected: OPENAI_COMPATIBLE_MAX_TOKENS,
+    },
+    {
+      name: 'an infinite budget',
+      requested: Number.POSITIVE_INFINITY,
+      expected: OPENAI_COMPATIBLE_MAX_TOKENS,
+    },
+  ])('maps $name to $expected tokens', ({ requested, expected }) => {
+    expect(outputTokenBudget(requested)).toBe(expected);
+  });
+
+  it.each([
+    { requested: 4000, expected: 4000 },
+    { requested: 12_000, expected: 12_000 },
+    { requested: 100, expected: OPENAI_COMPATIBLE_MIN_OUTPUT_TOKENS },
+    { requested: 64_000, expected: OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS },
+    { requested: Number.NaN, expected: OPENAI_COMPATIBLE_MAX_TOKENS },
+  ])(
+    'sends $expected as max_completion_tokens for a $requested request',
+    async ({ requested, expected }) => {
+      const script = scriptedFetch([() => jsonResponse(completion)]);
+      const provider = providerWith(script.fetchImpl);
+
+      await provider.complete({ ...request, maxOutputTokens: requested });
+
+      expect(bodyOf(firstCall(script)).max_completion_tokens).toBe(expected);
+    },
+  );
 });
 
 describe('recorded OpenCode Go exchange (gpt-6-luna)', () => {

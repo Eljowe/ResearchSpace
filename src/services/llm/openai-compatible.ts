@@ -45,8 +45,16 @@ import type {
  * server. Pass this (or any value) through the `temperature` option to opt in.
  */
 export const OPENAI_COMPATIBLE_TEMPERATURE = 0.2;
-/** The brief prompt needs room for the JSON; 4096 covers one paper section set. */
+/**
+ * Fallback output budget when a caller does not send `maxOutputTokens`. The
+ * chat and summary paths use it; the brief pipeline now asks for its own,
+ * larger budget explicitly.
+ */
 export const OPENAI_COMPATIBLE_MAX_TOKENS = 4096;
+/** Smallest output budget this adapter will send; a brief below this cannot fit. */
+export const OPENAI_COMPATIBLE_MIN_OUTPUT_TOKENS = 256;
+/** Largest output budget this adapter will send, so a bad setting cannot run away. */
+export const OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS = 32_000;
 /** A single completion may not run longer than this. */
 export const OPENAI_COMPATIBLE_TIMEOUT_MS = LLM_TIMEOUT_MS;
 /** 1s, 2s, 4s between attempts, matching ARCHITECTURE section 11. */
@@ -72,7 +80,11 @@ export interface OpenAiChatRequestBody {
   messages: ChatMessage[];
   /** Sent only when the provider is configured with an explicit `temperature`. */
   temperature?: number;
-  /** Modern OpenAI field (gpt-5.x rejects `max_tokens` with HTTP 400); legacy servers are handled when the Ollama provider id lands. */
+  /**
+   * Always sent. It is the request's `maxOutputTokens` clamped to
+   * 256..32,000, or `OPENAI_COMPATIBLE_MAX_TOKENS` when the request omits one;
+   * gpt-5.x rejects `max_tokens`, so this modern field is used throughout.
+   */
   max_completion_tokens: number;
 }
 
@@ -115,6 +127,23 @@ export interface OpenAiCompatibleOptions {
 /** `{baseUrl}/chat/completions` with exactly one separator slash. */
 export function chatCompletionsUrl(baseUrl: string): string {
   return `${baseUrl.trim().replace(/\/+$/, '')}/chat/completions`;
+}
+
+/**
+ * The `max_completion_tokens` one request may send. A caller's budget is
+ * rounded and clamped to 256..32,000; the documented default covers an absent
+ * or non-finite value. A brief legitimately asks for more than the old fixed
+ * 4096, while the lower bound stops a misconfigured tiny value from cutting
+ * every JSON reply short and the upper bound caps a runaway bill.
+ */
+export function outputTokenBudget(requested: number | undefined): number {
+  if (requested === undefined || !Number.isFinite(requested)) {
+    return OPENAI_COMPATIBLE_MAX_TOKENS;
+  }
+  return Math.min(
+    OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS,
+    Math.max(OPENAI_COMPATIBLE_MIN_OUTPUT_TOKENS, Math.round(requested)),
+  );
 }
 
 /** Re-exported so existing callers (`src/services/contracts.ts`) keep their import site. */
@@ -208,7 +237,7 @@ export function createOpenAiCompatibleProvider(options: OpenAiCompatibleOptions)
       // `request.temperature` is not forwarded: this provider applies sampling
       // only when the caller configured it on the instance (see options).
       ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
-      max_completion_tokens: OPENAI_COMPATIBLE_MAX_TOKENS,
+      max_completion_tokens: outputTokenBudget(request.maxOutputTokens),
     };
 
     const { body, responseText, status } = await postJson({

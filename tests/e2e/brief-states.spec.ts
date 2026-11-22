@@ -23,7 +23,7 @@ function trackPageErrors(page: Page): string[] {
 test('reader shows the empty-brief state and the stub claim demo', async ({ page }) => {
   const errors = trackPageErrors(page);
 
-  await page.goto('/#/reader');
+  await page.goto('/#/reader/src-001');
 
   await expect(page.getByRole('heading', { name: 'No brief for this demo' })).toBeVisible();
 

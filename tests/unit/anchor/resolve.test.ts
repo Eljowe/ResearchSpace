@@ -87,16 +87,16 @@ describe('resolveQuote exact pass', () => {
     expect(resolveQuote(doc, '   \n\t ')).toBeNull();
   });
 
-  it('rejects quotes over 300 characters or 25 words', () => {
+  it('rejects quotes over 300 characters or 35 words', () => {
     expect(resolveQuote(doc, 'a'.repeat(301))).toBeNull();
-    const twentySixWords = Array.from({ length: 26 }, (_, index) => `w${index}`).join(' ');
-    expect(resolveQuote(doc, twentySixWords)).toBeNull();
+    const thirtySixWords = Array.from({ length: 36 }, (_, index) => `w${index}`).join(' ');
+    expect(resolveQuote(doc, thirtySixWords)).toBeNull();
   });
 
-  it('still accepts a quote at the 25-word boundary', () => {
-    const twentyFiveWords = Array.from({ length: 25 }, (_, index) => `w${index}`);
-    const boundaryDoc = buildDoc([twentyFiveWords.join(' ')]);
-    const match = resolveQuote(boundaryDoc, twentyFiveWords.join(' '));
+  it('still accepts a quote at the 35-word boundary', () => {
+    const thirtyFiveWords = Array.from({ length: 35 }, (_, index) => `w${index}`);
+    const boundaryDoc = buildDoc([thirtyFiveWords.join(' ')]);
+    const match = resolveQuote(boundaryDoc, thirtyFiveWords.join(' '));
 
     expect(match?.method).toBe('exact');
     expect(match?.charStart).toBe(0);

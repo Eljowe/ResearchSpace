@@ -39,7 +39,7 @@ const PDF_DIR = join('tests', 'fixtures', 'pdfs');
 const FIXTURE_DIR = join('tests', 'fixtures', 'llm', 'opencode');
 
 /**
- * `src/services/llm/prompts.ts` imports `prompts/brief.v2.md?raw`, which Vite
+ * `src/services/llm/prompts.ts` imports `prompts/brief.v3.md?raw`, which Vite
  * understands and Node does not. The load hook answers only `?raw` specifiers;
  * every other module goes through Node's own loader.
  */

@@ -1,7 +1,7 @@
 import type { SourceStatus } from '../lib/db/types';
 
 const LABELS: Record<SourceStatus, string> = {
-  queued: 'Queued',
+  queued: 'Unread',
   reading: 'Reading',
   read: 'Read',
   archived: 'Archived',

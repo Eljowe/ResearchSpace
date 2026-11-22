@@ -17,6 +17,7 @@ import { anchorFromSelection } from '../../lib/anchor/fromSelection';
 import { resolveQuote } from '../../lib/anchor/resolve';
 import type { AnchorMatch, DocIndex } from '../../lib/anchor/types';
 import { anchorsForClaim } from '../../lib/brief/coverage';
+import type { BriefValidationError } from '../../lib/brief/validate';
 import { detectSections, type SectionNode } from '../../lib/text/sections';
 import { truncateWords } from '../../lib/text/sentences';
 import {
@@ -88,6 +89,7 @@ import {
   writePaneWidths,
 } from './paneLayout';
 import { ReadingStatusChip } from './ReadingStatusChip';
+import ReaderSelect from './ReaderSelect';
 import { autoReadingStatus, isReadingStatus, type ReadingStatus } from './readingStatus';
 import { ResizeHandle } from './ResizeHandle';
 import { SectionRail } from './SectionRail';
@@ -147,6 +149,8 @@ type BriefState =
       model?: string;
       usage?: BriefUsage;
       attempts?: number;
+      /** Validation issues behind the failure; shown as up to three lines. */
+      issues?: BriefValidationError[];
       /** App-authored next step, e.g. where a missing key is added. */
       hint?: string;
     };
@@ -226,7 +230,7 @@ function prefersReducedMotion(): boolean {
  * routes the bytes through `openDocument` + `extractPaper`, fills the rail from
  * `detectSections`, and replaces the stub document with the virtualised viewer.
  */
-export default function ReaderPage() {
+function ReaderArticle() {
   const { sourceId } = useParams();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -1105,6 +1109,7 @@ export default function ReaderPage() {
       setBriefState({
         status: 'failed',
         error: { code: resolution.code, message: resolution.reason, issues: [] },
+        issues: [],
         hint: resolution.reason,
       });
       return;
@@ -1135,6 +1140,7 @@ export default function ReaderPage() {
         model: result.model,
         usage: result.usage,
         attempts: result.attempts,
+        issues: result.error.issues,
       });
       return;
     }
@@ -1201,6 +1207,7 @@ export default function ReaderPage() {
           model: result.model,
           usage: result.usage,
           attempts: result.attempts,
+          issues: result.error.issues,
         });
         return;
       }
@@ -2111,4 +2118,13 @@ export default function ReaderPage() {
       )}
     </div>
   );
+}
+
+/**
+ * Route entry. Without a `:sourceId` there is no paper to read, so the route
+ * shows the chooser; every other id keeps the full three-pane reader.
+ */
+export default function ReaderPage() {
+  const { sourceId } = useParams();
+  return sourceId === undefined ? <ReaderSelect /> : <ReaderArticle />;
 }

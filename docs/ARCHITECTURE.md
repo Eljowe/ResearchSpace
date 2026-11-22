@@ -19,6 +19,8 @@
 
 Two runtimes already exist in Tauri (Rust shell + JS renderer); adding Python would add a third packaging and IPC surface for a capability pdf.js mostly provides. The `ingest` interface keeps that door open cheaply.
 
+The local Ollama transport is the one LLM path that runs in the Rust process rather than the renderer, over a fixed loopback endpoint (section 8).
+
 The renderer can be reloaded; a job in progress is leased and resumes or is retried. No long-lived state lives only in JS memory.
 
 ## 3. Layers and module boundaries
@@ -47,6 +49,8 @@ The renderer can be reloaded; a job in progress is leased and resumes or is retr
 ```
 
 Dependency rule: `lib` imports only `lib`; `services` imports `lib`; `features` imports `services`, `components`, `lib`; `components` imports `lib` and styles. `invoke` appears only in `src/services/ipc.ts` and `src/features/*/api.ts` wrappers. Rust modules never call Tauri commands; commands call modules.
+
+The local Ollama client is the one LLM I/O module in Rust: thin `commands/local_llm.rs` handlers validate the payload and call `src-tauri/src/local_llm/`, which owns the HTTP request, response parsing, and status mapping. Nothing else in Rust opens a model connection.
 
 Cross-boundary types are defined once: TS in `src/db/types.ts` and `src/services/contracts.ts`, mirrored by serde structs in Rust. Every command validates its payload with zod on the TS side and explicit checks on the Rust side; responses are parsed with zod too.
 
@@ -164,7 +168,7 @@ for each seed at token index i, max 200 seeds:
     keep best sim >= 0.90
 ```
 
-Levenshtein is banded at `ceil((1 - 0.90) * maxLen)` and aborts over budget. Tie-break by similarity, then page hint distance, then earliest position. Method `fuzzy`, confidence = similarity rounded to 3 decimals. Cap quote input at 25 words / 300 chars; longer quotes are rejected at brief validation, not resolved.
+Levenshtein is banded at `ceil((1 - 0.90) * maxLen)` and aborts over budget. Tie-break by similarity, then page hint distance, then earliest position. Method `fuzzy`, confidence = similarity rounded to 3 decimals. Cap quote input at 35 words / 300 chars; longer quotes are rejected at brief validation, not resolved.
 
 ### 7.3 Range to rectangles
 
@@ -219,7 +223,7 @@ export interface LlmProvider {
 }
 ```
 
-`buildBriefPrompt(source, sections, opts)` lives in `src/services/llm/prompts.ts`, reads `prompts/brief.vN.md`, and inserts section text with explicit section ids and char ranges (ranges are shown to the model as context, never trusted on return). `PROMPT_VERSION = 'brief@2'`.
+`buildBriefPrompt(source, sections, opts)` lives in `src/services/llm/prompts.ts`, reads `prompts/brief.vN.md`, and inserts section text with explicit section ids and char ranges (ranges are shown to the model as context, never trusted on return). `PROMPT_VERSION = 'brief@3'`.
 
 Output schema (zod, in `src/lib/brief/schema.ts`):
 
@@ -233,7 +237,7 @@ Output schema (zod, in `src/lib/brief/schema.ts`):
       id: string,
       text: string,
       kind: 'method' | 'result' | 'claim' | 'limitation',
-      quotes: [{ text: string, page?: number }]   // 1-3, each <= 25 words
+      quotes: [{ text: string, page?: number }]   // 1-3, each <= 35 words
     }]
   }],
   terms: [{ term: string, definition: string }],
@@ -244,6 +248,8 @@ Output schema (zod, in `src/lib/brief/schema.ts`):
 Validation failures: one retry with the zod error appended ("Your previous output failed validation: ..."), then job failure with `E_LLM_SCHEMA` and a "Try again" action. Claims with zero quotes are dropped before validation passes? No: validation rejects them; the retry instructs the model to add quotes or drop the claim. Dropped claims are logged in the brief's `warnings`.
 
 Caching: brief JSON stored at `sources/<id>/brief.json` and indexed in `briefs`; key `(contentHash, promptVersion, model)`. `contentHash = sha256(normText + "\u0000" + sectionRanges.join(","))` so a re-extraction invalidates. Token and cost accounting stored per brief; the library can total cost.
+
+**Local provider.** Ollama is chosen explicitly in Settings and is keyless. Prompt assembly, zod validation, the single retry, anchoring, caching and the `E_LLM_*` codes are identical to every other provider; only the transport differs. `LlmProvider` carries an optional `promptBudget`, and the local adapter sets it to 2000 characters per section and 2500 output tokens so one brief fits the model's 8k context; hosted providers keep the 12000-character section budget and the pipeline's output budget. Each attempt is one `POST /api/chat` to `http://127.0.0.1:11434` with `stream: false`, `format: "json"`, `think: false`, `temperature: 0`, `seed: 42`, `keep_alive: "5m"`, `num_ctx: 8192` and `num_predict` set to the budget, under a 600 s timeout. There is no token streaming: the pane shows a loading state until a validated brief is ready. No automatic fallback exists; a missing hosted key stays an actionable "add a key" state rather than a silent switch to Local.
 
 ## 9. Job queue
 
@@ -297,8 +303,9 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_METADATA_UPSTREAM` | Crossref/arXiv fetch failure, retry exhaustion, or unusable body after internal retries (3 attempts, 1 s/2 s); v1 collapses the planned `E_METADATA_NOT_FOUND` and `E_METADATA_RATE_LIMIT` into this code | Yes, internally | Try again later or add details manually |
 | `E_LLM_AUTH` | Missing/invalid key | No | Open provider settings |
 | `E_LLM_RATE_LIMIT` | Provider 429 | Yes, jittered backoff | Automatic |
-| `E_LLM_TIMEOUT` | No response in 120 s | 1 | Try again |
+| `E_LLM_TIMEOUT` | No response in 120 s (600 s for the local provider) | 1 | Try again |
 | `E_LLM_SCHEMA` | Invalid brief JSON after retry | No | Regenerate, switch model |
+| `E_LLM_TRUNCATED` | Answer hit the output limit and failed validation; not retried because the same budget truncates again | No | Retry with a larger budget, or switch to a model with a larger output limit |
 | `E_LLM_CONTEXT` | Sections exceed context | No | Per-section generation |
 | `E_ANCHOR_UNRESOLVED` | Quote not found | No (per quote) | Claim marked ungrounded |
 | `E_VALIDATION` | Bad IPC payload | No | Bug; logged |
@@ -308,6 +315,8 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_INTERNAL` | Unparseable payload or invariant break; never exposes content | No | Bug; logged locally |
 
 Each error has `{ code, message, details?, retryable }`. The command layer implemented today emits `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, `E_INTERNAL`, `E_METADATA_UPSTREAM`, `E_PDF_CORRUPT` (URL import rejects a response that is not a readable PDF), and `E_PDF_NO_TEXT` (the density check flags fewer than 100 characters per page as likely scanned; `src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
+
+**Local provider outcomes.** The Rust transport reports expected local states as structured outcomes rather than errors: `notRunning`, `modelMissing`, `timeout`, and `upstream`. The renderer maps `notRunning`, `modelMissing`, and an unusable answer (`upstream`) to `E_LLM_UPSTREAM`, and the 600 s stop to `E_LLM_TIMEOUT`. The `modelMissing` message carries the command to run, `ollama pull <model>`, so the error is actionable without opening external docs.
 
 ## 12. Disk layout
 
@@ -356,7 +365,8 @@ Paths are always derived from ids, never from user filenames. Deletion is soft i
 
 - **Keys.** Stored in the OS keychain via the `keyring` crate (Windows Credential Manager), behind a `KeyStore` trait so a portable encrypted vault (tauri-plugin-stronghold) can replace it later. Stronghold requires an app password and adds unlock friction; keyring is chosen for v1. Trade-off: same-user malware can read the secret, as with any app using Credential Manager; the vault is not in the DB or settings.
 - **Network allowlist.** CSP `connect-src` only provider endpoints plus `api.crossref.org` and `export.arxiv.org`. No telemetry, no analytics, no crash upload.
-- **Data flow statement.** Settings and the first brief show: "Papers stay on this machine. To generate a brief, the text of the selected sections (~N tokens) is sent to <provider>." A per-paper indicator records provider, model, and token count for the last call.
+- **Local model.** The local provider talks only to a fixed loopback endpoint, `http://127.0.0.1:11434`, with redirects disabled, so it cannot be turned into a proxy for arbitrary network access. It has no API key and no keychain account. Even its error states carry a code and a user-facing message only: never the prompt text or the response body.
+- **Data flow statement.** Settings and the first brief show: "Papers stay on this machine. To generate a brief, the text of the selected sections (~N tokens) is sent to <provider>." With Mock or Local (Ollama) the statement instead says the model runs on this machine and nothing is sent. A per-paper indicator records provider, model, and token count for the last call.
 - **PDF handling.** Validate magic bytes, cap size, resolve all paths under the app data dir, reject traversal and symlink escapes, never execute PDF JavaScript (`isEvalSupported: false`), never open embedded attachments.
 - **Untrusted LLM output.** Zod validation, quote length cap, rendered as text/Markdown with raw HTML disabled (`react-markdown` + `skipHtml`), URLs in output are not auto-linked.
 - **Logs.** No paper text, prompts, quotes, notes, keys. Log ids, hashes, lengths, durations, error codes.
@@ -366,6 +376,6 @@ Paths are always derived from ids, never from user filenames. Deletion is soft i
 ## 15. Interfaces meant to change
 
 - `PdfExtractor` (`src/services/pdf/extractor.ts`): `id`, `version`, `extract(bytes, opts): Promise<ExtractionResult>`. Future `DoclingExtractor` is spawned by Rust; renderer calls it through a command with the same result shape. Downstream code never learns which extractor ran.
-- `LlmProvider`: adding a provider touches one file, the registry, keychain accounts, settings schema, and EVALS.
+- `LlmProvider`: adding a provider touches one file, the registry, the settings schema and EVALS, plus a keychain account only when the provider is keyed; Local (Ollama) is keyless and runs in the Rust shell.
 - `renderX(items: CslItem[])`: exporters are pure and registered, so a new citation style or RIS is additive.
 - `AnchorResolver`: a pure function over `DocIndex`; swapping fuzzy scoring does not affect storage as long as `AnchorMatch` is stable.

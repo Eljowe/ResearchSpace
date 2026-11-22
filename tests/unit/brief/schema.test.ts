@@ -23,15 +23,15 @@ describe('brief schema', () => {
     }
   });
 
-  it.each([5, 26])('rejects a quote of %i words', (words) => {
+  it.each([5, 36])('rejects a quote of %i words', (words) => {
     const brief = validBrief();
     firstClaim(brief).quotes[0]!.text = quoteWithWords(words);
 
     const messages = issueMessages(brief);
-    expect(messages).toContainEqual(expect.stringMatching(/quote must be 6-25 words/));
+    expect(messages).toContainEqual(expect.stringMatching(/quote must be 6-35 words/));
   });
 
-  it.each([6, 25])('accepts a quote of exactly %i words', (words) => {
+  it.each([6, 35])('accepts a quote of exactly %i words', (words) => {
     const brief = validBrief();
     firstClaim(brief).quotes[0]!.text = quoteWithWords(words);
 

@@ -107,10 +107,12 @@
         animation: boot-splash-in 190ms ease-out both;
       }
 
-      /* The main window shares this document but gets the app in #root; drop the
-         splash as soon as the shell is committed. The splash window's #root stays
-         empty, so its splash stays up until Rust closes the window. */
-      body:has(#root > .app) #boot-splash {
+      /* The main window shares this document and gets the app in #root. Drop the
+         splash only once the shell has reported its first route painted
+         (data-app-ready in src/app/App.tsx), not as soon as the shell commits.
+         The splash window's #root stays empty and never sets the flag, so its
+         splash stays up until Rust closes the window. */
+      html[data-app-ready] #boot-splash {
         display: none;
       }
 

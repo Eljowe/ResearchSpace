@@ -148,6 +148,50 @@ export interface NewBoardNode {
   projectId?: string | null;
 }
 
+/** One library row as the board's add picker sees it. */
+export interface BoardCandidate {
+  id: string;
+  kind: 'paper' | 'note';
+  title: string;
+  authors: readonly string[];
+  year: number | null;
+}
+
+export interface BoardCandidateRow extends BoardCandidate {
+  /** The row is already placed, so picking it centres that node instead. */
+  onBoard: boolean;
+}
+
+/**
+ * Rows for the add picker: case-insensitive match on title, first author or
+ * year. Empty queries keep library order. Papers and notes already on the
+ * board stay in the list with `onBoard` set rather than disappearing, because
+ * picking one focuses its node.
+ */
+export function filterBoardCandidates(
+  items: readonly BoardCandidate[],
+  query: string,
+  nodes: readonly BoardNode[],
+): BoardCandidateRow[] {
+  const needle = query.trim().toLowerCase();
+  const matched =
+    needle.length === 0
+      ? items
+      : items.filter((item) => {
+          const firstAuthor = item.authors[0] ?? '';
+          return (
+            item.title.toLowerCase().includes(needle) ||
+            firstAuthor.toLowerCase().includes(needle) ||
+            (item.year !== null && String(item.year).includes(needle))
+          );
+        });
+
+  return matched.map((item) => ({
+    ...item,
+    onBoard: findNodeByRef(nodes, item.kind, item.id) !== undefined,
+  }));
+}
+
 export function nextZ(nodes: readonly BoardNode[]): number {
   return nodes.reduce((highest, node) => Math.max(highest, node.z), 0) + 1;
 }

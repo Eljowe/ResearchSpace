@@ -4,8 +4,11 @@
  * 1. Build the prompt and ask the provider for raw text.
  * 2. Validate against `src/lib/brief/schema.ts`.
  * 3. On failure, retry once with every validation issue named in the user turn.
- * 4. A second failure is `E_LLM_SCHEMA`; token usage from every attempt is
- *    returned either way so cost accounting never loses a call.
+ * 4. A length stop that fails validation is `E_LLM_TRUNCATED` and is not
+ *    retried: the same budget would truncate the answer again. A valid brief is
+ *    accepted even when the provider reports `length`. Any other second
+ *    failure is `E_LLM_SCHEMA`; token usage from every attempt is returned
+ *    either way so cost accounting never loses a call.
  *
  * Only the `LlmProvider` interface is used here, so any provider (mock today,
  * Anthropic/OpenAI/Google later) plugs in unchanged.
@@ -20,7 +23,14 @@ import {
 import type { CompletionRequest, LlmProvider, TokenUsage } from './provider';
 import { buildBriefPrompt, type BriefPromptSection, type BriefPromptSource } from './prompts';
 
-export const DEFAULT_MAX_OUTPUT_TOKENS = 4000;
+/**
+ * Output budget for one brief. A multi-section brief runs roughly 150-250
+ * tokens per section once its JSON and verbatim quotes are counted, so the old
+ * 4096-token budget cut longer papers off mid-object and the transport reported
+ * the remainder as a schema failure. 12000 covers the section sets this app
+ * generates; it is a request, not a promise, because the provider may cap it.
+ */
+export const DEFAULT_MAX_OUTPUT_TOKENS = 12_000;
 
 export const BRIEF_SYSTEM_PROMPT =
   'You summarise research papers. You return STRICT JSON only, and every claim ' +
@@ -31,7 +41,12 @@ export interface BriefUsage {
   outputTokens: number;
 }
 
-export type BriefGenerationCode = 'E_LLM_SCHEMA';
+export type BriefGenerationCode = 'E_LLM_SCHEMA' | 'E_LLM_TRUNCATED';
+
+const TRUNCATED_MESSAGE =
+  'The provider answer was cut off at the output limit. Retry, or switch to a model with a larger output budget.';
+
+const SCHEMA_MESSAGE = 'The provider returned an invalid brief twice; try again or switch model.';
 
 export interface BriefGenerationError {
   code: BriefGenerationCode;
@@ -87,14 +102,25 @@ export async function generateBrief(
   provider: LlmProvider,
   options: GenerateBriefOptions,
 ): Promise<Result<GenerateBriefResult, BriefGenerationError>> {
-  const { prompt } = buildBriefPrompt({ source: options.source, sections: options.sections });
+  const { prompt } = buildBriefPrompt({
+    source: options.source,
+    sections: options.sections,
+    ...(provider.promptBudget === undefined
+      ? {}
+      : { sectionCharBudget: provider.promptBudget.sectionCharBudget }),
+  });
   const sectionIds = options.sections.map((section) => section.id);
 
   const request: CompletionRequest = {
     model: options.model ?? provider.id,
     system: BRIEF_SYSTEM_PROMPT,
     user: prompt,
-    maxOutputTokens: options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+    // A caller's budget wins; a local model's smaller output budget is the
+    // fallback before the shared default.
+    maxOutputTokens:
+      options.maxOutputTokens ??
+      provider.promptBudget?.maxOutputTokens ??
+      DEFAULT_MAX_OUTPUT_TOKENS,
     temperature: options.temperature ?? 0,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   };
@@ -107,6 +133,22 @@ export async function generateBrief(
     return {
       ok: true,
       value: { brief: firstCheck.value, usage: firstUsage, attempts: 1 },
+    };
+  }
+
+  // A length stop means the model ran out of budget mid-answer. Retrying with
+  // the same budget would truncate the same way, so this is terminal and has
+  // its own code; a length stop whose text still validates was accepted above.
+  if (first.finishReason === 'length') {
+    return {
+      ok: false,
+      error: {
+        code: 'E_LLM_TRUNCATED',
+        message: TRUNCATED_MESSAGE,
+        issues: firstCheck.error,
+        usage: firstUsage,
+        attempts: 1,
+      },
     };
   }
 
@@ -123,12 +165,21 @@ export async function generateBrief(
 
   return {
     ok: false,
-    error: {
-      code: 'E_LLM_SCHEMA',
-      message: 'The provider returned an invalid brief twice; try again or switch model.',
-      issues: retryCheck.error,
-      usage,
-      attempts: 2,
-    },
+    error:
+      retry.finishReason === 'length'
+        ? {
+            code: 'E_LLM_TRUNCATED',
+            message: TRUNCATED_MESSAGE,
+            issues: retryCheck.error,
+            usage,
+            attempts: 2,
+          }
+        : {
+            code: 'E_LLM_SCHEMA',
+            message: SCHEMA_MESSAGE,
+            issues: retryCheck.error,
+            usage,
+            attempts: 2,
+          },
   };
 }
