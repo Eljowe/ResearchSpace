@@ -13,6 +13,8 @@ pub mod diagnostics;
 pub mod duplicates;
 pub mod import;
 pub mod import_queue;
+pub mod local_llm;
+pub mod local_runtime;
 pub mod merge;
 pub mod metadata;
 pub mod note_refs;
@@ -45,6 +47,14 @@ pub use diagnostics::pdf_density_check;
 pub use duplicates::{source_duplicates_scan, DuplicateScanRow, SourceDuplicatesScanResult};
 pub use import::{import_pdf, ImportResult};
 pub use import_queue::{import_url, UrlImportResult, UrlPdfStatus};
+pub use local_llm::{
+    local_llm_complete, local_llm_status, LocalLlmInput, LocalLlmOutcome, LocalLlmStatus,
+};
+pub use local_runtime::{
+    local_model_cancel, local_model_pull, local_model_state, local_runtime_cancel,
+    local_runtime_install, local_runtime_state, local_service_start, local_service_status,
+    local_service_stop, LocalServiceMode, LocalServiceStatus,
+};
 pub use merge::{
     duplicate_status, link_source_file, merge_duplicate, LinkSourceFileResult, MergeDuplicateResult,
 };

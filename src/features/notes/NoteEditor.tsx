@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { z } from 'zod';
-import { firstHeading, renderMarkdown } from '../../lib/markdown';
+import { firstHeading, renderNotePreview } from '../../lib/markdown';
 import { describeError } from '../../lib/errors';
 import { IpcError, type NoteRecord, type NoteRefRecord } from '../../services/contracts';
 import {
@@ -804,7 +804,7 @@ export function NoteEditor({
           {body.trim().length === 0 ? (
             <p className="muted">Nothing to preview yet.</p>
           ) : (
-            <div dangerouslySetInnerHTML={{ __html: renderMarkdown(body) }} />
+            <div dangerouslySetInnerHTML={{ __html: renderNotePreview(body) }} />
           )}
         </div>
       )}

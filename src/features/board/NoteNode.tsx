@@ -23,9 +23,22 @@ export function NoteNode({ data }: NodeProps<BoardFlowNode>) {
       </span>
       <span className="board-node__title">{title}</span>
       <span className="board-node__body">{placeholder ? 'No longer in the library' : meta}</span>
-      <span className="board-node__hint" aria-hidden="true">
-        Enter to open notes
-      </span>
+      <button
+        type="button"
+        className="board-node__open nodrag nopan"
+        aria-label={`Open ${title}`}
+        title={placeholder ? 'This note no longer exists.' : undefined}
+        disabled={placeholder}
+        onClick={(event) => {
+          event.stopPropagation();
+          actions.open(node);
+        }}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+        }}
+      >
+        Open note
+      </button>
     </NodeCard>
   );
 }

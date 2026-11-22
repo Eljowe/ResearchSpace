@@ -8,6 +8,9 @@
  * never inject markup: `<script>alert(1)</script>` renders as text. Links are
  * the only generated attributes and their scheme is allowlisted to `http(s)`.
  *
+ * `renderNotePreview` layers the note screen's citation chips on top of that
+ * escaped output; the renderer itself stays unaware of citations.
+ *
  * Pure and synchronous: no DOM, no dependencies, no configuration.
  */
 
@@ -211,6 +214,51 @@ export function renderMarkdown(markdown: string): string {
   }
 
   return blocks.join('\n');
+}
+
+/** A citation marker in rendered inline text: `[@key]` or `[@key, p. 12]`. */
+const CITATION_MARKER = /\[@([^\]\s,]+)(?:,\s*[^\]]*)?\]/g;
+const HTML_TAG = /<[^>]*>/g;
+const CODE_OPEN = /<(?:code|pre)\b/i;
+const CODE_CLOSE = /<\/(?:code|pre)>/i;
+
+function renderCitationMarkers(text: string): string {
+  return text.replace(
+    CITATION_MARKER,
+    (_match, key: string) => `<span class="citation-chip" data-cite-key="${key}">${key}</span>`,
+  );
+}
+
+/**
+ * Renders a note preview: `renderMarkdown`'s escaped HTML, with citation
+ * markers outside code spans turned into inline chips.
+ *
+ * The substitution walks the generated tags, so only text between them is
+ * rewritten; escaped user HTML and link attributes are left exactly as the
+ * renderer produced them.
+ */
+export function renderNotePreview(markdown: string): string {
+  const html = renderMarkdown(markdown);
+  let output = '';
+  let cursor = 0;
+  let codeDepth = 0;
+
+  for (const match of html.matchAll(HTML_TAG)) {
+    const index = match.index ?? 0;
+    const segment = html.slice(cursor, index);
+    output += codeDepth === 0 ? renderCitationMarkers(segment) : segment;
+
+    const tag = match[0];
+    if (CODE_OPEN.test(tag)) codeDepth += 1;
+    else if (CODE_CLOSE.test(tag)) codeDepth = Math.max(0, codeDepth - 1);
+
+    output += tag;
+    cursor = index + tag.length;
+  }
+
+  const tail = html.slice(cursor);
+  output += codeDepth === 0 ? renderCitationMarkers(tail) : tail;
+  return output;
 }
 
 /**

@@ -164,17 +164,28 @@ input.notes__title-input:focus-visible {
   border-color: var(--danger);
 }
 
+/*
+ * The preview is prose, not a second textarea: no fixed box, no fill, a
+ * reading measure, and body copy at reading size. Headings keep the display
+ * face; citation markers become inline chips.
+ */
 .notes__preview {
-  flex: 1;
-  min-height: 260px;
-  overflow-y: auto;
-  padding: 16px 18px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-  background: var(--panel);
+  flex: 0 0 auto;
+  min-height: 0;
+  max-width: 68ch;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--fg);
-  font-size: 16px;
-  line-height: 1.65;
+  font-size: 17px;
+  line-height: 1.7;
+}
+
+.notes__preview .citation-chip {
+  margin: 0 2px;
+  font-size: 12px;
+  vertical-align: middle;
 }
 
 .notes__preview h1,
@@ -409,21 +420,23 @@ input.notes__title-input:focus-visible {
 .note-refs__list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0;
   margin: 6px 0 0;
   padding: 0;
   list-style: none;
 }
 
+/* Rows are hairline-separated, not cards inside the panel. */
 .note-refs__item {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   width: 100%;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  padding: 8px 4px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
   background: transparent;
   color: var(--fg);
   font: inherit;
@@ -432,9 +445,22 @@ input.notes__title-input:focus-visible {
   cursor: pointer;
 }
 
+.note-refs__list > li:first-child .note-refs__item {
+  border-top: 0;
+}
+
+.note-refs__list > li:last-child .note-refs__item {
+  border-bottom: 1px solid var(--line);
+}
+
 .note-refs__item:hover {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
+  border-color: var(--line);
+  background: var(--panel-2);
+}
+
+.note-refs__item:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
 }
 
 .note-refs__key {

@@ -142,7 +142,11 @@ export default function MetadataForm({
   const busy = state.status === 'saving';
 
   return (
-    <section aria-labelledby={`${fieldId}-heading`} style={{ display: 'grid', gap: 12 }}>
+    <section
+      aria-labelledby={`${fieldId}-heading`}
+      className="metadata-editor"
+      style={{ display: 'grid', gap: 12 }}
+    >
       <div>
         <h2 className="settings__card-title" id={`${fieldId}-heading`}>
           Edit metadata
@@ -154,7 +158,7 @@ export default function MetadataForm({
         </p>
       </div>
 
-      <form className="field" onSubmit={handleSubmit} noValidate>
+      <form className="field metadata-form" onSubmit={handleSubmit} noValidate>
         <label className="field__label" htmlFor={`${fieldId}-title`}>
           Title
         </label>

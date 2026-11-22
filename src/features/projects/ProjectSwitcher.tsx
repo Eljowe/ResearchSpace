@@ -28,6 +28,7 @@ import {
   refreshProjects,
   renameProject,
   setActiveProject,
+  unarchiveProject,
   useProjects,
   type ProjectsSnapshot,
 } from './projectStore';
@@ -35,6 +36,11 @@ import {
 /** Projects the switchers show: archived ones are never selectable. */
 export function visibleProjects(state: ProjectsSnapshot): ProjectRecord[] {
   return state.projects.filter((project) => project.archivedAt === null);
+}
+
+/** Archived projects offered for restore; empty means the section is not shown. */
+export function archivedProjects(state: ProjectsSnapshot): ProjectRecord[] {
+  return state.projects.filter((project) => project.archivedAt !== null);
 }
 
 function projectLabel(project: ProjectRecord): string {
@@ -281,8 +287,24 @@ export function ProjectActions({ project }: { project: ProjectRecord }) {
 export function ProjectSelect() {
   const state = useProjects();
   const [creating, setCreating] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
   const active = activeProjectOf(state);
   const options = visibleProjects(state);
+  const archived = archivedProjects(state);
+
+  const restore = (id: string): void => {
+    if (restoringId !== null) return;
+    setRestoringId(id);
+    setRestoreError(null);
+    void unarchiveProject(id)
+      .catch((caught: unknown) => {
+        setRestoreError(errorText(caught));
+      })
+      .finally(() => {
+        setRestoringId(null);
+      });
+  };
 
   return (
     <section aria-label="Project" style={{ display: 'grid', gap: 6 }}>
@@ -310,6 +332,43 @@ export function ProjectSelect() {
         <p className="field__hint" role="status" style={{ margin: 0 }}>
           {state.notice}
         </p>
+      )}
+
+      {archived.length === 0 ? null : (
+        <div role="group" aria-label="Archived projects" style={{ display: 'grid', gap: 4 }}>
+          <p className="field__label" style={{ margin: 0 }}>
+            Archived
+          </p>
+          {archived.map((project) => (
+            <div key={project.id} className="form-row" style={{ gap: 6, alignItems: 'center' }}>
+              <span
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {projectLabel(project)}
+              </span>
+              <button
+                type="button"
+                className="btn btn--sm"
+                aria-label={`Restore ${project.name}`}
+                onClick={() => restore(project.id)}
+                disabled={restoringId !== null}
+              >
+                {restoringId === project.id ? 'Restoring…' : 'Restore'}
+              </button>
+            </div>
+          ))}
+          {restoreError === null ? null : (
+            <p className="field__hint" role="alert" style={{ margin: 0, color: 'var(--danger)' }}>
+              {restoreError}
+            </p>
+          )}
+        </div>
       )}
 
       {active !== undefined && !creating ? <ProjectActions project={active} /> : null}

@@ -1,0 +1,42 @@
+/* Hallmark · v2.0.0 · theme: studio (by request) · genre: editorial · scope: app · shape: app screen · date: 2026-11-22 */
+/*
+ * Selection toolbar (UX section 8, TASKS M3-01).
+ *
+ * The resting toolbar is one 306px row of swatches and two buttons. An error or
+ * a blocking reason needs a sentence, not a squeezed column, so the toolbar
+ * switches to a stacked box with an automatic width between 220 and 380px and
+ * lets the message wrap anywhere. Positioning stays inline because it follows
+ * the selection.
+ */
+
+.selection-toolbar {
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  width: 306px;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+}
+
+.selection-toolbar--composing {
+  flex-direction: column;
+}
+
+.selection-toolbar--stacked {
+  flex-direction: column;
+  width: auto;
+  min-width: 220px;
+  max-width: 380px;
+}
+
+.selection-toolbar__message {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.selection-toolbar__message--error {
+  color: var(--danger);
+}

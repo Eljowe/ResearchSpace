@@ -96,8 +96,7 @@ export default function TagEditor({ sourceId, initialTags, onSaved }: TagEditorP
                 {tag}
                 <button
                   type="button"
-                  className="btn btn--ghost btn--sm"
-                  style={{ height: 18, padding: '0 4px' }}
+                  className="btn btn--ghost btn--sm tag-chip__remove"
                   aria-label={`Remove tag ${tag}`}
                   onClick={() => handleRemove(tag)}
                   disabled={saving}

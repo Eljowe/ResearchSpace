@@ -14,6 +14,8 @@ Architecture Decision Records. Statuses: `accepted`, `deferred`, `superseded`. D
 | ADR-008 | React Flow for the spatial board | accepted | 2026-11-20 |
 | ADR-009 | No auth, no sync, no collaboration in v1 | accepted | 2026-11-20 |
 | ADR-010 | One SQLite job queue with two consumers | accepted | 2026-11-21 |
+| ADR-011 | Local model via Ollama, loopback from the Rust shell | superseded | 2026-11-22 |
+| ADR-012 | On-demand portable Ollama runtime | accepted | 2026-11-22 |
 
 ## ADR-001: Tauri v2 over Electron
 
@@ -94,6 +96,22 @@ Architecture Decision Records. Statuses: `accepted`, `deferred`, `superseded`. D
 **Decision.** One `jobs` table. Rust and the renderer each claim only their kinds, using the same lease protocol; expired leases are retried. The renderer claims on startup and on a `jobs:queued` event, with a 2 s fallback poll.
 
 **Consequences.** One place to inspect failures and progress, and work survives window reloads because state is in SQLite. The renderer must be open for extraction and briefs; the UI shows "waiting for reader" if a job is queued while no window is active, which is always true in a desktop app. A future background mode or Python worker can claim its own kinds without changing the protocol.
+
+## ADR-011: Local model via Ollama, loopback from the Rust shell
+
+**Context.** Brief generation needs a no-key path that works on a normal laptop, including for users who will not create a hosted account. Ollama is the common way to run small models locally on Windows, so it is the least surprising external dependency for that path.
+
+**Decision.** An external Ollama install is the local model runtime: keyless, selected explicitly in Settings, default model `qwen3:4b`. The HTTP call runs in the Rust shell, not the renderer, because Ollama's CORS policy rejects the Tauri webview origin and the renderer's LLM timeout is 120 s. The endpoint is fixed at `http://127.0.0.1:11434` with redirects disabled and a 600 s timeout. The provider carries its own prompt budget (2000 characters per section, 2500 output tokens) so a brief fits an 8k context. Selecting Local is explicit and there is no automatic fallback between local and hosted providers. A bundled llama.cpp/GGUF runtime is deferred.
+
+**Consequences.** The user installs Ollama and pulls a 2.5-5 GB model outside the installer, a one-time step the Settings card explains. Quality and latency are below hosted models, and that is stated rather than hidden. The installer gains no model runtime or weights. The renderer/desktop split is documented (ARCHITECTURE sections 2, 3, 8), so it is not a surprise later. A future bundled runtime needs its own ADR.
+
+## ADR-012: On-demand portable Ollama runtime
+
+**Context.** ADR-011 made an external Ollama install the local runtime, which still asks the user to install and update a second application. The installer must stay small, so the runtime and weights cannot ship with it. A normal laptop with a network connection can fetch both once.
+
+**Decision.** On first local use the app downloads the pinned portable `ollama-windows-amd64.zip` (Ollama v0.40.17, 1,618,522,644 bytes, SHA-256 pinned in `src-tauri/src/local_runtime/mod.rs`), verifies size and hash, and unpacks it under `<app local data dir>/runtime/ollama/<version>/`. An Ollama already running on `127.0.0.1:11434` is preferred and nothing is started; otherwise the app runs its own `ollama.exe serve` on a private loopback port (`11435`-`11445`, or an OS-assigned one) with `OLLAMA_HOST` on that port, models under `<app local data dir>/models`, `OLLAMA_NO_CLOUD=1`, an 8192 context, one loaded model and one parallel request, no console window, and the child killed on application exit. The model is pulled separately with `POST /api/pull`. The installer ships no runtime; a bundled offline installer is deferred.
+
+**Consequences.** First setup downloads about 1.6 GB (runtime) and about 2.5 GB (model) and needs roughly 7 GB free while it runs. Antivirus and firewall software may scrutinise the download and the spawned child, and a child process can outlive a crash without the exit hook. The app owns the runtime version, so a runtime update is an app release rather than a user action. The model stays on disk after uninstall by default because the app data directory is not removed automatically. Offline first-run and a bundled installer remain open, and need their own ADR.
 
 ## How decisions change
 

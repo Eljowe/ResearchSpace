@@ -471,3 +471,5 @@ Search: `SELECT source_id, snippet(source_fts,3,'[',']','...',12) FROM source_ft
 | Failed brief | Row retained with `status='failed'`; `brief.json` may be absent |
 | Orphaned anchor | Retained with `method='orphan'`; never auto-deleted |
 
+The downloaded runtime (`<local data>/runtime/ollama/<version>/`) and model blobs (`<local data>/models`) live under the app local data directory, not in SQLite, so no row purge or migration touches them and uninstalling keeps them unless the user deletes that directory.
+

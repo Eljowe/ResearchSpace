@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { escapeHtml, firstHeading, renderMarkdown } from '../../../src/lib/markdown';
+import {
+  escapeHtml,
+  firstHeading,
+  renderMarkdown,
+  renderNotePreview,
+} from '../../../src/lib/markdown';
 
 describe('escapeHtml', () => {
   it('escapes the five significant characters', () => {
@@ -204,6 +209,33 @@ describe('renderMarkdown safety', () => {
 
   it('allows http as well as https', () => {
     expect(renderMarkdown('[x](http://example.com)')).toContain('href="http://example.com"');
+  });
+});
+
+describe('renderNotePreview', () => {
+  it('renders a citation marker as an inline chip', () => {
+    expect(renderNotePreview('this matters [@okafor2024sparse]')).toBe(
+      '<p>this matters <span class="citation-chip" data-cite-key="okafor2024sparse">okafor2024sparse</span></p>',
+    );
+  });
+
+  it('keeps a script tag as text', () => {
+    const html = renderNotePreview('<script>alert(1)</script>');
+
+    expect(html).toBe('<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>');
+    expect(html).not.toContain('<script');
+  });
+
+  it('still renders a normal link', () => {
+    expect(renderNotePreview('see [the docs](https://example.com/docs)')).toBe(
+      '<p>see <a href="https://example.com/docs" target="_blank" rel="noopener noreferrer">the docs</a></p>',
+    );
+  });
+
+  it('leaves a marker inside a code span alone', () => {
+    expect(renderNotePreview('`[@okafor2024sparse]`')).toBe(
+      '<p><code>[@okafor2024sparse]</code></p>',
+    );
   });
 });
 

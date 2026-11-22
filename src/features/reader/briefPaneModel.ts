@@ -6,6 +6,7 @@
  * has a table-driven unit test.
  */
 
+import { PRICING_AS_OF, type CostEstimate } from '../../lib/brief/pricing';
 import type { BriefGenerationPhase } from '../../services/brief/generate';
 import type { BriefProviderResolution } from '../../services/llm/selection';
 import { providerLabelForModel } from './briefAckModel';
@@ -17,6 +18,8 @@ export interface GenerateAvailability {
   hasExtraction: boolean;
   /** Top-level, non-reference sections available as prompt sections. */
   sectionCount: number;
+  /** The open PDF is a locally picked file, not a paper in the library. */
+  detached?: boolean;
 }
 
 /**
@@ -24,6 +27,9 @@ export interface GenerateAvailability {
  * prerequisite wins, so the copy never blames the wrong step.
  */
 export function generateDisabledReason(input: GenerateAvailability): string | null {
+  if (input.detached === true) {
+    return 'This PDF is not in your library. Import it before generating a brief.';
+  }
   if (!input.hasPdf) return 'Open a PDF to generate a grounded brief from its sections.';
   if (!input.hasExtraction) {
     return 'Text extraction failed for this PDF, so there is no text to ground claims against.';
@@ -32,6 +38,21 @@ export function generateDisabledReason(input: GenerateAvailability): string | nu
     return 'No top-level sections were detected, so there is nothing to summarise.';
   }
   return null;
+}
+
+/**
+ * Label for one brief section: the detected heading text when the reader knows
+ * it, otherwise a numbered fallback in section order. Brief ids are internal
+ * (`s1`, `s2`), so they are never shown to the reader.
+ */
+export function briefSectionLabel(
+  sectionId: string,
+  titles: Readonly<Record<string, string>> | undefined,
+  index: number,
+): string {
+  const title = titles?.[sectionId]?.trim();
+  if (title !== undefined && title.length > 0) return title;
+  return `Section ${index + 1}`;
 }
 
 const PHASE_TEXT: Record<BriefGenerationPhase, string> = {
@@ -146,4 +167,51 @@ export function briefProvenance(
   const label =
     model.length > 0 && model === configuredModel ? configured.label : providerLabelForModel(model);
   return { label, model, stale: model.length > 0 && model !== configuredModel };
+}
+
+/**
+ * A dollar amount for one brief: `$0.00` for zero and unusable input,
+ * `< $0.001` under a tenth of a cent, three decimals under a dollar and two
+ * with thousands grouping above it. Negative and non-finite input is treated
+ * as no cost, so a bad record never prints `$-0.00` or `NaN`.
+ */
+export function formatCostUsd(usd: number): string {
+  if (!Number.isFinite(usd) || usd <= 0) return '$0.00';
+  if (usd < 0.001) return '< $0.001';
+  if (usd < 1) return `$${usd.toFixed(3)}`;
+
+  const [whole = '0', fraction = '00'] = usd.toFixed(2).split('.');
+  return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${fraction}`;
+}
+
+/**
+ * The meta-line cost segment. Only a known price carries a figure; a local
+ * model is free, OpenCode Go is a subscription, and an unlisted model says so
+ * instead of guessing.
+ */
+export function formatCostEstimate(estimate: CostEstimate): string {
+  switch (estimate.kind) {
+    case 'known':
+      return `~${formatCostUsd(estimate.usd)}`;
+    case 'local':
+      return 'free (local)';
+    case 'subscription':
+      return 'included in subscription';
+    case 'unknown':
+      return 'price not listed';
+  }
+}
+
+/** Hover text for the cost segment: the price basis, or why there is none. */
+export function costEstimateTitle(estimate: CostEstimate): string {
+  switch (estimate.kind) {
+    case 'known':
+      return `Estimated list price: $${estimate.price.inputPerMillionUsd.toFixed(2)}/M input, $${estimate.price.outputPerMillionUsd.toFixed(2)}/M output (as of ${PRICING_AS_OF}). Actual billing may differ.`;
+    case 'local':
+      return 'Runs on this machine; no API charge.';
+    case 'subscription':
+      return 'Included in the OpenCode Go subscription; no per-token charge.';
+    case 'unknown':
+      return 'No list price is known for this model, so a cost cannot be estimated.';
+  }
 }

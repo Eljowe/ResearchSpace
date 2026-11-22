@@ -217,3 +217,46 @@
     box-shadow: var(--shadow-card);
   }
 }
+
+/*
+ * PDF highlight hit targets.
+ *
+ * A highlight is a page-level control (UX section 5.3). Geometry and fill stay
+ * inline on the rects because they come from PDF points; the outline states
+ * live here so hover, keyboard focus and the selected annotation can
+ * strengthen an outline that an inline shorthand would otherwise pin.
+ */
+
+.pdf-annotation-layer .pdf-annotation-hit {
+  pointer-events: auto;
+  cursor: pointer;
+  border-radius: 2px;
+  outline: 1px solid var(--annotation-outline, var(--highlight-line));
+  outline-offset: 0;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.pdf-annotation-layer .pdf-annotation-hit:hover,
+.pdf-annotation-layer .pdf-annotation-hit:focus-visible {
+  outline: 2px solid var(--annotation-outline-strong, var(--highlight));
+}
+
+.pdf-annotation-layer .pdf-annotation-hit:focus-visible {
+  outline-offset: 2px;
+}
+
+.pdf-annotation-layer .pdf-annotation-hit--selected {
+  outline: 2px solid var(--annotation-outline-strong, var(--highlight));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-strong) 45%, transparent);
+}
+
+/*
+ * The margin yields the last few pixels a narrow window cannot give, so the
+ * document keeps its 420 px measure and the margin's own controls are not
+ * clipped at the right edge. Wider windows keep the full column width.
+ */
+.reader-notes {
+  flex-shrink: 1;
+  min-width: 260px;
+}

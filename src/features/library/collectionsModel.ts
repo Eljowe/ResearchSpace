@@ -12,6 +12,27 @@
 
 import type { CollectionRecord } from '../../services/contracts';
 
+/**
+ * What the panel asks the library to show, and where a paper may be filed.
+ *
+ * The view and the filing target are independent: after All papers the view is
+ * unfiltered, but the last-targeted collection stays available so a paper can
+ * be filed from the full list. `memberIds` always describes the target.
+ */
+export interface CollectionFilter {
+  /** View: the selected collection, or null for All papers. */
+  collectionId: string | null;
+  /** Every paper in the selected collection and its children; null for All papers. */
+  sourceIds: ReadonlySet<string> | null;
+  /** The selected collection's name, for export; null for All papers. */
+  collectionName: string | null;
+  /** The collection a row or inspector control files into; survives All papers. */
+  targetId: string | null;
+  targetName: string | null;
+  /** The filing target's own members, for row and inspector controls. */
+  memberIds: ReadonlySet<string>;
+}
+
 export interface CollectionTreeNode {
   record: CollectionRecord;
   children: CollectionTreeNode[];
@@ -137,6 +158,51 @@ export function membersOfSubtree(
     for (const sourceId of members.get(id) ?? []) union.add(sourceId);
   }
   return union;
+}
+
+export interface CollectionFilterInput {
+  /** The collection whose papers the table shows; null for All papers. */
+  selectedId: string | null;
+  /** The collection a paper is filed into; it outlives the view. */
+  targetId: string | null;
+  collections: readonly CollectionRecord[];
+  members: ReadonlyMap<string, readonly string[]>;
+}
+
+/**
+ * Builds the callback payload. The view (`collectionId`/`sourceIds`) follows the
+ * selection, while the filing target and its own members survive "All papers",
+ * so the row and inspector controls never disappear just because the user
+ * stepped back to the full list.
+ */
+export function collectionFilterFor(input: CollectionFilterInput): CollectionFilter {
+  const { selectedId, targetId, collections, members } = input;
+  const selected =
+    selectedId === null ? undefined : collections.find((record) => record.id === selectedId);
+  const target =
+    targetId === null ? undefined : collections.find((record) => record.id === targetId);
+
+  const targetFields = {
+    targetId: target?.id ?? null,
+    targetName: target?.name ?? null,
+    memberIds: new Set(target === undefined ? [] : (members.get(target.id) ?? [])),
+  };
+
+  if (selectedId === null) {
+    return {
+      collectionId: null,
+      sourceIds: null,
+      collectionName: null,
+      ...targetFields,
+    };
+  }
+
+  return {
+    collectionId: selectedId,
+    sourceIds: membersOfSubtree(collectSubtreeIds(collections, selectedId), members),
+    collectionName: selected?.name ?? null,
+    ...targetFields,
+  };
 }
 
 /**

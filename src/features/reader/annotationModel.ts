@@ -170,6 +170,56 @@ export function excerpt(text: string | null | undefined, maxWords = 9): string {
 }
 
 /**
+ * Accessible name for a highlight, shared by the page hit target and the rail
+ * row so both describe the same thing. A quote that is missing or empty leaves
+ * the page alone rather than adding empty quotes.
+ */
+export function annotationAccessibleLabel(page: number, quote?: string | null): string {
+  const short = excerpt(quote, 12);
+  return short.length === 0 ? `Highlight, page ${page}` : `Highlight, page ${page}: "${short}"`;
+}
+
+/** One annotation's rects split into its single hit target and its siblings. */
+export interface InteractiveRects<T> {
+  /** The rect carrying the annotation's one Tab stop and accessible name. */
+  first: T | null;
+  /** The remaining rects: clickable for the same annotation, out of the Tab order. */
+  others: readonly T[];
+}
+
+/**
+ * Split rects so a multi-line highlight is one keyboard stop. Every line stays
+ * a pointer target, but only the first is named and focusable; otherwise a
+ * three-line highlight would cost three Tabs.
+ */
+export function interactiveRects<T>(rects: readonly T[]): InteractiveRects<T> {
+  const [first, ...others] = rects;
+  return { first: first ?? null, others };
+}
+
+/** A pointer press or release, in client (viewport) coordinates. */
+export interface PointerPoint {
+  x: number;
+  y: number;
+}
+
+/** Movement beyond this many CSS pixels makes a press a drag, not a click. */
+export const CLICK_DRAG_THRESHOLD_PX = 4;
+
+/**
+ * True when press and release stayed inside the click threshold on both axes.
+ * The annotation layer uses it so a text-selection drag that ends on a
+ * highlight does not also select that highlight.
+ */
+export function isPlainClick(
+  start: PointerPoint,
+  end: PointerPoint,
+  threshold = CLICK_DRAG_THRESHOLD_PX,
+): boolean {
+  return Math.abs(end.x - start.x) <= threshold && Math.abs(end.y - start.y) <= threshold;
+}
+
+/**
  * How many annotations fall under each section, attributing a page to the last
  * section that starts at or before it. Annotations before the first section
  * count toward the first section so the footer total still adds up.

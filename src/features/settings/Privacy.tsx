@@ -3,7 +3,8 @@
  *
  * Reads the live LLM settings, names exactly what leaves the machine when a
  * brief is generated, and records a per-provider acknowledgement for network
- * providers. The mock provider stays local, so it needs no acknowledgement.
+ * providers. Local providers (mock and Ollama) stay on this machine, so they
+ * need no acknowledgement.
  */
 
 import { useCallback, useEffect, useState, type JSX } from 'react';
@@ -13,6 +14,7 @@ import { getLlmSettings } from '../../services/settings';
 import {
   ackLineFor,
   effectiveModelLabel,
+  isLocalProvider,
   needsAck,
   providerLabelForId,
   readAck,
@@ -37,10 +39,18 @@ function errorMessage(error: unknown): string {
   return messageFor(error);
 }
 
+/** The local notice title; Mock and Ollama both keep the work on this machine. */
+function localTitle(providerId: ProviderId): string {
+  return providerId === 'ollama'
+    ? 'Local (Ollama) - nothing leaves this machine'
+    : 'Mock provider - nothing leaves this machine';
+}
+
 function PrivacyNotice({ settings, ack, onAcknowledge }: PrivacyNoticeProps): JSX.Element {
   const label = providerLabelForId(settings.provider);
   const model = effectiveModelLabel(settings.provider, settings.model);
-  const local = settings.provider === 'mock';
+  const local = isLocalProvider(settings.provider);
+  const localOllama = settings.provider === 'ollama';
   const acknowledged = !needsAck(ack, settings.provider);
 
   return (
@@ -48,10 +58,16 @@ function PrivacyNotice({ settings, ack, onAcknowledge }: PrivacyNoticeProps): JS
       <div className="privacy">
         <p className="privacy__title">
           {local
-            ? 'Mock provider - nothing leaves this machine'
+            ? localTitle(settings.provider)
             : 'Source text leaves this machine when a brief is generated'}
         </p>
-        {local ? (
+        {localOllama ? (
+          <p>
+            Generating a brief runs <span className="mono">{model}</span> on this machine through
+            Ollama. The paper text goes only to the local Ollama server at 127.0.0.1 and nothing
+            leaves the computer.
+          </p>
+        ) : local ? (
           <p>
             Briefs run against offline fixtures. No paper text, title, or metadata is sent anywhere.
           </p>

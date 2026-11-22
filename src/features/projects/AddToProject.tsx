@@ -10,7 +10,10 @@ import { useEffect, useRef, useState } from 'react';
 import { repository } from '../../db/memory';
 import { describeError } from '../../lib/errors';
 import type { Source } from '../../lib/db/types';
+import { isTauriRuntime } from '../../services/ipc';
 import { addProjectSource, listProjectSources } from '../../services/projects';
+import { listSources } from '../../services/sources';
+import { sourceFromRow } from '../export/exportModel';
 import { NewProjectForm, visibleProjects } from './ProjectSwitcher';
 import { refreshProjects, useProjects } from './projectStore';
 
@@ -201,13 +204,49 @@ export interface AddFromLibraryProps {
   onAdded?: () => void;
 }
 
+type LibraryLoadState = 'loading' | 'ready' | 'failed';
+
 /** The empty state's "Add from library" picker over every paper. */
 export function AddFromLibrary({ projectId, projectName, onAdded }: AddFromLibraryProps) {
+  const isDesktop = isTauriRuntime();
   const [open, setOpen] = useState(false);
   const [sourceId, setSourceId] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const sources = repository.listSources();
+  // The browser has no persistence beyond the seeded repository, so it keeps
+  // the synchronous list. The desktop app has to ask `sources_list`; otherwise
+  // this picker offers the demo seed and cannot file a real paper.
+  const [sources, setSources] = useState<Source[]>(() =>
+    isDesktop ? [] : repository.listSources(),
+  );
+  const [loadState, setLoadState] = useState<LibraryLoadState>(isDesktop ? 'loading' : 'ready');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadToken, setLoadToken] = useState(0);
+
+  useEffect(() => {
+    if (!isDesktop) return undefined;
+
+    let cancelled = false;
+    setLoadState('loading');
+    setLoadError(null);
+
+    listSources()
+      .then((rows) => {
+        if (cancelled) return;
+        setSources(rows.map(sourceFromRow));
+        setLoadState('ready');
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setSources([]);
+        setLoadState('failed');
+        setLoadError(errorText(caught));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isDesktop, loadToken]);
 
   const add = (): void => {
     if (sourceId.length === 0 || busy) return;
@@ -248,7 +287,7 @@ export function AddFromLibrary({ projectId, projectName, onAdded }: AddFromLibra
           className="input"
           value={sourceId}
           onChange={(event) => setSourceId(event.target.value)}
-          disabled={busy}
+          disabled={busy || loadState !== 'ready' || sources.length === 0}
         >
           <option value="">Choose a paper…</option>
           {sources.map((source: Source) => (
@@ -269,6 +308,28 @@ export function AddFromLibrary({ projectId, projectName, onAdded }: AddFromLibra
           Close
         </button>
       </div>
+      {loadState === 'loading' ? (
+        <p className="field__hint" role="status" style={{ margin: 0 }}>
+          Loading papers…
+        </p>
+      ) : null}
+      {loadState === 'failed' ? (
+        <div className="library-notice" role="alert">
+          <p>Papers failed to load ({loadError ?? 'unknown error'}).</p>
+          <button
+            type="button"
+            className="btn btn--sm"
+            onClick={() => setLoadToken((token) => token + 1)}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+      {loadState === 'ready' && sources.length === 0 ? (
+        <p className="field__hint" style={{ margin: 0 }}>
+          No papers yet. Import one in the Library.
+        </p>
+      ) : null}
       {feedback === null ? null : (
         <p className="field__hint" role="status" style={{ margin: 0 }}>
           {feedback}

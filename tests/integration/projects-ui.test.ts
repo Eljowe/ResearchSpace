@@ -11,8 +11,9 @@ import {
   refreshProjects,
   resetProjectsStore,
   setActiveProject,
+  unarchiveProject as unarchiveProjectThroughStore,
 } from '../../src/features/projects/projectStore';
-import { visibleProjects } from '../../src/features/projects/ProjectSwitcher';
+import { archivedProjects, visibleProjects } from '../../src/features/projects/ProjectSwitcher';
 import { listCollections, resetBrowserCollections } from '../../src/services/collections';
 import { createCollection } from '../../src/services/collections';
 import { resetBrowserNotes } from '../../src/services/notes';
@@ -119,6 +120,36 @@ describe('project store and membership', () => {
     expect(state.notice).toMatch(/archived/);
     expect(readActiveProject()).toBeNull();
     expect(visibleProjects(state).map((project) => project.id)).toEqual([grant.id]);
+  });
+
+  it('offers archived projects for restore without activating the restored one', async () => {
+    const thesis = await createProject('Thesis');
+    const grant = await createProject('Grant');
+    await refreshProjects();
+    await setActiveProject(thesis.id);
+
+    await archiveProject(thesis.id);
+    await refreshProjects();
+
+    expect(archivedProjects(getProjectsSnapshot()).map((project) => project.id)).toEqual([
+      thesis.id,
+    ]);
+    // The archive fallback already reset the active project.
+    expect(getProjectsSnapshot().activeId).toBeNull();
+
+    const restored = await unarchiveProjectThroughStore(thesis.id);
+    const state = getProjectsSnapshot();
+
+    expect(restored.archivedAt).toBeNull();
+    expect(archivedProjects(state)).toEqual([]);
+    expect(
+      visibleProjects(state)
+        .map((project) => project.id)
+        .sort(),
+    ).toEqual([grant.id, thesis.id].sort());
+    // Restoring refreshes the list but does not re-select the project.
+    expect(state.activeId).toBeNull();
+    expect(readActiveProject()).toBeNull();
   });
 });
 

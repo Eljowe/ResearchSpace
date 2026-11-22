@@ -85,8 +85,10 @@ import {
   BRIEF_WIDTH,
   RAIL_WIDTH,
   clampPaneWidth,
+  fitAuxiliaryPanes,
   readPaneWidths,
   writePaneWidths,
+  type AuxiliaryPane,
 } from './paneLayout';
 import { ReadingStatusChip } from './ReadingStatusChip';
 import ReaderSelect from './ReaderSelect';
@@ -172,6 +174,12 @@ const STUB_GENERATE_REASON = generateDisabledReason({
   sectionCount: 0,
 });
 
+/** Copy for a locally picked file, which has no library row to write against. */
+const DETACHED_TITLE = 'This PDF is not in your library.';
+const DETACHED_NOTICE = 'Annotations and briefs are disabled until you import it.';
+const DETACHED_ANNOTATION_REASON =
+  'Annotations are disabled because this PDF is not in your library. Import it first.';
+
 const pageParamSchema = z.coerce.number().int().positive();
 
 function readReadingStatus(key: string, fallback: ReadingStatus): ReadingStatus {
@@ -244,12 +252,21 @@ function ReaderArticle() {
   const projects = useProjects();
   const projectId = projects.activeId ?? undefined;
   const [notesOpen, setNotesOpen] = useState(readNotesOpen);
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  /** Which auxiliary pane the user opened last; it wins a narrow viewport. */
+  const lastAuxPaneOpened = useRef<AuxiliaryPane | null>(null);
 
   useEffect(() => {
     writeNotesOpen(notesOpen);
   }, [notesOpen]);
 
   const [pdfState, setPdfState] = useState<PdfState>({ status: 'idle' });
+  /**
+   * True when the open document is a local file the user picked, not the
+   * stored PDF of the routed paper. Writes keyed by the routed source are
+   * blocked while it is set, so a local file cannot annotate another paper.
+   */
+  const [detached, setDetached] = useState(false);
   const [pdfEpoch, setPdfEpoch] = useState(0);
   /** Invalidates an in-flight open when the route moves to another paper. */
   const pdfLoadRunRef = useRef(0);
@@ -436,6 +453,9 @@ function ReaderArticle() {
   const handleCreateAnnotation = useCallback(
     async (color: AnnotationColor, kind: 'highlight' | 'note', body?: string) => {
       if (selection === null) return;
+      // A locally picked file is not the routed paper; its quotes must never be
+      // written under that paper's source id.
+      if (detached) return;
       const docIndex = pdfState.status === 'ready' ? pdfState.docIndex : null;
       if (docIndex === null) {
         setSelectionError('Anchoring a selection needs the extracted text layer for this PDF.');
@@ -476,14 +496,18 @@ function ReaderArticle() {
         setSelection(null);
         setSelectionError(null);
         window.getSelection()?.removeAllRanges();
-        setAnnouncement(`Added a ${color} ${kind} on page ${record.page}.`);
+        setAnnouncement(
+          resolved.partial === true
+            ? 'Highlighted the parts of the selection that matched the text layer.'
+            : `Added a ${color} ${kind} on page ${record.page}.`,
+        );
       } catch (error: unknown) {
         setSelectionError(messageOf(error));
       } finally {
         setSelectionBusy(false);
       }
     },
-    [effectiveSourceId, pdfState, selection],
+    [effectiveSourceId, pdfState, selection, detached],
   );
 
   const flushPendingDelete = useCallback(
@@ -605,7 +629,29 @@ function ReaderArticle() {
           id: annotation.id,
           color: annotation.color,
           rects: annotation.anchor?.rects ?? annotation.rects,
+          quote: annotation.anchor?.quote ?? '',
         })),
+    [annotations],
+  );
+
+  /**
+   * A click on a highlight selects it exactly as a rail row does, so the
+   * inspector editor and its Delete action are one click away. It does not
+   * jump: the passage is already under the pointer, and a multi-page
+   * annotation would otherwise move the reader to its first page.
+   */
+  const handleHighlightSelect = useCallback(
+    (id: string) => {
+      const annotation = annotations.find((row) => row.id === id);
+      if (annotation === undefined) return;
+      setSelectedAnnotationId(id);
+      // A colour filter can hide the row this selection needs; show every row
+      // again rather than selecting something the rail cannot display.
+      setAnnotationFilter((current) =>
+        current === 'all' || current === annotation.color ? current : 'all',
+      );
+      setAnnouncement(`Selected the annotation on page ${annotation.page}.`);
+    },
     [annotations],
   );
 
@@ -630,6 +676,7 @@ function ReaderArticle() {
     documentRequestRef.current += 1;
     attemptedSourcePdfRef.current = null;
     setPdfState({ status: 'idle' });
+    setDetached(false);
     briefRunRef.current += 1;
     savedJumpRef.current = null;
     setBriefState({ status: 'empty' });
@@ -735,6 +782,48 @@ function ReaderArticle() {
   const [paneWidths, setPaneWidths] = useState(readPaneWidths);
   const [briefOpen, setBriefOpen] = useState(false);
 
+  useEffect(() => {
+    const onResize = (): void => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // A narrow window fits one auxiliary pane: a resize closes the older one,
+  // while opening a pane goes through the toggles below.
+  useEffect(() => {
+    const fitted = fitAuxiliaryPanes(
+      { brief: briefOpen, notes: notesOpen },
+      viewportWidth,
+      lastAuxPaneOpened.current,
+    );
+    if (fitted.brief !== briefOpen) setBriefOpen(fitted.brief);
+    if (fitted.notes !== notesOpen) setNotesOpen(fitted.notes);
+  }, [briefOpen, notesOpen, viewportWidth]);
+
+  const handleToggleBrief = useCallback(() => {
+    const open = !briefOpen;
+    if (open) lastAuxPaneOpened.current = 'brief';
+    const fitted = fitAuxiliaryPanes(
+      { brief: open, notes: notesOpen },
+      viewportWidth,
+      open ? 'brief' : null,
+    );
+    setBriefOpen(fitted.brief);
+    setNotesOpen(fitted.notes);
+  }, [briefOpen, notesOpen, viewportWidth]);
+
+  const handleToggleNotes = useCallback(() => {
+    const open = !notesOpen;
+    if (open) lastAuxPaneOpened.current = 'notes';
+    const fitted = fitAuxiliaryPanes(
+      { brief: briefOpen, notes: open },
+      viewportWidth,
+      open ? 'notes' : null,
+    );
+    setBriefOpen(fitted.brief);
+    setNotesOpen(fitted.notes);
+  }, [briefOpen, notesOpen, viewportWidth]);
+
   const statusKey = `researchSpace.reader.status.${sourceId ?? 'stub'}`;
   const [readingStatus, setReadingStatus] = useState<ReadingStatus>(() =>
     readReadingStatus(statusKey, sourceId === undefined ? 'read' : 'unread'),
@@ -825,8 +914,9 @@ function ReaderArticle() {
    * pick abandon the older document instead of publishing it late.
    */
   const loadPdfBytes = useCallback(
-    async (bytes: Uint8Array, fileName: string): Promise<void> => {
+    async (bytes: Uint8Array, fileName: string, local: boolean): Promise<void> => {
       const loadRun = (pdfLoadRunRef.current += 1);
+      setDetached(local);
       setPdfState({ status: 'loading', phase: 'opening' });
       // A brief belongs to the document it was grounded in: drop it together
       // with any jump and pulse state as soon as another PDF is chosen.
@@ -899,8 +989,9 @@ function ReaderArticle() {
         writeReadingStatus(statusKey, 'unread');
 
         // Restore a previously stored brief for this source. The content hash
-        // keeps a brief from another version of the same file off the pane.
-        if (extraction !== null && docIndex !== null && briefSections.length > 0) {
+        // keeps a brief from another version of the same file off the pane, and
+        // a locally picked file has no library identity to load against.
+        if (!local && extraction !== null && docIndex !== null && briefSections.length > 0) {
           try {
             const stored = await briefStore.load(sourceId ?? fileName);
             if (
@@ -954,7 +1045,7 @@ function ReaderArticle() {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (request !== documentRequestRef.current) return;
-        await loadPdfBytes(bytes, file.name);
+        await loadPdfBytes(bytes, file.name, true);
       } catch (error) {
         if (request !== documentRequestRef.current) return;
         setPdfState({
@@ -991,7 +1082,7 @@ function ReaderArticle() {
     readSourcePdf(effectiveSourceId)
       .then((pdf) => {
         if (cancelled || request !== documentRequestRef.current) return undefined;
-        return loadPdfBytes(pdf.bytes, sourceOverview?.title ?? 'Stored PDF');
+        return loadPdfBytes(pdf.bytes, sourceOverview?.title ?? 'Stored PDF', false);
       })
       .catch((error: unknown) => {
         if (cancelled || request !== documentRequestRef.current) return;
@@ -1073,9 +1164,10 @@ function ReaderArticle() {
         hasPdf: ready !== null,
         hasExtraction: ready !== null && ready.docIndex !== null,
         sectionCount: ready?.briefSections.length ?? 0,
+        detached,
       }),
     };
-  }, [briefState, pdfState]);
+  }, [briefState, detached, pdfState]);
 
   /** First quote of the active claim; the shipped jump simplification. */
   const activeAnchor = useMemo(() => {
@@ -1090,6 +1182,7 @@ function ReaderArticle() {
   }, [activeAnchor]);
 
   const handleGenerateBrief = useCallback(async () => {
+    if (detached) return;
     if (pdfState.status !== 'ready' || pdfState.docIndex === null) return;
     const { docIndex, fileName, briefSections } = pdfState;
 
@@ -1127,6 +1220,9 @@ function ReaderArticle() {
       sections: briefSections,
       provider,
       model,
+      // Every click is user-initiated: Regenerate must reach the provider even
+      // when this key already has a stored row.
+      force: true,
       onPhase: (phase) => {
         if (briefRunRef.current === run) setBriefState({ status: 'generating', phase });
       },
@@ -1147,10 +1243,11 @@ function ReaderArticle() {
 
     setBriefState({ status: 'ready', result });
     setActiveClaimId(result.brief.sections[0]?.claims[0]?.id ?? null);
-  }, [mockBriefProvider, pdfState, resolveProviderNow, sourceId]);
+  }, [detached, mockBriefProvider, pdfState, resolveProviderNow, sourceId]);
 
   const handleRegenerateSection = useCallback(
     async (sectionId: string) => {
+      if (detached) return;
       if (briefState.status !== 'ready') return;
       if (pdfState.status !== 'ready' || pdfState.docIndex === null) return;
       const section = pdfState.briefSections.find((candidate) => candidate.id === sectionId);
@@ -1222,7 +1319,7 @@ function ReaderArticle() {
           : (result.brief.sections[0]?.claims[0]?.id ?? null),
       );
     },
-    [briefState, mockBriefProvider, pdfState, resolveProviderNow, sourceId],
+    [briefState, detached, mockBriefProvider, pdfState, resolveProviderNow, sourceId],
   );
 
   /**
@@ -1346,6 +1443,14 @@ function ReaderArticle() {
           : [],
     [documentView, pdfState],
   );
+
+  /** Detected heading per section id, so the brief labels sections by title. */
+  const sectionTitles = useMemo<Readonly<Record<string, string>>>(() => {
+    if (pdfState.status !== 'ready') return {};
+    const titles: Record<string, string> = {};
+    for (const section of pdfState.sections) titles[section.id] = section.title;
+    return titles;
+  }, [pdfState]);
 
   const annotationCounts = useMemo(
     () => annotationCountsBySection(railSections, annotations),
@@ -1589,7 +1694,7 @@ function ReaderArticle() {
           className="btn btn--ghost btn--sm reader-toolbar__brief-toggle"
           aria-expanded={briefOpen}
           aria-controls="reader-brief"
-          onClick={() => setBriefOpen((open) => !open)}
+          onClick={handleToggleBrief}
         >
           Brief
         </button>
@@ -1598,7 +1703,7 @@ function ReaderArticle() {
           className="btn btn--ghost btn--sm"
           aria-expanded={notesOpen}
           aria-controls="reader-notes"
-          onClick={() => setNotesOpen((open) => !open)}
+          onClick={handleToggleNotes}
         >
           Notes
         </button>
@@ -1624,6 +1729,7 @@ function ReaderArticle() {
           annotationPanel={
             <AnnotationInspector
               annotations={annotations}
+              hasDocument={documentView === 'stub' || documentView === 'pdf'}
               selectedId={selectedAnnotationId}
               filterColor={annotationFilter}
               loading={annotationsLoading}
@@ -1845,6 +1951,7 @@ function ReaderArticle() {
                 {...(briefProviderInfo === null ? {} : { provider: briefProviderInfo })}
                 {...(briefProviderIssue === null ? {} : { providerIssue: briefProviderIssue })}
                 {...(regenerateFailure === null ? {} : { regenerateFailure })}
+                sectionTitles={sectionTitles}
                 onGenerate={() => void handleGenerateBrief()}
                 onClaimActivate={handleClaimActivate}
                 onRegenerateSection={(sectionId) => void handleRegenerateSection(sectionId)}
@@ -1889,7 +1996,7 @@ function ReaderArticle() {
                 </div>
                 <p className="tldr">
                   {pdfState.status === 'error'
-                    ? 'The document could not be opened. Choose another file to try again.'
+                    ? 'No brief until the document opens.'
                     : 'Preparing the document for reading.'}
                 </p>
               </div>
@@ -1904,15 +2011,11 @@ function ReaderArticle() {
                   </div>
                 ) : null}
 
-                {pdfState.status === 'error' ? (
-                  <div className="reader-pane-state reader-pane-state--error" role="alert">
-                    <p className="reader-pane-state__code mono">{pdfState.code}</p>
-                    <p>{pdfState.message}</p>
-                    <p className="field__hint">
-                      Use <strong>Open PDF</strong> in the document toolbar to choose another file.
-                    </p>
-                  </div>
-                ) : null}
+                {/*
+                  A load failure is reported once, in the document pane, which
+                  owns the Open PDF action. The brief pane stays neutral so the
+                  same code and message do not appear twice on one screen.
+                */}
               </div>
             </>
           )}
@@ -1929,11 +2032,33 @@ function ReaderArticle() {
         />
 
         <section className="reader-doc" aria-label="Document">
+          {detached ? (
+            <div
+              className="library-notice"
+              role="status"
+              style={{
+                margin: '8px 12px 0',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <span>
+                <strong>{DETACHED_TITLE}</strong> {DETACHED_NOTICE}
+              </span>
+              <Link className="btn btn--sm" to="/">
+                Open Library
+              </Link>
+            </div>
+          ) : null}
           {selection === null ? null : (
             <SelectionToolbar
               rect={selection.rect}
               busy={selectionBusy}
               error={selectionError}
+              disabledReason={detached ? DETACHED_ANNOTATION_REASON : null}
               onHighlight={(color) => void handleCreateAnnotation(color, 'highlight')}
               onNote={(body) => void handleCreateAnnotation('yellow', 'note', body)}
               onDismiss={() => {
@@ -1965,6 +2090,8 @@ function ReaderArticle() {
               pageSizes={pageSizes}
               anchor={highlightAnchor}
               annotations={annotationPaints}
+              selectedAnnotationId={selectedAnnotationId}
+              onSelectAnnotation={handleHighlightSelect}
               onTextSelected={handleTextSelected}
               pulseKey={pulseKey > 0 ? pulseKey : undefined}
               initialPage={initialPage}

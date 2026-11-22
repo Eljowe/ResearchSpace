@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from 'react';
 import { KeyIcon } from '../../components/Icons';
+import { PRICING_AS_OF, modelPriceFor } from '../../lib/brief/pricing';
 import { IpcError } from '../../services/contracts';
 import { PROVIDERS } from '../../services/llm/registry';
 import type { ProviderId } from '../../services/llm/provider';
@@ -12,6 +13,7 @@ import {
   saveLlmSettings,
 } from '../../services/settings';
 import type { LlmKeyStatus } from '../../services/contracts';
+import LocalModelCard from './LocalModelCard';
 
 interface ErrorInfo {
   code: string;
@@ -192,9 +194,7 @@ export default function Providers(): JSX.Element {
       const status = await saveKey(provider, keyInput);
       setKeyStatus(status);
       setKeyInput('');
-      setKeyNotice(
-        browserMode ? 'Key saved in memory for this session.' : 'Key saved to the OS keychain.',
-      );
+      setKeyNotice('Key saved. It is checked on your first brief.');
     } catch (error) {
       setKeyError(describeError(error));
     } finally {
@@ -220,6 +220,25 @@ export default function Providers(): JSX.Element {
   const keyStatusText = keyStatus.present
     ? `Key saved - ends ${keyStatus.lastFour ?? ''}`
     : 'No key stored for this provider.';
+
+  /** The model the local card reports on: the field value, else the provider default. */
+  const localModel = model.trim().length > 0 ? model.trim() : (selected?.defaultModel ?? '');
+
+  /**
+   * The billing line under the model field: local providers are free, OpenCode
+   * Go is a subscription, and a hosted provider shows its list price when the
+   * model is in the table. `localModel` is the field value or the provider
+   * default, so the line names the model the next run would call.
+   */
+  const priceForModel = modelPriceFor(localModel);
+  const costHint =
+    provider === 'mock' || provider === 'ollama'
+      ? 'Runs on this machine; no API charge.'
+      : provider === 'opencode'
+        ? 'Included in the OpenCode Go subscription; no per-token charge.'
+        : priceForModel === null
+          ? 'No list price is known for this model.'
+          : `List price: $${priceForModel.inputPerMillionUsd.toFixed(2)} input / $${priceForModel.outputPerMillionUsd.toFixed(2)} output per 1M tokens (estimate, as of ${PRICING_AS_OF}).`;
 
   return (
     <div className="settings">
@@ -318,8 +337,11 @@ export default function Providers(): JSX.Element {
                   }}
                 />
                 <span className="field__hint">
-                  Empty uses the provider default. Model ids are provider-specific.
+                  {provider === 'ollama'
+                    ? 'Any model you have pulled. qwen3:4b fits 8 GB; qwen3:8b is better with 16 GB.'
+                    : 'Empty uses the provider default. Model ids are provider-specific.'}
                 </span>
+                {provider === 'ollama' ? null : <span className="field__hint">{costHint}</span>}
               </div>
 
               <div className="field" style={{ width: 160 }}>
@@ -386,6 +408,8 @@ export default function Providers(): JSX.Element {
               <ErrorNotice error={saveError} onRetry={() => void handleSave()} />
             ) : null}
           </section>
+
+          {provider === 'ollama' ? <LocalModelCard model={localModel} /> : null}
 
           {selected?.needsKey === true ? (
             <section className="card settings__card" aria-labelledby="key-heading">

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { AnnotationColor } from '../../services/contracts';
 import { ANNOTATION_COLORS } from './annotationModel';
+import './reader-selection.css';
 
 export interface SelectionRect {
   left: number;
@@ -14,12 +15,16 @@ export interface SelectionToolbarProps {
   rect: SelectionRect;
   busy?: boolean;
   error?: string | null;
+  /** Blocks every create action and explains why; the selection stays visible. */
+  disabledReason?: string | null;
   onHighlight: (color: AnnotationColor) => void;
   onNote: (body: string) => void;
   onDismiss: () => void;
 }
 
 const TOOLBAR_WIDTH = 306;
+/** A stacked toolbar sizes to its message; the clamp keeps it off the edges. */
+const STACKED_MAX_WIDTH = 380;
 const TOOLBAR_HEIGHT = 42;
 const COMPOSER_HEIGHT = 190;
 const GAP = 8;
@@ -40,6 +45,7 @@ export function SelectionToolbar({
   rect,
   busy = false,
   error = null,
+  disabledReason = null,
   onHighlight,
   onNote,
   onDismiss,
@@ -55,7 +61,11 @@ export function SelectionToolbar({
 
   const height = composing ? COMPOSER_HEIGHT : TOOLBAR_HEIGHT;
   const above = rect.top - height - GAP;
-  const left = Math.max(GAP, Math.min(rect.left, viewportWidth() - TOOLBAR_WIDTH - GAP));
+  const stacked = disabledReason !== null || error !== null;
+  const left = Math.max(
+    GAP,
+    Math.min(rect.left, viewportWidth() - (stacked ? STACKED_MAX_WIDTH : TOOLBAR_WIDTH) - GAP),
+  );
   const top = above >= GAP ? above : rect.top + rect.height + GAP;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -80,26 +90,34 @@ export function SelectionToolbar({
     <div
       role="toolbar"
       aria-label="Selection actions"
-      className="selection-toolbar"
+      className={[
+        'selection-toolbar',
+        composing ? 'selection-toolbar--composing' : '',
+        stacked ? 'selection-toolbar--stacked' : '',
+      ]
+        .filter((name) => name.length > 0)
+        .join(' ')}
       style={{
         position: 'fixed',
         left,
         top,
         zIndex: 40,
-        width: TOOLBAR_WIDTH,
-        display: 'flex',
-        flexDirection: composing ? 'column' : 'row',
-        gap: 6,
-        padding: 6,
-        border: '1px solid var(--line-strong)',
-        borderRadius: 'var(--radius-md)',
-        background: 'var(--panel)',
-        boxShadow: 'var(--shadow-card)',
       }}
       onMouseDown={(event) => event.stopPropagation()}
       onKeyDown={handleKeyDown}
     >
-      {composing ? (
+      {disabledReason !== null ? (
+        <div style={{ display: 'grid', gap: 6 }}>
+          <p className="field__hint selection-toolbar__message" role="status">
+            {disabledReason}
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={onDismiss}>
+              Close
+            </button>
+          </div>
+        </div>
+      ) : composing ? (
         <div style={{ display: 'grid', gap: 6 }}>
           <label
             htmlFor="selection-note-body"
@@ -190,7 +208,10 @@ export function SelectionToolbar({
       )}
 
       {error === null ? null : (
-        <p className="field__hint" role="alert" style={{ margin: 0, color: 'var(--danger)' }}>
+        <p
+          className="field__hint selection-toolbar__message selection-toolbar__message--error"
+          role="alert"
+        >
           {error}
         </p>
       )}

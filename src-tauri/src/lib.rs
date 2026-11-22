@@ -9,6 +9,8 @@ pub mod commands;
 pub mod db;
 pub mod error;
 pub mod ingest;
+pub mod local_llm;
+pub mod local_runtime;
 pub mod metadata;
 pub mod secrets;
 pub mod store;
@@ -31,7 +33,7 @@ const APP_READY_EVENT: &str = "app:ready";
 /// Hard cap: the main window is revealed even if `app:ready` never arrives.
 const READY_CAP: Duration = Duration::from_secs(10);
 
-/// Builds and runs the desktop shell. Returns never on success.
+/// Builds and runs the desktop shell until the app exits.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -77,6 +79,17 @@ pub fn run() {
             commands::duplicates::source_duplicates_scan,
             commands::import::import_pdf,
             commands::import_queue::import_url,
+            commands::local_llm::local_llm_complete,
+            commands::local_llm::local_llm_status,
+            commands::local_runtime::local_model_cancel,
+            commands::local_runtime::local_model_pull,
+            commands::local_runtime::local_model_state,
+            commands::local_runtime::local_runtime_cancel,
+            commands::local_runtime::local_runtime_install,
+            commands::local_runtime::local_runtime_state,
+            commands::local_runtime::local_service_start,
+            commands::local_runtime::local_service_status,
+            commands::local_runtime::local_service_stop,
             commands::merge::duplicate_status,
             commands::merge::link_source_file,
             commands::merge::merge_duplicate,
@@ -117,10 +130,21 @@ pub fn run() {
             commands::tags::source_tags_set,
         ]);
 
-    if let Err(error) = builder.run(tauri::generate_context!()) {
-        eprintln!("researchSpace failed to start: {error}");
-        std::process::exit(1);
-    }
+    let app = match builder.build(tauri::generate_context!()) {
+        Ok(app) => app,
+        Err(error) => {
+            eprintln!("researchSpace failed to start: {error}");
+            std::process::exit(1);
+        }
+    };
+
+    // The private model server is a child of this process; kill it on the way
+    // out so no `ollama.exe` outlives the app.
+    app.run(|_handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            local_runtime::service::stop();
+        }
+    });
 }
 
 /// Shows the splash and arranges the handover to the main window.

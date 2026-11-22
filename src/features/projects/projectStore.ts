@@ -16,6 +16,7 @@ import {
   listProjectSources,
   listProjects,
   renameProject as renameProjectRequest,
+  unarchiveProject as unarchiveProjectRequest,
 } from '../../services/projects';
 import { readActiveProject, writeActiveProject } from '../../services/settings';
 
@@ -185,6 +186,17 @@ export async function archiveProject(id: string): Promise<ProjectRecord> {
   }
   await refreshProjects();
   return archived;
+}
+
+/**
+ * Restores an archived project to the switcher list. It stays unselected: the
+ * user picks it again from the list, which keeps the archived-active fallback
+ * honest.
+ */
+export async function unarchiveProject(id: string): Promise<ProjectRecord> {
+  const restored = await unarchiveProjectRequest(id);
+  await refreshProjects();
+  return restored;
 }
 
 /** React binding; mounts the one-time load and re-renders on every change. */

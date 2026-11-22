@@ -15,6 +15,7 @@
 
 import {
   IpcError,
+  LLM_KEY_MAX_LENGTH,
   llmKeyProviderIdSchema,
   llmKeyProviderPayloadSchema,
   llmKeySetPayloadSchema,
@@ -154,15 +155,59 @@ export async function getKeyStatus(provider: ProviderId): Promise<LlmKeyStatus> 
   return browserKeyStatus(validProvider);
 }
 
+/** Shortest key the shape check accepts; real keys are longer. */
+export const API_KEY_MIN_LENGTH = 20;
+
+export type ApiKeyCheck = { ok: true; key: string } | { ok: false; message: string };
+
+/**
+ * Shape check for a pasted provider key.
+ *
+ * The endpoint is OpenAI-compatible, so no provider prefix is required. The
+ * check only rejects what is certainly not a key: blank input, embedded
+ * whitespace, and a value too short to be one. Surrounding whitespace from a
+ * paste is trimmed and the trimmed value is what gets stored.
+ */
+export function validateApiKey(value: string): ApiKeyCheck {
+  const key = value.trim();
+
+  if (key.length === 0) {
+    return { ok: false, message: 'Enter an API key to save.' };
+  }
+  if (/\s/.test(key)) {
+    return { ok: false, message: 'The API key must not contain whitespace.' };
+  }
+  if (key.length < API_KEY_MIN_LENGTH) {
+    return {
+      ok: false,
+      message: `The API key looks too short. Paste the full key (at least ${API_KEY_MIN_LENGTH} characters).`,
+    };
+  }
+  if (key.length > LLM_KEY_MAX_LENGTH) {
+    return {
+      ok: false,
+      message: `The API key is too long (at most ${LLM_KEY_MAX_LENGTH} characters).`,
+    };
+  }
+
+  return { ok: true, key };
+}
+
 /**
  * Stores a key and returns its presence status.
  *
- * @throws {IpcError} `E_VALIDATION` for a non-key provider or an empty key.
+ * @throws {IpcError} `E_VALIDATION` for a non-key provider or a key that fails
+ * the shape check in `validateApiKey`.
  */
 export async function saveKey(provider: ProviderId, key: string): Promise<LlmKeyStatus> {
   const validProvider = parseKeyProvider(provider);
+  const checked = validateApiKey(key);
+  if (!checked.ok) {
+    throw new IpcError({ code: 'E_VALIDATION', message: checked.message });
+  }
+
   const payload = parseOrThrow(
-    llmKeySetPayloadSchema.safeParse({ provider: validProvider, key }),
+    llmKeySetPayloadSchema.safeParse({ provider: validProvider, key: checked.key }),
     'Enter an API key to save.',
   );
 

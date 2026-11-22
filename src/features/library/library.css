@@ -30,7 +30,10 @@
 }
 
 .library-inspector {
+  width: 100%;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 /* Under the table: one reading-width panel, aligned with the list's left edge. */
@@ -77,6 +80,80 @@
     max-width: 100%;
     padding-top: 0;
     border-top: 0;
+  }
+}
+
+/* ------------------------------------------------- inspector editor */
+
+/*
+ * The inspector is the only panel that grows with user data: a long title, a
+ * long author list and the metadata form push it past the fold while the list
+ * above it is what the page is for. Below 1800px it therefore gets a
+ * viewport-bounded scrollport of its own; the list keeps its natural height and
+ * only the panel moves once the user edits. Every grid/flex level opts out of
+ * the intrinsic minimum so a saved unbroken title cannot widen the panel.
+ */
+.library-inspector .card > *,
+.library-inspector .card section > *,
+.metadata-editor,
+.metadata-editor > *,
+.metadata-form,
+.metadata-form > * {
+  min-width: 0;
+}
+
+.metadata-editor,
+.metadata-form {
+  width: 100%;
+}
+
+.library-inspector dl,
+.library-inspector dd {
+  min-width: 0;
+}
+
+/* The paper title above the form: two lines, with the full text on hover. */
+.library-inspector__title {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/*
+ * Save stays pinned to the bottom of the panel's scrollport, so a long form
+ * never buries it. The panel's own ground covers the fields sliding under it.
+ */
+.metadata-form .form-row {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex-wrap: wrap;
+  padding-block: 8px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+@media (max-width: 1799px) {
+  .library-inspector {
+    /* The page body starts below the top bar and the route title; 10rem keeps
+     * the panel's scrollport inside what is left of the window. */
+    max-height: calc(100vh - 10rem);
+    padding-right: 8px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+/* The third-column rail is bounded like the table it sits beside; it only
+ * scrolls, so no viewport calc is needed on the page. */
+@media (min-width: 1800px) {
+  .library-inspector {
+    max-height: 70vh;
+    padding-right: 8px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 }
 
@@ -203,6 +280,29 @@
   text-align: right;
 }
 
+/*
+ * The cite key and venue share the title's second line. The collection chip
+ * flows after them with a gutter and wraps to its own line when the cell is
+ * tight, so it can never sit over the venue text.
+ */
+.library-row__secondary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.library-row__secondary .source-kind {
+  margin-top: 0;
+  min-width: 0;
+}
+
+.library-row__secondary .chip {
+  flex: 0 0 auto;
+}
+
 /* The cite key line owns the venue at narrow widths, so it must ellipsise. */
 .library-table__cell--title .source-kind {
   max-width: 100%;
@@ -243,6 +343,28 @@
 /* Compact row actions: the pair has to fit a 64px row without wrapping. */
 .library-row__actions {
   justify-content: flex-end;
+}
+
+/*
+ * A tag chip's remove control is a real 24x24 target (the chip is 24px tall,
+ * so the chip grows by the control rather than clipping it).
+ */
+.tag-chip__remove {
+  flex: 0 0 auto;
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin-left: -2px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.tag-chip__remove:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
 }
 
 .library-row__actions .btn--sm {

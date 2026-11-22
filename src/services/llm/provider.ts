@@ -69,6 +69,16 @@ export interface CompletionResult {
   finishReason?: FinishReason;
 }
 
+/**
+ * What a provider can take in one brief call. The prompt builder shrinks each
+ * section to `sectionCharBudget` characters, and the brief pipeline asks for
+ * `maxOutputTokens` when the caller sets no budget of its own.
+ */
+export interface PromptBudget {
+  sectionCharBudget: number;
+  maxOutputTokens: number;
+}
+
 export interface LlmProvider {
   readonly id: ProviderId;
   readonly label: string;
@@ -76,4 +86,9 @@ export interface LlmProvider {
   chat(request: ChatRequest): Promise<string>;
   /** Raw text completion, used by the brief pipeline and its retry wrapper. */
   complete(request: CompletionRequest): Promise<CompletionResult>;
+  /**
+   * Present when the provider's context window cannot take the default prompt
+   * and output budget, e.g. a local model. Absent means the shared defaults.
+   */
+  readonly promptBudget?: PromptBudget;
 }

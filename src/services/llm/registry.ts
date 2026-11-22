@@ -2,6 +2,7 @@ import { createAnthropicProvider } from './anthropic';
 import { LlmProviderError } from './errors';
 import { createGoogleProvider } from './google';
 import { createMockProvider } from './mock';
+import { OLLAMA_LABEL, createOllamaProvider } from './ollama';
 import { createOpenAiCompatibleProvider } from './openai-compatible';
 import type { LlmProvider, ProviderId } from './provider';
 
@@ -117,12 +118,12 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
   },
   {
     id: 'ollama',
-    label: 'Ollama',
-    available: false,
-    note: 'Local models: not available in this build.',
+    label: OLLAMA_LABEL,
+    available: true,
+    note: 'Runs a model on this machine; needs Ollama installed and the model pulled (for example: ollama pull qwen3:4b). No API key.',
     needsKey: false,
-    defaultModel: 'llama3.1:8b',
-    models: ['llama3.1:8b'],
+    defaultModel: 'qwen3:4b',
+    models: ['qwen3:4b', 'qwen3:8b', 'gemma3:4b', 'llama3.2:3b'],
     docsUrl: 'https://ollama.com',
   },
 ];
@@ -143,32 +144,6 @@ export interface ProviderSelection {
   apiKey?: string;
 }
 
-const unavailable: Partial<Record<ProviderId, LlmProvider>> = {};
-
-/**
- * A provider that is listed but not implemented yet (M2-05/M2-06 built
- * Anthropic, Google and OpenAI; Ollama still resolves here). Every method
- * fails with `E_LLM_AUTH` so a UI that calls it shows the same actionable
- * error as a missing key.
- */
-function createUnimplementedProvider(metadata: ProviderMetadata): LlmProvider {
-  const fail = (): Promise<never> =>
-    Promise.reject(
-      new LlmProviderError(
-        'E_LLM_AUTH',
-        `${metadata.label} provider not implemented yet in this build.`,
-      ),
-    );
-
-  return {
-    id: metadata.id,
-    label: metadata.label,
-    summarise: fail,
-    chat: fail,
-    complete: fail,
-  };
-}
-
 /**
  * Resolves the configured provider id to a provider instance. Mock always
  * resolves; `opencode` builds an OpenAI-compatible provider from the settings'
@@ -178,9 +153,9 @@ function createUnimplementedProvider(metadata: ProviderMetadata): LlmProvider {
  * over its fixed OpenAI-compatible endpoint from the settings' model plus the
  * caller-supplied key; `openai` builds an OpenAI-compatible provider over the
  * fixed `https://api.openai.com/v1` root from the settings' model plus the
- * caller-supplied key. `ollama` stays a listed-but-unimplemented placeholder
- * that fails every call with `E_LLM_AUTH`, so a stored setting naming it
- * surfaces an actionable error instead of a crash.
+ * caller-supplied key; `ollama` builds the keyless local provider that posts
+ * through the Rust loopback command, using the configured model or
+ * `defaultModel`.
  *
  * @throws {LlmProviderError} `E_VALIDATION` for an id outside `PROVIDERS`.
  */
@@ -230,10 +205,13 @@ export function activeProvider(settings: ProviderSelection): LlmProvider {
     });
   }
 
-  const existing = unavailable[metadata.id];
-  if (existing !== undefined) return existing;
+  const model = (settings.model ?? '').trim();
+  if (metadata.id === 'ollama') {
+    return createOllamaProvider({
+      model: model.length > 0 ? model : metadata.defaultModel,
+    });
+  }
 
-  const created = createUnimplementedProvider(metadata);
-  unavailable[metadata.id] = created;
-  return created;
+  // Every ProviderId with metadata has a branch above; a new id needs one too.
+  throw new LlmProviderError('E_VALIDATION', `Unknown provider "${String(metadata.id)}".`);
 }

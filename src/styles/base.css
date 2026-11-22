@@ -3497,3 +3497,60 @@ a {
 .brief-failed__issues-list li {
   overflow-wrap: anywhere;
 }
+
+/* --------------------------------------- reader document measure (defect A) */
+
+/*
+ * The document keeps a readable measure beside the panes. Below the 1680 px
+ * auxiliary-pane breakpoint (`paneLayout.ts`) only one of the brief and the
+ * notes margin is open, so the page no longer collapses to a sliver.
+ */
+.reader-doc {
+  min-width: 420px;
+}
+
+/*
+ * No automatic hyphenation: in a squeezed pane it split ordinary words
+ * (`inter-act`, `nar-row`, `opti-miser`). A token that cannot fit the measure
+ * at all still breaks rather than overflowing the page.
+ */
+.doc__p {
+  hyphens: none;
+  -webkit-hyphens: none;
+  overflow-wrap: break-word;
+}
+
+/*
+ * Below the auxiliary-pane breakpoint the notes margin takes the brief's place:
+ * the two never share the window with the document. The notes toggle stays in
+ * the toolbar, the brief returns as soon as the margin closes, and above 1680
+ * both panes keep their own columns and resize handles.
+ */
+@media (max-width: 1679px) {
+  .reader--notes-open .reader-brief,
+  .reader--notes-open .resize-handle--brief {
+    display: none;
+  }
+}
+
+/*
+ * The brief gives way before the document drops under its 420 px measure. The
+ * persisted width and the resize handle keep their value; only a window too
+ * narrow for both compresses the pane, and never below the 280 px minimum the
+ * handle itself allows.
+ */
+.reader-brief {
+  flex-shrink: 1;
+  min-width: 280px;
+}
+
+/*
+ * Ragged-right reading text: justification at the 420 px measure stretched
+ * the few words a line can hold, leaving large gaps between them. Paragraphs
+ * and the sentence/claim spans inside them now align to the start edge. The
+ * PDF canvas is untouched.
+ */
+.doc__p,
+.doc__p .doc__sentence {
+  text-align: start;
+}

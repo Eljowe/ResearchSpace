@@ -4,8 +4,8 @@
  * Pure and synchronous. The acknowledgement is stored under
  * `researchSpace.privacyAck.v1` as `{ "providers": [...] }`; the injectable
  * storage interface keeps tests on a `Map` and lets the components pass the
- * real `window.localStorage` at the edge. The mock provider never needs an
- * acknowledgement because it makes no network request.
+ * real `window.localStorage` at the edge. Local providers (mock and Ollama)
+ * never need an acknowledgement: they send nothing off this machine.
  */
 
 import { z } from 'zod';
@@ -63,13 +63,22 @@ export function readAck(storage: AckStorage): PrivacyAck {
 }
 
 /**
+ * Providers that run on this machine: the mock fixtures and Ollama's loopback
+ * server. Neither sends source text to a third party, so neither needs a
+ * privacy acknowledgement or a stored consent entry.
+ */
+export function isLocalProvider(providerId: ProviderId): boolean {
+  return providerId === 'mock' || providerId === 'ollama';
+}
+
+/**
  * Records an acknowledgement for one provider and returns the merged list.
- * The mock provider is never stored, and storage failures still return the new
+ * Local providers are never stored, and storage failures still return the new
  * in-memory list so the current session can proceed.
  */
 export function writeAck(storage: AckStorage, providerId: ProviderId): PrivacyAck {
   const current = readAck(storage);
-  if (providerId === 'mock' || current.includes(providerId)) return current;
+  if (isLocalProvider(providerId) || current.includes(providerId)) return current;
 
   const next = [...current, providerId];
   try {
@@ -81,12 +90,12 @@ export function writeAck(storage: AckStorage, providerId: ProviderId): PrivacyAc
 }
 
 /**
- * Whether this provider still needs a privacy acknowledgement. Only the mock
- * provider is exempt: every other provider is a network destination and the
- * user must acknowledge it once, per provider.
+ * Whether this provider still needs a privacy acknowledgement. Local providers
+ * are exempt: every other provider is a network destination and the user must
+ * acknowledge it once, per provider.
  */
 export function needsAck(ack: PrivacyAck, providerId: ProviderId): boolean {
-  if (providerId === 'mock') return false;
+  if (isLocalProvider(providerId)) return false;
   return !ack.includes(providerId);
 }
 
@@ -120,6 +129,24 @@ export function providerLabelForModel(model: string): string {
   return metadata?.label ?? token;
 }
 
+/**
+ * The provider a model id belongs to, matched the same way as
+ * `providerLabelForModel`: by provider id, provider default or a listed model.
+ * Custom models outside the registry have no provider and return null.
+ */
+export function providerIdForModel(model: string): ProviderId | null {
+  const token = model.trim();
+  if (token.length === 0) return null;
+
+  const metadata = PROVIDERS.find(
+    (candidate) =>
+      candidate.id === token ||
+      candidate.defaultModel === token ||
+      candidate.models.includes(token),
+  );
+  return metadata?.id ?? null;
+}
+
 /** The configured model, or the provider default when the setting is empty. */
 export function effectiveModelLabel(providerId: ProviderId, model: string): string {
   const trimmed = model.trim();
@@ -142,16 +169,17 @@ export function shortProviderLabel(providerId: ProviderId): string {
     case 'google':
       return 'Google';
     case 'ollama':
-      return 'Ollama';
+      return 'Local';
     case 'mock':
       return 'Mock';
   }
 }
 
 /**
- * The topbar provider chip. Mock is the only provider that makes no network
- * call, so only it is labelled "Offline"; every other provider shows its short
- * name and effective model. `offline` drives the dot's state, not its colour.
+ * The topbar provider chip. Local providers (mock and Ollama) keep source text
+ * on this machine, so only they are labelled offline; every other provider
+ * shows its short name and effective model. `offline` drives the dot's state,
+ * not its colour.
  */
 export function topbarStatusLabel(
   providerId: ProviderId,
@@ -159,6 +187,9 @@ export function topbarStatusLabel(
 ): { text: string; offline: boolean } {
   if (providerId === 'mock') {
     return { text: 'Offline, Mock provider', offline: true };
+  }
+  if (providerId === 'ollama') {
+    return { text: `Local, ${effectiveModelLabel(providerId, model)}`, offline: true };
   }
   return {
     text: `${shortProviderLabel(providerId)}, ${effectiveModelLabel(providerId, model)}`,

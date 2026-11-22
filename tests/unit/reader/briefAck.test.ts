@@ -5,7 +5,9 @@ import {
   attemptsLabel,
   effectiveModelLabel,
   formatTokenUsage,
+  isLocalProvider,
   needsAck,
+  providerIdForModel,
   providerLabelForId,
   providerLabelForModel,
   readAck,
@@ -15,6 +17,7 @@ import {
   type AckStorage,
 } from '../../../src/features/reader/briefAckModel';
 import type { ProviderId } from '../../../src/services/llm/provider';
+import { PROVIDERS } from '../../../src/services/llm/registry';
 
 class MockStorage implements AckStorage {
   private readonly data = new Map<string, string>();
@@ -116,6 +119,13 @@ describe('writeAck', () => {
     expect(storage.size).toBe(0);
   });
 
+  it('never stores the local Ollama provider', () => {
+    const storage = new MockStorage();
+
+    expect(writeAck(storage, 'ollama')).toEqual([]);
+    expect(storage.size).toBe(0);
+  });
+
   it('returns the new list even when storage refuses the write', () => {
     expect(writeAck(throwingStorage, 'opencode')).toEqual(['opencode']);
   });
@@ -142,6 +152,18 @@ describe('needsAck', () => {
       label: 'the mock provider stays exempt after other acks',
       ack: ackedOpencode,
       provider: 'mock',
+      expected: false,
+    },
+    {
+      label: 'the local Ollama provider never needs one',
+      ack: unacked,
+      provider: 'ollama',
+      expected: false,
+    },
+    {
+      label: 'the local Ollama provider stays exempt with a legacy stored ack',
+      ack: ['ollama'],
+      provider: 'ollama',
       expected: false,
     },
     {
@@ -241,6 +263,49 @@ describe('provider labels', () => {
   });
 });
 
+describe('providerIdForModel', () => {
+  const cases: { model: string; expected: ProviderId | null }[] = [
+    { model: 'mock', expected: 'mock' },
+    { model: 'gpt-6-luna', expected: 'opencode' },
+    { model: 'claude-sonnet-4-6', expected: 'anthropic' },
+    { model: 'gpt-5', expected: 'openai' },
+    { model: 'gemini-2.5-flash', expected: 'google' },
+    { model: 'qwen3:4b', expected: 'ollama' },
+    { model: '   ', expected: null },
+    { model: 'house-model-2', expected: null },
+  ];
+
+  it.each(cases)('derives the provider for "$model"', ({ model, expected }) => {
+    expect(providerIdForModel(model)).toBe(expected);
+  });
+
+  it('trims the model id before matching', () => {
+    expect(providerIdForModel('  gpt-5  ')).toBe('openai');
+  });
+
+  it('matches the same rows as providerLabelForModel', () => {
+    for (const provider of PROVIDERS) {
+      expect(providerIdForModel(provider.id)).toBe(provider.id);
+      expect(providerIdForModel(provider.defaultModel)).toBe(provider.id);
+    }
+  });
+});
+
+describe('isLocalProvider', () => {
+  const cases: { provider: ProviderId; expected: boolean }[] = [
+    { provider: 'mock', expected: true },
+    { provider: 'ollama', expected: true },
+    { provider: 'opencode', expected: false },
+    { provider: 'anthropic', expected: false },
+    { provider: 'openai', expected: false },
+    { provider: 'google', expected: false },
+  ];
+
+  it.each(cases)('returns $expected for $provider', ({ provider, expected }) => {
+    expect(isLocalProvider(provider)).toBe(expected);
+  });
+});
+
 describe('topbar status label', () => {
   const shortCases: { provider: ProviderId; expected: string }[] = [
     { provider: 'mock', expected: 'Mock' },
@@ -248,7 +313,7 @@ describe('topbar status label', () => {
     { provider: 'anthropic', expected: 'Anthropic' },
     { provider: 'openai', expected: 'OpenAI' },
     { provider: 'google', expected: 'Google' },
-    { provider: 'ollama', expected: 'Ollama' },
+    { provider: 'ollama', expected: 'Local' },
   ];
 
   it.each(shortCases)('shortens $provider to "$expected"', ({ provider, expected }) => {
@@ -312,11 +377,18 @@ describe('topbar status label', () => {
       offline: false,
     },
     {
-      label: 'labels Ollama with its default model',
+      label: 'labels the local provider with its default model',
       provider: 'ollama',
       model: '',
-      text: 'Ollama, llama3.1:8b',
-      offline: false,
+      text: 'Local, qwen3:4b',
+      offline: true,
+    },
+    {
+      label: 'names the configured local model',
+      provider: 'ollama',
+      model: 'qwen3:8b',
+      text: 'Local, qwen3:8b',
+      offline: true,
     },
     {
       label: 'names the configured Anthropic model',
@@ -331,10 +403,11 @@ describe('topbar status label', () => {
     expect(topbarStatusLabel(provider, model)).toEqual({ text, offline });
   });
 
-  it('marks only the mock provider offline', () => {
+  it('marks local providers offline', () => {
     expect(topbarStatusLabel('mock', 'gpt-6-luna').offline).toBe(true);
+    expect(topbarStatusLabel('ollama', '').offline).toBe(true);
     for (const { provider } of shortCases) {
-      if (provider === 'mock') continue;
+      if (provider === 'mock' || provider === 'ollama') continue;
       expect(topbarStatusLabel(provider, '').offline).toBe(false);
     }
   });

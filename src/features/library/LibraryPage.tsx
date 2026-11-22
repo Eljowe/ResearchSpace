@@ -231,9 +231,14 @@ export default function Library() {
   const [collectionFilter, setCollectionFilter] = useState<CollectionFilter>({
     collectionId: null,
     sourceIds: null,
-    memberIds: new Set<string>(),
     collectionName: null,
+    targetId: null,
+    targetName: null,
+    memberIds: new Set<string>(),
   });
+  // Bumped by "Add papers": the sidebar returns to All papers but keeps its
+  // filing target, so the next row click can still file a paper.
+  const [showAllToken, setShowAllToken] = useState(0);
 
   // Membership writes go through `services/collections`; the revision makes the
   // panel reload its counts, and the row/inspector state follows the filter.
@@ -548,8 +553,8 @@ export default function Library() {
   };
 
   const writeMembership = (sourceId: string, intent: MembershipIntent): void => {
-    const { collectionId, collectionName, memberIds } = collectionFilter;
-    if (collectionId === null || collectionName === null || membershipBusy) return;
+    const { targetId, targetName, memberIds } = collectionFilter;
+    if (targetId === null || targetName === null || membershipBusy) return;
 
     const before = memberIds.size;
     setMembershipBusy(true);
@@ -559,12 +564,12 @@ export default function Library() {
 
     const write =
       intent === 'add'
-        ? addCollectionItem(collectionId, sourceId)
-        : removeCollectionItem(collectionId, sourceId);
+        ? addCollectionItem(targetId, sourceId)
+        : removeCollectionItem(targetId, sourceId);
 
     void write
       .then((result) => {
-        setNotice(membershipNotice(intent, collectionName, before, result.memberCount));
+        setNotice(membershipNotice(intent, targetName, before, result.memberCount));
         setCollectionRevision((revision) => revision + 1);
         setReloadToken((token) => token + 1);
       })
@@ -845,6 +850,15 @@ export default function Library() {
     }
   };
 
+  // The table's rows are the real list on desktop; the in-memory count only
+  // describes the browser session, so the wording follows the data source.
+  const scopeCount = isDesktop ? displayRows.length : scopedSources.length;
+  const scopeLabel = isDesktop
+    ? activeProject === undefined
+      ? 'in the library'
+      : `in ${activeProject.name}`
+    : 'in this session';
+
   const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (isEditableTarget(event.target)) return;
 
@@ -874,8 +888,11 @@ export default function Library() {
           <p className="page__sub">
             <span className="meta-line">
               <span>{displayRows.length} shown</span>{' '}
-              <span>{scopedSources.length} in this session</span> <span>all data is local</span>
-              {activeProject === undefined ? null : <span>{activeProject.name}</span>}
+              <span>
+                {scopeCount} {scopeLabel}
+              </span>{' '}
+              <span>all data is local</span>
+              {activeProject === undefined || isDesktop ? null : <span>{activeProject.name}</span>}
             </span>
           </p>
         </div>
@@ -1024,9 +1041,10 @@ export default function Library() {
               <ProjectSelect />
             </div>
             <Collections
-              totalSources={scopedSources.length}
+              totalSources={isDesktop ? displayRows.length : scopedSources.length}
               projectId={activeProjectId}
               refreshToken={collectionRevision}
+              showAllToken={showAllToken}
               onFilterChange={handleCollectionFilter}
             />
           </div>
@@ -1064,7 +1082,7 @@ export default function Library() {
                         Tags
                       </th>
                       <th scope="col" className="library-table__col--metadata">
-                        Metadata
+                        Actions
                       </th>
                     </tr>
                   </thead>
@@ -1081,12 +1099,11 @@ export default function Library() {
                         selected={selectedId === row.id}
                         onSelect={setSelectedId}
                         collection={
-                          collectionFilter.collectionId === null ||
-                          collectionFilter.collectionName === null
+                          collectionFilter.targetId === null || collectionFilter.targetName === null
                             ? null
                             : {
-                                id: collectionFilter.collectionId,
-                                name: collectionFilter.collectionName,
+                                id: collectionFilter.targetId,
+                                name: collectionFilter.targetName,
                                 member: collectionFilter.memberIds.has(row.id),
                                 busy: membershipBusy,
                                 onToggle: handleToggleMembership,
@@ -1114,9 +1131,15 @@ export default function Library() {
                         papers yet.
                       </p>
                       <p className="field__hint">
-                        Choose All papers in the sidebar, then add a paper with its collection
-                        control.
+                        Choose All papers to pick a paper, then file it with its collection control.
                       </p>
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        onClick={() => setShowAllToken((token) => token + 1)}
+                      >
+                        Add papers
+                      </button>
                     </div>
                   ) : (
                     <div className="empty">
@@ -1159,7 +1182,13 @@ export default function Library() {
               <div className="card" style={{ padding: 16, display: 'grid', gap: 14 }}>
                 <div>
                   <p className="eyebrow">Inspector</p>
-                  <p style={{ margin: '4px 0', fontWeight: 600 }}>{selected.title}</p>
+                  <p
+                    className="library-inspector__title"
+                    title={selected.title}
+                    style={{ margin: '4px 0', fontWeight: 600 }}
+                  >
+                    {selected.title}
+                  </p>
                   <dl
                     style={{
                       display: 'grid',
@@ -1226,8 +1255,7 @@ export default function Library() {
 
                 <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
                   <p className="field__label">Collection</p>
-                  {collectionFilter.collectionId === null ||
-                  collectionFilter.collectionName === null ? (
+                  {collectionFilter.targetId === null || collectionFilter.targetName === null ? (
                     <p className="field__hint">
                       Select a collection in the sidebar to file this paper.
                     </p>
@@ -1241,13 +1269,13 @@ export default function Library() {
                         onClick={() => handleToggleMembership(selected.id)}
                       >
                         {selectedInCollection
-                          ? `Remove from ${collectionFilter.collectionName}`
-                          : `Add to ${collectionFilter.collectionName}`}
+                          ? `Remove from ${collectionFilter.targetName}`
+                          : `Add to ${collectionFilter.targetName}`}
                       </button>
                       <span className="field__hint" style={{ margin: 0, alignSelf: 'center' }}>
                         {selectedInCollection
-                          ? `In ${collectionFilter.collectionName}.`
-                          : `Not in ${collectionFilter.collectionName}.`}
+                          ? `In ${collectionFilter.targetName}.`
+                          : `Not in ${collectionFilter.targetName}.`}
                       </span>
                     </div>
                   )}

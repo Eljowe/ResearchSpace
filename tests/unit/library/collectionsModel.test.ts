@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCollectionTree,
   collectSubtreeIds,
+  collectionFilterFor,
   filterByMembership,
   isDescendant,
   membersOfSubtree,
@@ -181,6 +182,78 @@ describe('uniqueMemberCount', () => {
 
     expect(uniqueMemberCount(members)).toBe(3);
     expect(uniqueMemberCount(new Map())).toBe(0);
+  });
+});
+
+describe('collectionFilterFor', () => {
+  const members = new Map<string, readonly string[]>([
+    ['root', ['paper-1']],
+    ['reading', ['paper-1', 'paper-2']],
+    ['week-1', ['paper-2', 'paper-3']],
+  ]);
+
+  function sorted(set: ReadonlySet<string> | null): string[] {
+    return set === null ? [] : [...set].sort();
+  }
+
+  it('shows All papers while keeping the last target and its own members', () => {
+    const filter = collectionFilterFor({
+      selectedId: null,
+      targetId: 'reading',
+      collections: TREE,
+      members,
+    });
+
+    expect(filter.collectionId).toBeNull();
+    expect(filter.sourceIds).toBeNull();
+    expect(filter.collectionName).toBeNull();
+    expect(filter.targetId).toBe('reading');
+    expect(filter.targetName).toBe('Reading');
+    // The target's own members, not its subtree: root is not included.
+    expect(sorted(filter.memberIds)).toEqual(['paper-1', 'paper-2']);
+  });
+
+  it('filters to the selected subtree while filing into a different target', () => {
+    const filter = collectionFilterFor({
+      selectedId: 'reading',
+      targetId: 'root',
+      collections: TREE,
+      members,
+    });
+
+    expect(filter.collectionId).toBe('reading');
+    expect(filter.collectionName).toBe('Reading');
+    expect(sorted(filter.sourceIds)).toEqual(['paper-1', 'paper-2', 'paper-3']);
+    expect(filter.targetId).toBe('root');
+    expect(filter.targetName).toBe('Root');
+    expect(sorted(filter.memberIds)).toEqual(['paper-1']);
+  });
+
+  it('drops a target that is no longer in the tree', () => {
+    const filter = collectionFilterFor({
+      selectedId: null,
+      targetId: 'gone',
+      collections: TREE,
+      members,
+    });
+
+    expect(filter.targetId).toBeNull();
+    expect(filter.targetName).toBeNull();
+    expect(filter.memberIds.size).toBe(0);
+  });
+
+  it('keeps a view name even when the id is not in the tree', () => {
+    const filter = collectionFilterFor({
+      selectedId: 'missing',
+      targetId: null,
+      collections: TREE,
+      members,
+    });
+
+    expect(filter.collectionId).toBe('missing');
+    expect(filter.collectionName).toBeNull();
+    expect(sorted(filter.sourceIds)).toEqual([]);
+    expect(filter.targetId).toBeNull();
   });
 });
 

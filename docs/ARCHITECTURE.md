@@ -4,7 +4,7 @@
 
 - Single-user, offline-first Windows desktop app. Files and SQLite are the source of truth.
 - The LLM is untrusted input. Every generated claim must be verified against extracted text before it is shown as grounded.
-- No server, no accounts, no sync in v1. The only network calls are metadata lookup (Crossref/arXiv) and the selected LLM provider.
+- No server, no accounts, no sync in v1. The only network calls are metadata lookup (Crossref/arXiv), the selected LLM provider, and the one-time local-setup downloads (the runtime from GitHub, the model from Ollama's registry), which carry no paper text.
 - v1 has exactly one PDF runtime: pdf.js in the renderer. A Python/Docling worker is a later implementation of the same `ingest` interface, not a parallel path.
 - Target library: 30-300 papers (hard warning above 2,000). Target PDF: 1-100 MB, up to 1,000 pages.
 
@@ -19,7 +19,7 @@
 
 Two runtimes already exist in Tauri (Rust shell + JS renderer); adding Python would add a third packaging and IPC surface for a capability pdf.js mostly provides. The `ingest` interface keeps that door open cheaply.
 
-The local Ollama transport is the one LLM path that runs in the Rust process rather than the renderer, over a fixed loopback endpoint (section 8).
+The local Ollama transport is the one LLM path that runs in the Rust process rather than the renderer, over a loopback endpoint the shell resolves; the shell can also own a private `ollama.exe` server that it downloaded itself (section 8).
 
 The renderer can be reloaded; a job in progress is leased and resumes or is retried. No long-lived state lives only in JS memory.
 
@@ -50,7 +50,7 @@ The renderer can be reloaded; a job in progress is leased and resumes or is retr
 
 Dependency rule: `lib` imports only `lib`; `services` imports `lib`; `features` imports `services`, `components`, `lib`; `components` imports `lib` and styles. `invoke` appears only in `src/services/ipc.ts` and `src/features/*/api.ts` wrappers. Rust modules never call Tauri commands; commands call modules.
 
-The local Ollama client is the one LLM I/O module in Rust: thin `commands/local_llm.rs` handlers validate the payload and call `src-tauri/src/local_llm/`, which owns the HTTP request, response parsing, and status mapping. Nothing else in Rust opens a model connection.
+The local model path is Rust I/O: thin `commands/local_runtime.rs` and `commands/local_llm.rs` handlers validate the payload, then `src-tauri/src/local_runtime/` owns the portable-runtime download, checksum verification, unpacking and the private server, while `src-tauri/src/local_llm/` owns the HTTP request, response parsing, and status mapping to the resolved loopback endpoint. Nothing else in Rust opens a model connection.
 
 Cross-boundary types are defined once: TS in `src/db/types.ts` and `src/services/contracts.ts`, mirrored by serde structs in Rust. Every command validates its payload with zod on the TS side and explicit checks on the Rust side; responses are parsed with zod too.
 
@@ -247,9 +247,9 @@ Output schema (zod, in `src/lib/brief/schema.ts`):
 
 Validation failures: one retry with the zod error appended ("Your previous output failed validation: ..."), then job failure with `E_LLM_SCHEMA` and a "Try again" action. Claims with zero quotes are dropped before validation passes? No: validation rejects them; the retry instructs the model to add quotes or drop the claim. Dropped claims are logged in the brief's `warnings`.
 
-Caching: brief JSON stored at `sources/<id>/brief.json` and indexed in `briefs`; key `(contentHash, promptVersion, model)`. `contentHash = sha256(normText + "\u0000" + sectionRanges.join(","))` so a re-extraction invalidates. Token and cost accounting stored per brief; the library can total cost.
+Caching: brief JSON stored at `sources/<id>/brief.json` and indexed in `briefs`; key `(contentHash, promptVersion, model)`. `contentHash = sha256(normText + "\u0000" + sectionRanges.join(","))` so a re-extraction invalidates. Token usage is stored per brief; the cost estimate is derived at display time (section 10).
 
-**Local provider.** Ollama is chosen explicitly in Settings and is keyless. Prompt assembly, zod validation, the single retry, anchoring, caching and the `E_LLM_*` codes are identical to every other provider; only the transport differs. `LlmProvider` carries an optional `promptBudget`, and the local adapter sets it to 2000 characters per section and 2500 output tokens so one brief fits the model's 8k context; hosted providers keep the 12000-character section budget and the pipeline's output budget. Each attempt is one `POST /api/chat` to `http://127.0.0.1:11434` with `stream: false`, `format: "json"`, `think: false`, `temperature: 0`, `seed: 42`, `keep_alive: "5m"`, `num_ctx: 8192` and `num_predict` set to the budget, under a 600 s timeout. There is no token streaming: the pane shows a loading state until a validated brief is ready. No automatic fallback exists; a missing hosted key stays an actionable "add a key" state rather than a silent switch to Local.
+**Local provider.** Ollama is chosen explicitly in Settings and is keyless. Prompt assembly, zod validation, the single retry, anchoring, caching and the `E_LLM_*` codes are identical to every other provider; only the transport differs. `LlmProvider` carries an optional `promptBudget`, and the local adapter sets it to 2000 characters per section and 2500 output tokens so one brief fits the model's 8k context; hosted providers keep the 12000-character section budget and the pipeline's output budget. The shell resolves the endpoint: an Ollama already answering on `127.0.0.1:11434` is used as-is, otherwise the app starts its downloaded `ollama.exe serve` on a private loopback port (`11435`-`11445`, or an OS-assigned one) with `current_dir` at the executable, `OLLAMA_HOST=127.0.0.1:<port>`, `OLLAMA_MODELS=<local data>/models`, `OLLAMA_NO_CLOUD=1`, `OLLAMA_CONTEXT_LENGTH=8192`, `OLLAMA_KEEP_ALIVE=5m`, `OLLAMA_MAX_LOADED_MODELS=1` and `OLLAMA_NUM_PARALLEL=1`, no console window, discarded output, and the child killed on app exit. The selected model is pulled separately with `POST /api/pull`, which streams NDJSON progress. Each attempt is one `POST /api/chat` to the resolved endpoint with `stream: false`, `format: "json"`, `think: false`, `temperature: 0`, `seed: 42`, `keep_alive: "5m"`, `num_ctx: 8192` and `num_predict` set to the budget, under a 600 s timeout. There is no token streaming: the pane shows a loading state until a validated brief is ready. No automatic fallback exists; a missing hosted key stays an actionable "add a key" state rather than a silent switch to Local.
 
 ## 9. Job queue
 
@@ -287,7 +287,9 @@ WHERE id = (
 | `contentHash` | normalised text + section ranges | Brief cache, anchor validity |
 | `promptVersion` | `brief@N` | Cache key |
 
-Cache invalidation is explicit and visible: changing the model or prompt version produces a new brief row; the old one is retained for cost history until purged.
+Cache invalidation is explicit and visible: changing the model or prompt version produces a new brief row; the old one is retained for comparison until purged.
+
+**Cost estimate.** Brief cost is derived at display time from the stored token usage, summed over every attempt including failed ones, and a list-price table keyed by model (as of 2026-11-22). It is not persisted: `briefs.cost_usd` stays reserved for a later persisted-totals feature, and nothing in the UI claims a running or monthly total. A later price-table change re-prices old briefs on display.
 
 ## 11. Error taxonomy
 
@@ -318,6 +320,8 @@ Each error has `{ code, message, details?, retryable }`. The command layer imple
 
 **Local provider outcomes.** The Rust transport reports expected local states as structured outcomes rather than errors: `notRunning`, `modelMissing`, `timeout`, and `upstream`. The renderer maps `notRunning`, `modelMissing`, and an unusable answer (`upstream`) to `E_LLM_UPSTREAM`, and the 600 s stop to `E_LLM_TIMEOUT`. The `modelMissing` message carries the command to run, `ollama pull <model>`, so the error is actionable without opening external docs.
 
+**Local setup failures.** Runtime download, checksum, unpack, service start and model pull failures are command errors with fixed user-facing sentences (`E_INTERNAL` for a failed operation, `E_VALIDATION` for a rejected argument), distinct from the `E_LLM_*` taxonomy that covers generation; they carry no URL, response body, or prompt text.
+
 ## 12. Disk layout
 
 ```
@@ -343,6 +347,15 @@ Each error has `{ code, message, details?, retryable }`. The command layer imple
     crossref\<doi-hash>.json
 ```
 
+```
+%LOCALAPPDATA%\researchSpace\       (Tauri appLocalDataDir)
+  runtime\ollama\installed.json     version marker; executable path relative to runtime\ollama
+  runtime\ollama\<version>\         unpacked portable ollama.exe and its libraries
+  models\                           model blobs pulled for the managed server
+```
+
+The runtime and model blobs live under the app local data directory, not in SQLite: the database and its backups never include them, and uninstalling the app leaves them in place unless the user removes that directory. An external Ollama keeps its models in that install's own store.
+
 Paths are always derived from ids, never from user filenames. Deletion is soft in SQLite (`deleted_at`) and a `maintenance.purge` job removes files and rows after 30 days.
 
 **Backup deviation (M6-03).** A backup is a plain directory (`researchspace.db` + `sources/` + `backup.json`), not a zip: no archive dependency was permitted for this build. Create checkpoints the WAL and builds into a staging folder before renaming it into place, so a failure leaves no half-written backup. Restore validates the archive before touching live data, stages a copy, closes the database (Windows will not rename an open file), moves the live files into a kept `pre-restore-*` safety folder, installs the staged files, reopens with forward migrations, and rolls back on failure.
@@ -365,7 +378,7 @@ Paths are always derived from ids, never from user filenames. Deletion is soft i
 
 - **Keys.** Stored in the OS keychain via the `keyring` crate (Windows Credential Manager), behind a `KeyStore` trait so a portable encrypted vault (tauri-plugin-stronghold) can replace it later. Stronghold requires an app password and adds unlock friction; keyring is chosen for v1. Trade-off: same-user malware can read the secret, as with any app using Credential Manager; the vault is not in the DB or settings.
 - **Network allowlist.** CSP `connect-src` only provider endpoints plus `api.crossref.org` and `export.arxiv.org`. No telemetry, no analytics, no crash upload.
-- **Local model.** The local provider talks only to a fixed loopback endpoint, `http://127.0.0.1:11434`, with redirects disabled, so it cannot be turned into a proxy for arbitrary network access. It has no API key and no keychain account. Even its error states carry a code and a user-facing message only: never the prompt text or the response body.
+- **Local model.** The runtime and model are downloaded in the Rust shell, outside the webview CSP allowlist: the runtime from the pinned official release, accepted only at its exact byte count and SHA-256; the model through the loopback pull, whose blobs Ollama verifies by digest. Only the runtime download follows redirects (GitHub serves assets from `objects.githubusercontent.com`); the loopback API client never does. Unpacking rejects absolute entries, `..` and drive prefixes and skips symlinks, so it cannot escape its directory. The provider talks only to a resolved loopback endpoint (`127.0.0.1:11434` for an external server, else the app's private port), and the managed service binds `127.0.0.1` with `OLLAMA_NO_CLOUD=1`, so it accepts no network peers and reports to no cloud. It has no API key and no keychain account. Setup and request errors carry a fixed sentence, never a URL, response body, or prompt text, and neither setup download carries paper text.
 - **Data flow statement.** Settings and the first brief show: "Papers stay on this machine. To generate a brief, the text of the selected sections (~N tokens) is sent to <provider>." With Mock or Local (Ollama) the statement instead says the model runs on this machine and nothing is sent. A per-paper indicator records provider, model, and token count for the last call.
 - **PDF handling.** Validate magic bytes, cap size, resolve all paths under the app data dir, reject traversal and symlink escapes, never execute PDF JavaScript (`isEvalSupported: false`), never open embedded attachments.
 - **Untrusted LLM output.** Zod validation, quote length cap, rendered as text/Markdown with raw HTML disabled (`react-markdown` + `skipHtml`), URLs in output are not auto-linked.

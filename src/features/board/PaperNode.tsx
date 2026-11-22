@@ -33,9 +33,22 @@ export function PaperNode({ data }: NodeProps<BoardFlowNode>) {
             Unavailable
           </span>
         )}
-        <span className="board-node__hint" aria-hidden="true">
-          Enter to read
-        </span>
+        <button
+          type="button"
+          className="board-node__open nodrag nopan"
+          aria-label={`Open ${title}`}
+          title={placeholder ? 'This paper is no longer in the library.' : undefined}
+          disabled={placeholder}
+          onClick={(event) => {
+            event.stopPropagation();
+            actions.open(node);
+          }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+          }}
+        >
+          Open
+        </button>
       </span>
     </NodeCard>
   );

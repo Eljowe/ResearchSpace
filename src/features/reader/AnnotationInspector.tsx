@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AnnotationColor, AnnotationRecord } from '../../services/contracts';
 import {
   ANNOTATION_COLORS,
@@ -11,6 +11,8 @@ import {
 
 export interface AnnotationInspectorProps {
   annotations: readonly AnnotationRecord[];
+  /** True when a document is on the page, so the empty copy can offer selection. */
+  hasDocument: boolean;
   selectedId: string | null;
   filterColor: AnnotationColor | 'all';
   loading?: boolean;
@@ -35,6 +37,7 @@ const FILTERS: readonly (AnnotationColor | 'all')[] = ['all', 'yellow', 'green',
  */
 export function AnnotationInspector({
   annotations,
+  hasDocument,
   selectedId,
   filterColor,
   loading = false,
@@ -47,10 +50,25 @@ export function AnnotationInspector({
 }: AnnotationInspectorProps) {
   const selected = annotations.find((annotation) => annotation.id === selectedId) ?? null;
   const [draft, setDraft] = useState('');
+  const listRef = useRef<HTMLDivElement>(null);
+  /** The id whose row was already brought into view. */
+  const scrolledTo = useRef<string | null>(null);
 
   useEffect(() => {
     setDraft(selected?.bodyMd ?? '');
   }, [selected?.id, selected?.bodyMd]);
+
+  // A highlight clicked on the page selects here; the row has to be visible or
+  // the selection has nowhere to edit. Only a new id scrolls, so editing the
+  // body does not re-centre the rail on every keystroke.
+  useEffect(() => {
+    if (selectedId === null || selectedId === scrolledTo.current) return;
+    scrolledTo.current = selectedId;
+    const row = listRef.current?.querySelector<HTMLElement>(
+      `[data-annotation-row="${selectedId}"]`,
+    );
+    row?.scrollIntoView({ block: 'nearest' });
+  }, [selectedId]);
 
   const visible = filterByColor(annotations, filterColor).sort(compareAnnotations);
 
@@ -84,14 +102,19 @@ export function AnnotationInspector({
       <div
         role="group"
         aria-label="Filter annotations by colour"
-        style={{ display: 'flex', gap: 4 }}
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'auto repeat(4, minmax(0, 1fr))',
+          alignItems: 'center',
+          margin: '0 -10px',
+        }}
       >
         <button
           type="button"
           className="btn btn--ghost btn--sm"
           aria-pressed={filterColor === 'all'}
           onClick={() => onFilterColor('all')}
-          style={{ padding: '2px 8px', fontSize: 10.5 }}
+          style={{ justifySelf: 'start', padding: '2px 8px', fontSize: 10.5 }}
         >
           All
         </button>
@@ -107,15 +130,29 @@ export function AnnotationInspector({
               title={`${spec.label} annotations`}
               onClick={() => onFilterColor(color)}
               style={{
-                width: 20,
-                height: 20,
+                display: 'grid',
+                placeItems: 'center',
+                width: '100%',
+                height: 44,
                 padding: 0,
-                borderRadius: '50%',
-                border: `1px solid ${spec.outline}`,
-                background: spec.dot,
+                border: 0,
+                background: 'transparent',
                 opacity: filterColor === 'all' || filterColor === color ? 1 : 0.5,
               }}
-            />
+            >
+              {/* 28 px swatch inside a 44 px target: the dot stays small, the hit area clears 24 px. */}
+              <span
+                aria-hidden="true"
+                style={{
+                  display: 'block',
+                  width: 28,
+                  height: 28,
+                  borderRadius: '50%',
+                  border: `1px solid ${spec.outline}`,
+                  background: spec.dot,
+                }}
+              />
+            </button>
           );
         })}
       </div>
@@ -133,11 +170,13 @@ export function AnnotationInspector({
       ) : visible.length === 0 ? (
         <p className="reader-rail__empty">
           {annotations.length === 0
-            ? 'No annotations yet. Select text in the document to highlight it.'
+            ? hasDocument
+              ? 'No annotations yet. Select text in the document to highlight it.'
+              : 'Annotations appear once a document is open.'
             : 'No annotations in this colour.'}
         </p>
       ) : (
-        <div role="list" style={{ display: 'grid', gap: 4 }}>
+        <div ref={listRef} role="list" style={{ display: 'grid', gap: 4 }}>
           {visible.map((annotation) => {
             const spec = annotationColorSpec(annotation.color);
             const orphaned = isOrphanedAnnotation(annotation);
@@ -153,6 +192,7 @@ export function AnnotationInspector({
                 className={active ? 'section-item section-item--active' : 'section-item'}
                 aria-label={orphaned ? `${label}. Locate manually.` : label}
                 aria-current={active ? 'true' : undefined}
+                data-annotation-row={annotation.id}
                 onClick={() => (orphaned ? onLocateManually(annotation) : onSelect(annotation))}
                 style={{
                   alignItems: 'flex-start',

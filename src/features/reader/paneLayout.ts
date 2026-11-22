@@ -19,6 +19,43 @@ export interface ReaderPaneWidths {
 export const RAIL_WIDTH = { min: 180, max: 320, default: 220 } as const;
 export const BRIEF_WIDTH = { min: 280, max: 520, default: 340 } as const;
 
+/**
+ * Viewport width from which the brief and the notes margin may both stay open.
+ *
+ * With every pane at its widest (320 rail + 520 brief + 300 notes + two 5 px
+ * handles) the document still keeps 530 px from 1680 up, so it never falls
+ * under the 420 px measure it needs. At 1440 the same set would leave it about
+ * 290 px, which squeezes body text into broken words.
+ */
+export const AUXILIARY_PANE_BREAKPOINT = 1680;
+
+/** The two panes beside the document; the rail is always present. */
+export type AuxiliaryPane = 'brief' | 'notes';
+
+export interface ReaderAuxiliaryPanes {
+  brief: boolean;
+  notes: boolean;
+}
+
+/**
+ * The auxiliary panes to keep open at a given viewport width.
+ *
+ * Below the breakpoint only one is open: the one the user just opened
+ * (`justOpened`), or, when the width changed with neither opened just now, the
+ * notes margin, because the document and its notes are the reading surface and
+ * the brief is secondary. The persisted widths, the toggles and the resize
+ * handles are untouched; this only decides visibility.
+ */
+export function fitAuxiliaryPanes(
+  panes: ReaderAuxiliaryPanes,
+  viewportWidth: number,
+  justOpened: AuxiliaryPane | null,
+): ReaderAuxiliaryPanes {
+  if (!panes.brief || !panes.notes) return panes;
+  if (!Number.isFinite(viewportWidth) || viewportWidth >= AUXILIARY_PANE_BREAKPOINT) return panes;
+  return justOpened === 'brief' ? { brief: true, notes: false } : { brief: false, notes: true };
+}
+
 export const DEFAULT_PANE_WIDTHS: ReaderPaneWidths = {
   rail: RAIL_WIDTH.default,
   brief: BRIEF_WIDTH.default,

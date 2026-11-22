@@ -58,6 +58,46 @@
 }
 
 /*
+ * The visible mouse path into a paper or note: a quiet text control on the
+ * foot line, not a second card. It is always visible at rest, keeps a 24px
+ * hit area, and puts the accent only in the hover underline.
+ */
+.board-node__open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.board-node__open:hover:not(:disabled) {
+  color: var(--fg);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.board-node__open:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+.board-node__open:disabled {
+  color: var(--muted-2);
+  cursor: not-allowed;
+}
+
+/*
  * One-line text must not set the card's min-content width. Without this the
  * nowrap title widened the card past its node frame and the foot painted over
  * the canvas beside it (gate 73).
@@ -219,4 +259,85 @@
 .board-add__clear:focus-visible {
   outline: 2px solid var(--accent-strong);
   outline-offset: 2px;
+}
+
+/* --------------------------------------------------------- node removal */
+
+/*
+ * Removing a card is a deliberate two-step. The × is always visible at rest
+ * (muted, never opacity 0) so the control is not a hidden hover target, and
+ * its 24px face carries a 44px hit area through a pseudo-element.
+ */
+.board-node__remove {
+  top: -10px;
+  right: -10px;
+  width: 24px;
+  height: 24px;
+  font-size: 16px;
+  opacity: 1;
+}
+
+.board-node__remove::before {
+  content: '';
+  position: absolute;
+  inset: -10px;
+}
+
+/* The inline confirmation takes the footer's place, so the card keeps its size. */
+.board-node__card--confirming .board-node__foot,
+.board-node__card--confirming .board-node__hint,
+.board-node__card--confirming .board-node__open {
+  display: none;
+}
+
+.board-node__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.board-node__confirm-copy {
+  margin: 0;
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.board-node__confirm-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.board-node__confirm-remove,
+.board-node__confirm-cancel {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.board-node__confirm-remove {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.board-node__confirm-remove:hover {
+  background: color-mix(in oklab, var(--danger) 12%, var(--panel));
+}
+
+.board-node__confirm-cancel:hover {
+  background: var(--panel-2);
+}
+
+.board-node__confirm-remove:focus-visible,
+.board-node__confirm-cancel:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
 }

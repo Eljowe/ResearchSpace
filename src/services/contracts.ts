@@ -1597,6 +1597,197 @@ export const llmKeyGetResultSchema = z.object({
 
 export type LlmKeyGetResult = z.infer<typeof llmKeyGetResultSchema>;
 
+/**
+ * Local (Ollama) generation contracts; mirror `LocalLlmStatus`, `LocalLlmInput`
+ * and `LocalLlmOutcome` in `src-tauri/src/local_llm/mod.rs`.
+ *
+ * The renderer never talks to Ollama itself: `local_llm_complete` hands the
+ * assembled prompt to the Rust side, which owns the loopback HTTP call.
+ * `local_llm_status` always succeeds, with `running: false` when Ollama is down,
+ * so Settings can show a plain state instead of an error.
+ */
+
+/** Longest accepted system prompt; mirrors `MAX_SYSTEM_CHARS` in Rust. */
+export const LOCAL_LLM_SYSTEM_MAX_LENGTH = 32_000;
+
+/** Longest accepted user prompt; mirrors `MAX_USER_CHARS` in Rust. */
+export const LOCAL_LLM_USER_MAX_LENGTH = 400_000;
+
+/** Bounds of the output and context budgets; mirror the Rust constants. */
+export const LOCAL_LLM_MAX_OUTPUT_TOKENS = 32_768;
+export const LOCAL_LLM_MIN_NUM_CTX = 2_048;
+export const LOCAL_LLM_MAX_NUM_CTX = 32_768;
+
+/**
+ * Why the local server could not serve the request. `unsupported` is the
+ * browser-mode fixture only: Rust never returns it.
+ */
+export const LOCAL_LLM_UNAVAILABLE_REASONS = ['notRunning', 'modelMissing', 'unsupported'] as const;
+
+export const LOCAL_LLM_FAILED_REASONS = ['timeout', 'upstream'] as const;
+
+export const LOCAL_LLM_FINISH_REASONS = ['stop', 'length', 'other'] as const;
+
+export const localLlmStatusResultSchema = z.object({
+  /** True when `/api/tags` answered, even if it listed no models. */
+  running: z.boolean(),
+  models: z.array(z.string().min(1).max(LLM_MODEL_MAX_LENGTH)),
+  endpoint: z.string().min(1).max(LLM_BASE_URL_MAX_LENGTH),
+});
+
+export type LocalLlmStatus = z.infer<typeof localLlmStatusResultSchema>;
+
+/** One `local_llm_complete` request; the Rust side repeats every bound. */
+export const localLlmCompletePayloadSchema = z.object({
+  /**
+   * An Ollama tag such as `qwen3:4b`; mirrors `is_model_tag` in
+   * `src-tauri/src/local_llm/mod.rs` as well as the 200-character cap, so a bad
+   * setting fails here instead of reaching the command.
+   */
+  model: z
+    .string()
+    .trim()
+    .min(1)
+    .max(LLM_MODEL_MAX_LENGTH)
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/),
+  system: z.string().min(1).max(LOCAL_LLM_SYSTEM_MAX_LENGTH),
+  user: z.string().min(1).max(LOCAL_LLM_USER_MAX_LENGTH),
+  maxOutputTokens: z.number().int().min(1).max(LOCAL_LLM_MAX_OUTPUT_TOKENS),
+  temperature: z.number().finite().min(0).max(2),
+  numCtx: z.number().int().min(LOCAL_LLM_MIN_NUM_CTX).max(LOCAL_LLM_MAX_NUM_CTX),
+});
+
+export type LocalLlmCompletePayload = z.infer<typeof localLlmCompletePayloadSchema>;
+
+/** The `local_llm_complete` result, tagged by `status`. */
+export const localLlmOutcomeSchema = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('ok'),
+    text: z.string(),
+    usage: z.object({
+      inputTokens: z.number().int().min(0),
+      outputTokens: z.number().int().min(0),
+    }),
+    finishReason: z.enum(LOCAL_LLM_FINISH_REASONS),
+  }),
+  z.object({
+    status: z.literal('unavailable'),
+    reason: z.enum(LOCAL_LLM_UNAVAILABLE_REASONS),
+    message: z.string().min(1),
+    model: z.string().max(LLM_MODEL_MAX_LENGTH),
+  }),
+  z.object({
+    status: z.literal('failed'),
+    reason: z.enum(LOCAL_LLM_FAILED_REASONS),
+    message: z.string().min(1),
+  }),
+]);
+
+export type LocalLlmOutcome = z.infer<typeof localLlmOutcomeSchema>;
+
+/**
+ * Local runtime download contracts (TASKS M5); mirror `RuntimePhase` and
+ * `RuntimeState` in `src-tauri/src/local_runtime/mod.rs`.
+ *
+ * `local_runtime_install` starts a background worker and returns at once, so
+ * the caller polls `local_runtime_state`. `completed`/`total` are byte counts of
+ * the active phase and may be stale or zero once it settles. `message` is a
+ * user-facing sentence present only on `failed`; `version` is present on `ready`.
+ */
+
+/** Every phase the download worker reports. */
+export const LOCAL_RUNTIME_PHASES = [
+  'idle',
+  'downloading',
+  'extracting',
+  'ready',
+  'failed',
+  'cancelled',
+] as const;
+
+export const localRuntimePhaseSchema = z.enum(LOCAL_RUNTIME_PHASES);
+
+export type LocalRuntimePhase = z.infer<typeof localRuntimePhaseSchema>;
+
+/** Longest accepted failure message; Rust sentences stay well below this. */
+export const LOCAL_RUNTIME_MESSAGE_MAX_LENGTH = 500;
+
+/** Longest accepted runtime version, such as `0.40.17`. */
+export const LOCAL_RUNTIME_VERSION_MAX_LENGTH = 64;
+
+export const localRuntimeStateSchema = z.object({
+  phase: localRuntimePhaseSchema,
+  completed: z.number().int().min(0),
+  total: z.number().int().min(0),
+  message: z.string().min(1).max(LOCAL_RUNTIME_MESSAGE_MAX_LENGTH).optional(),
+  version: z.string().min(1).max(LOCAL_RUNTIME_VERSION_MAX_LENGTH).optional(),
+});
+
+export type LocalRuntimeState = z.infer<typeof localRuntimeStateSchema>;
+
+/**
+ * Local service contracts; mirror `LocalServiceStatus` and `LocalModelState` in
+ * the Rust local-runtime commands.
+ *
+ * `mode` says where the server comes from: an Ollama the user installed
+ * (`external`), the portable runtime this app manages (`managed`), or neither
+ * (`notInstalled`). `endpoint` is empty only when nothing is installed.
+ * `version` is present only for a managed runtime.
+ *
+ * A model pull is asynchronous: `local_model_pull` starts a worker and returns
+ * the state at that moment, and the caller polls `local_model_state`. `model`
+ * may be empty while idle; `message` is present only on `failed`, and
+ * `completed`/`total` are byte counts.
+ */
+
+export const LOCAL_SERVICE_MODES = ['external', 'managed', 'notInstalled'] as const;
+
+export const localServiceModeSchema = z.enum(LOCAL_SERVICE_MODES);
+
+export type LocalServiceMode = z.infer<typeof localServiceModeSchema>;
+
+export const localServiceStatusSchema = z.object({
+  mode: localServiceModeSchema,
+  /** Loopback base URL; empty only when no runtime is installed. */
+  endpoint: z.string().max(300),
+  running: z.boolean(),
+  models: z.array(z.string().min(1).max(LLM_MODEL_MAX_LENGTH)),
+  /** Present only for a managed runtime, such as `0.40.17`. */
+  version: z.string().min(1).max(64).optional(),
+});
+
+export type LocalServiceStatus = z.infer<typeof localServiceStatusSchema>;
+
+export const LOCAL_MODEL_PHASES = ['idle', 'pulling', 'ready', 'failed', 'cancelled'] as const;
+
+export const localModelPhaseSchema = z.enum(LOCAL_MODEL_PHASES);
+
+export type LocalModelPhase = z.infer<typeof localModelPhaseSchema>;
+
+export const localModelStateSchema = z.object({
+  phase: localModelPhaseSchema,
+  /** The tagged model being pulled; empty while idle. */
+  model: z.string().max(LLM_MODEL_MAX_LENGTH),
+  completed: z.number().int().min(0),
+  total: z.number().int().min(0),
+  /** Present only on `failed`. */
+  message: z.string().min(1).max(LOCAL_RUNTIME_MESSAGE_MAX_LENGTH).optional(),
+});
+
+export type LocalModelState = z.infer<typeof localModelStateSchema>;
+
+/** `local_model_pull` payload; the tag rules match every other local LLM call. */
+export const localModelPullPayloadSchema = z.object({
+  model: z
+    .string()
+    .trim()
+    .min(1)
+    .max(LLM_MODEL_MAX_LENGTH)
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/),
+});
+
+export type LocalModelPullPayload = z.infer<typeof localModelPullPayloadSchema>;
+
 /** Result schemas keyed by command name. Every registered command needs one. */
 export const commandResultSchemas = {
   app_info: appInfoSchema,
@@ -1666,6 +1857,17 @@ export const commandResultSchemas = {
   llm_key_delete: llmKeyStatusSchema,
   llm_settings_get: llmSettingsSchema,
   llm_settings_set: llmSettingsSchema,
+  local_llm_status: localLlmStatusResultSchema,
+  local_llm_complete: localLlmOutcomeSchema,
+  local_runtime_state: localRuntimeStateSchema,
+  local_runtime_install: localRuntimeStateSchema,
+  local_runtime_cancel: localRuntimeStateSchema,
+  local_service_start: localServiceStatusSchema,
+  local_service_status: localServiceStatusSchema,
+  local_service_stop: localServiceStatusSchema,
+  local_model_state: localModelStateSchema,
+  local_model_pull: localModelStateSchema,
+  local_model_cancel: localModelStateSchema,
 } satisfies Record<string, z.ZodType>;
 
 /**

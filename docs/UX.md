@@ -134,6 +134,7 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 - Header: coverage badge, model used (small), regenerate menu (whole paper / this section).
 - Header model chip reads "Local, <model>" when the brief came from Local (Ollama); hosted briefs keep their provider and model label.
 - Local privacy: under the chip, one line says "Runs on this machine via Ollama; no text leaves this computer." The first-generation acknowledgement is not required for Mock or Local.
+- Meta line under the header: tokens, attempts, and an estimated cost for this brief, not a running total. It reads `~$0.018` for a listed hosted model, `free (local)` for Mock and Local (Ollama), `included in subscription` for OpenCode Go, and `price not listed` for a model without one. Hovering the estimate gives its basis: the stored usage times the model's list price per 1M input/output tokens.
 - TL;DR in 2-3 lines; section summaries grouped by section; claims under each summary as a vertical list.
 - Claim row: kind glyph (text label, not colour alone: `METHOD`, `RESULT`, `CLAIM`, `LIMIT`), claim text, quote count. Claims with unresolved quotes render with a dashed left border and "quote not found" label.
 - Terms and open questions collapse at the bottom.
@@ -280,11 +281,11 @@ Tabs: Providers, Models, Reading, Storage, Appearance, Privacy, About.
 +--------------------------------------------------------------------------+
 ```
 
-Providers tab per provider: key status ("Stored in Windows Credential Manager"), model list with context and price, "Test connection", default model. Missing key shows an inline field with "Save to keychain"; the key is never displayed after save, only "Replace".
+Providers tab per provider: key status ("Stored in Windows Credential Manager"), model list with context and price, "Test connection", default model. Missing key shows an inline field with "Save to keychain"; the key is never displayed after save, only "Replace". Under the model field, a billing line states the same basis as the brief: the list price per 1M input/output tokens for a listed hosted model, the subscription line for OpenCode Go, the local line for Mock and Local (Ollama), or "No list price is known for this model."
 
-**Local (Ollama).** A card, not a key form: Local shows no key fields and no "Save to keychain". It has a model field (default `qwen3:4b`, with `qwen3:8b`, `gemma3:4b` and `llama3.2:3b` offered as hints), a "Check connection" button, and the list of models Ollama reports installed. The check has three visible states: running (the endpoint answered, list shown), not running ("Ollama is not running. Start Ollama, then check again."), and model missing ("<model> is not installed. Run `ollama pull <model>` in a terminal, then check again."). A 4B model needs roughly 4-5 GB of RAM, and the first generation waits while the model loads into memory.
+**Local (Ollama).** A card, not a key form: Local shows no key fields and no "Save to keychain". It has a model field (default `qwen3:4b`, with `qwen3:8b`, `gemma3:4b` and `llama3.2:3b` offered as hints) and one "Set up local model" action. Before the click the card discloses the first-use downloads (about 1.6 GB runtime plus about 2.5 GB model, and about 7 GB free during setup) and says the runtime is not bundled with the installer. Setup runs through visible stages: runtime download with byte progress and Cancel, automatic private server start, model pull with progress and Cancel, then Ready with the endpoint, who serves it (your installed Ollama or the app's private one) and the installed models. An Ollama already running on `127.0.0.1:11434` is used as-is, without the runtime download or a server start, and the model pulls into that install's store. A failed step shows one plain sentence and "Try again"; browser mode says local models need the desktop app. A 4B model needs roughly 4-5 GB of RAM, and the first generation waits while the model loads into memory.
 
-Privacy tab states, in plain text: "Papers stay on this machine. Briefs send the text of selected sections to the provider you choose; Local (Ollama) keeps the call on this machine. Metadata lookups send DOIs/titles to Crossref and arXiv. No telemetry." Storage shows data dir, size, backup, restore, purge deleted.
+Privacy tab states, in plain text: "Papers stay on this machine. Briefs send the text of selected sections to the provider you choose; Local (Ollama) keeps the call on this machine. Metadata lookups send DOIs/titles to Crossref and arXiv. No telemetry." First-time local setup downloads the Ollama runtime from GitHub and the selected model from Ollama's registry; neither carries paper text, and afterwards the model runs on this machine. Storage shows data dir, size, backup, restore, purge deleted.
 
 ### 12.1 Splash screen
 
@@ -352,8 +353,10 @@ Single-letter shortcuts are ignored while an input, textarea, or contenteditable
 | Notes | "Write your first note" + create | Autosave indicator | "Could not save" with retry and local draft copy |
 | Board | Drop papers here / add from library | Imported nodes fade in | Layout load failure: "Start with an empty board" |
 | Export | Nothing selected: disabled with reason | Progress per format | Per-item errors listed; successful files still written |
-| Local model, not running | Model field and pull hint visible | "Checking Ollama..." | "Ollama is not running" with "Check connection" and a start-Ollama hint |
-| Local model, model missing | Installed-model list shown, or empty | "Checking Ollama..." | "Model <model> is not installed" with `ollama pull <model>` and "Check connection" |
+| Local runtime download | Sizes disclosed, "Set up local model" | "Downloading the runtime", byte progress, Cancel | Fixed sentence for network, checksum or disk failure, "Try again" |
+| Local server start | — | "Starting the local server" while it warms up | Fixed sentence, "Try again"; may name a port conflict |
+| Local model pull | "Download <model>" | "Downloading <model>", byte progress, Cancel | Fixed sentence, "Try again"; a cancelled pull restarts from the same action |
+| Local model, ready or external | "Ready" line with endpoint, who serves it (your installed Ollama or the app's private one), installed models, "Check again" | — | — |
 
 ## 17. Design tokens
 

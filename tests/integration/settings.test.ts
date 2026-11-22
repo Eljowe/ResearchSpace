@@ -279,17 +279,20 @@ describe('provider registry resolution', () => {
     expect(new URL(urls[0] ?? '').pathname).toBe('/v1/chat/completions');
   });
 
-  it('resolves ollama to a placeholder that fails with a typed E_LLM_AUTH', async () => {
+  it('resolves ollama to a real keyless provider backed by the local command', async () => {
     const provider = activeProvider({ provider: 'ollama' });
 
     expect(provider.id).toBe('ollama');
-    await expect(provider.complete(completionRequest)).rejects.toBeInstanceOf(LlmProviderError);
-    await expect(provider.complete(completionRequest)).rejects.toMatchObject({
-      code: 'E_LLM_AUTH',
-      message: expect.stringContaining('not implemented yet'),
-    });
-    await expect(provider.chat({ messages: [] })).rejects.toMatchObject({
-      code: 'E_LLM_AUTH',
+    expect(provider.label).toBe('Local (Ollama)');
+    expect(provider.promptBudget).toEqual({ sectionCharBudget: 2000, maxOutputTokens: 2500 });
+
+    // Browser mode: the `local_llm_complete` fixture reports `unsupported`, so
+    // the failure names the desktop app rather than a key.
+    const promise = provider.complete(completionRequest);
+    await expect(promise).rejects.toBeInstanceOf(LlmProviderError);
+    await expect(promise).rejects.toMatchObject({
+      code: 'E_LLM_UPSTREAM',
+      message: expect.stringContaining('desktop app'),
     });
   });
 
@@ -419,17 +422,20 @@ describe('browser-mode key map', () => {
   });
 
   it('keeps a key per provider', async () => {
-    await saveKey('anthropic', 'key-anthropic-aaaa');
-    await saveKey('openai', 'key-openai-bbbb');
+    await saveKey('anthropic', 'key-anthropic-aaaaaaaa');
+    await saveKey('openai', 'key-openai-bbbbbbbbb');
 
     expect((await getKeyStatus('anthropic')).lastFour).toBe('aaaa');
     expect((await getKeyStatus('openai')).lastFour).toBe('bbbb');
     expect((await getKeyStatus('google')).present).toBe(false);
   });
 
-  it('rejects the mock provider and an empty key', async () => {
+  it('rejects the mock provider and an empty or malformed key', async () => {
     await expect(saveKey('mock', 'sk-test')).rejects.toBeInstanceOf(IpcError);
     await expect(saveKey('mock', 'sk-test')).rejects.toMatchObject({ code: 'E_VALIDATION' });
     await expect(saveKey('anthropic', '')).rejects.toMatchObject({ code: 'E_VALIDATION' });
+    await expect(saveKey('anthropic', 'too-short')).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+    });
   });
 });

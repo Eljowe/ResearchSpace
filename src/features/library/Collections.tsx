@@ -20,21 +20,13 @@ import {
 import {
   buildCollectionTree,
   collectSubtreeIds,
-  membersOfSubtree,
+  collectionFilterFor,
   moveTargets,
+  type CollectionFilter,
   type CollectionTreeNode,
 } from './collectionsModel';
 
-/** What the panel asks the library to show. `sourceIds: null` means all papers. */
-export interface CollectionFilter {
-  collectionId: string | null;
-  /** Every paper in the selected collection and its children. */
-  sourceIds: ReadonlySet<string> | null;
-  /** The selected collection's own members, for row and inspector controls. */
-  memberIds: ReadonlySet<string>;
-  /** The selected collection's name, for labels; null is All papers. */
-  collectionName: string | null;
-}
+export type { CollectionFilter } from './collectionsModel';
 
 export interface CollectionsProps {
   /** Papers in the library, shown on the "All papers" root. */
@@ -43,6 +35,8 @@ export interface CollectionsProps {
   projectId?: string | null;
   /** Bumped after a membership write so counts and member ids reload. */
   refreshToken?: number;
+  /** Bumped by the library's "Add papers" action; shows All papers, keeps the target. */
+  showAllToken?: number;
   /** Called whenever the selection or its membership changes. */
   onFilterChange: (filter: CollectionFilter) => void;
 }
@@ -65,6 +59,7 @@ export default function Collections({
   totalSources,
   projectId = null,
   refreshToken = 0,
+  showAllToken = 0,
   onFilterChange,
 }: CollectionsProps) {
   const [collections, setCollections] = useState<CollectionRecord[]>([]);
@@ -137,25 +132,20 @@ export default function Collections({
   }, [refreshToken, refresh]);
 
   useEffect(() => {
-    const targetRecord = collections.find((record) => record.id === (selectedId ?? targetId));
-
-    if (selectedId === null) {
-      filterCallback.current({
-        collectionId: null,
-        sourceIds: null,
-        memberIds: new Set(targetRecord === undefined ? [] : (members.get(targetRecord.id) ?? [])),
-        collectionName: targetRecord?.name ?? null,
-      });
-      return;
-    }
-
-    filterCallback.current({
-      collectionId: selectedId,
-      sourceIds: membersOfSubtree(collectSubtreeIds(collections, selectedId), members),
-      memberIds: new Set(members.get(selectedId) ?? []),
-      collectionName: targetRecord?.name ?? null,
-    });
+    filterCallback.current(collectionFilterFor({ selectedId, targetId, collections, members }));
   }, [selectedId, targetId, collections, members]);
+
+  // The library's "Add papers" action returns to All papers without clearing the
+  // target, so a paper can be filed immediately from the full list.
+  const seenShowAllToken = useRef(showAllToken);
+  useEffect(() => {
+    if (seenShowAllToken.current === showAllToken) return;
+
+    seenShowAllToken.current = showAllToken;
+    setSelectedId(null);
+    setConfirmingId(null);
+    setNotice(null);
+  }, [showAllToken]);
 
   const tree = useMemo(() => buildCollectionTree(collections), [collections]);
   const selected = collections.find((record) => record.id === selectedId);

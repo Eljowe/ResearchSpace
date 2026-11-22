@@ -99,6 +99,12 @@ export interface GenerateGroundedBriefInput {
   repository?: Repository;
   /** Persistence/cache seam; defaults to the runtime store. */
   store?: BriefStore;
+  /**
+   * Skip the cache read and run the provider for the same
+   * `(contentHash, promptVersion, model)` key, replacing the stored row. Initial
+   * opens keep the cached path; a user-initiated Regenerate passes true.
+   */
+  force?: boolean;
   signal?: AbortSignal;
   onPhase?: (phase: BriefGenerationPhase) => void;
   now?: () => string;
@@ -337,12 +343,14 @@ async function runPipeline(
 
 /**
  * Generate and ground one brief. The cache key is checked before the provider
- * call; a hit returns the stored row and reports `cached: true`.
+ * call; a hit returns the stored row and reports `cached: true`. `force: true`
+ * bypasses that read so a user-initiated regenerate reaches the provider and
+ * replaces the row on the same key.
  */
 export async function generateGroundedBrief(
   input: GenerateGroundedBriefInput,
 ): Promise<GroundedBriefResult> {
-  return runPipeline(input, { useCache: true });
+  return runPipeline(input, { useCache: input.force !== true });
 }
 
 /**

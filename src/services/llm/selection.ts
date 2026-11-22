@@ -7,6 +7,8 @@
  * reader cannot show one provider in its chip and call another.
  *
  * - mock stays mock and needs no key;
+ * - a keyless provider (local models) resolves to the real `LlmProvider`
+ *   without reading a key;
  * - a network provider with a stored key resolves to the real `LlmProvider`;
  * - a network provider without a usable key resolves to `unavailable` carrying
  *   actionable copy. It is never silently replaced by the mock: that would hide
@@ -111,29 +113,31 @@ export async function resolveBriefProvider(input: {
 
   const model = resolvedModel(metadata.id, settings.model);
 
-  let apiKey: string;
-  try {
-    apiKey = await getKey(metadata.id);
-  } catch (error) {
-    const missing = error instanceof IpcError && error.code === 'E_NOT_FOUND';
-    return unavailable(
-      metadata.id,
-      metadata.label,
-      model,
-      missing ? 'E_LLM_AUTH' : 'E_LLM_PROVIDER',
-      missing ? MISSING_KEY_MESSAGE : messageOf(error),
-    );
-  }
+  let apiKey = '';
+  if (metadata.needsKey) {
+    try {
+      apiKey = await getKey(metadata.id);
+    } catch (error) {
+      const missing = error instanceof IpcError && error.code === 'E_NOT_FOUND';
+      return unavailable(
+        metadata.id,
+        metadata.label,
+        model,
+        missing ? 'E_LLM_AUTH' : 'E_LLM_PROVIDER',
+        missing ? MISSING_KEY_MESSAGE : messageOf(error),
+      );
+    }
 
-  if (apiKey.trim().length === 0) {
-    return unavailable(metadata.id, metadata.label, model, 'E_LLM_AUTH', MISSING_KEY_MESSAGE);
+    if (apiKey.trim().length === 0) {
+      return unavailable(metadata.id, metadata.label, model, 'E_LLM_AUTH', MISSING_KEY_MESSAGE);
+    }
   }
 
   try {
     const provider = activeProvider({
       provider: metadata.id,
       model,
-      apiKey,
+      ...(metadata.needsKey ? { apiKey } : {}),
       ...(settings.baseUrl === undefined ? {} : { baseUrl: settings.baseUrl }),
     });
     return { kind: 'provider', id: metadata.id, label: provider.label, model, provider };

@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import { PRICING_AS_OF, type CostEstimate } from '../../../src/lib/brief/pricing';
 import type { BriefGenerationPhase } from '../../../src/services/brief/generate';
 import { createMockProvider } from '../../../src/services/llm/mock';
 import type { BriefProviderResolution } from '../../../src/services/llm/selection';
 import { MISSING_KEY_MESSAGE } from '../../../src/services/llm/selection';
 import {
   briefProvenance,
+  briefSectionLabel,
+  costEstimateTitle,
   elapsedLabel,
+  formatCostEstimate,
+  formatCostUsd,
   generateDisabledReason,
   generationStatusLine,
   phaseIndex,
@@ -34,6 +39,11 @@ describe('generateDisabledReason', () => {
       expected: 'No top-level sections were detected, so there is nothing to summarise.',
     },
     {
+      label: 'refuses a locally picked PDF even when extraction and sections exist',
+      input: { hasPdf: true, hasExtraction: true, sectionCount: 3, detached: true },
+      expected: 'This PDF is not in your library. Import it before generating a brief.',
+    },
+    {
       label: 'allows generation when every prerequisite is met',
       input: { hasPdf: true, hasExtraction: true, sectionCount: 3 },
       expected: null,
@@ -51,6 +61,73 @@ describe('generateDisabledReason', () => {
     expect(generateDisabledReason({ hasPdf: true, hasExtraction: false, sectionCount: 0 })).toMatch(
       /^Text extraction failed/,
     );
+  });
+
+  it('puts the detached reason ahead of every other prerequisite', () => {
+    expect(
+      generateDisabledReason({
+        hasPdf: false,
+        hasExtraction: false,
+        sectionCount: 0,
+        detached: true,
+      }),
+    ).toMatch(/^This PDF is not in your library/);
+  });
+});
+
+describe('briefSectionLabel', () => {
+  const titles = { s1: '1 Introduction', s2: '  2 Method  ', s3: '   ' };
+
+  const cases: {
+    label: string;
+    sectionId: string;
+    titles: Readonly<Record<string, string>> | undefined;
+    index: number;
+    expected: string;
+  }[] = [
+    {
+      label: 'uses the detected heading text',
+      sectionId: 's1',
+      titles,
+      index: 0,
+      expected: '1 Introduction',
+    },
+    {
+      label: 'trims the detected heading text',
+      sectionId: 's2',
+      titles,
+      index: 1,
+      expected: '2 Method',
+    },
+    {
+      label: 'falls back to the section order when the title is blank',
+      sectionId: 's3',
+      titles,
+      index: 2,
+      expected: 'Section 3',
+    },
+    {
+      label: 'falls back to the section order when the id has no title',
+      sectionId: 's9',
+      titles,
+      index: 4,
+      expected: 'Section 5',
+    },
+    {
+      label: 'falls back to the section order without a title map',
+      sectionId: 's1',
+      titles: undefined,
+      index: 0,
+      expected: 'Section 1',
+    },
+  ];
+
+  it.each(cases)('$label', ({ sectionId, titles: map, index, expected }) => {
+    expect(briefSectionLabel(sectionId, map, index)).toBe(expected);
+  });
+
+  it('never shows the internal section id', () => {
+    expect(briefSectionLabel('s7', undefined, 6)).not.toBe('s7');
   });
 });
 
@@ -272,5 +349,107 @@ describe('briefProvenance', () => {
       model: 'mock',
       stale: true,
     });
+  });
+});
+
+describe('formatCostUsd', () => {
+  const cases: { label: string; usd: number; expected: string }[] = [
+    { label: 'shows zero as two decimals', usd: 0, expected: '$0.00' },
+    { label: 'clamps a negative amount', usd: -1, expected: '$0.00' },
+    { label: 'clamps a non-finite amount', usd: Number.NaN, expected: '$0.00' },
+    { label: 'clamps an infinite amount', usd: Number.POSITIVE_INFINITY, expected: '$0.00' },
+    { label: 'marks a sub-mill amount', usd: 0.0005, expected: '< $0.001' },
+    { label: 'keeps three decimals under a dollar', usd: 0.031, expected: '$0.031' },
+    { label: 'rounds under a dollar to three decimals', usd: 0.0184, expected: '$0.018' },
+    { label: 'shows a dollar amount to two decimals', usd: 1.2, expected: '$1.20' },
+    { label: 'groups thousands', usd: 1234.5, expected: '$1,234.50' },
+    { label: 'rounds a large amount to cents', usd: 1_234_567.891, expected: '$1,234,567.89' },
+  ];
+
+  it.each(cases)('$label', ({ usd, expected }) => {
+    expect(formatCostUsd(usd)).toBe(expected);
+  });
+});
+
+describe('formatCostEstimate', () => {
+  const known: CostEstimate = {
+    kind: 'known',
+    usd: 0.018,
+    inputUsd: 0.003,
+    outputUsd: 0.015,
+    price: { inputPerMillionUsd: 3, outputPerMillionUsd: 15 },
+  };
+
+  const cases: { label: string; estimate: CostEstimate; expected: string }[] = [
+    { label: 'prefixes a known estimate with a tilde', estimate: known, expected: '~$0.018' },
+    { label: 'calls a local run free', estimate: { kind: 'local' }, expected: 'free (local)' },
+    {
+      label: 'names the subscription',
+      estimate: { kind: 'subscription' },
+      expected: 'included in subscription',
+    },
+    {
+      label: 'says when no price is listed',
+      estimate: { kind: 'unknown' },
+      expected: 'price not listed',
+    },
+  ];
+
+  it.each(cases)('$label', ({ estimate, expected }) => {
+    expect(formatCostEstimate(estimate)).toBe(expected);
+  });
+
+  it('gives every kind distinct copy', () => {
+    const lines = cases.map((entry) => formatCostEstimate(entry.estimate));
+    expect(new Set(lines).size).toBe(cases.length);
+  });
+});
+
+describe('costEstimateTitle', () => {
+  const known: CostEstimate = {
+    kind: 'known',
+    usd: 0.018,
+    inputUsd: 0.003,
+    outputUsd: 0.015,
+    price: { inputPerMillionUsd: 3, outputPerMillionUsd: 15 },
+  };
+
+  it('names both list prices and the as-of date for a known estimate', () => {
+    const title = costEstimateTitle(known);
+
+    expect(title).toBe(
+      `Estimated list price: $3.00/M input, $15.00/M output (as of ${PRICING_AS_OF}). Actual billing may differ.`,
+    );
+    expect(title).toContain('$3.00');
+    expect(title).toContain('$15.00');
+    expect(title).toContain(PRICING_AS_OF);
+  });
+
+  it("uses the estimate's own price, not a hard-coded one", () => {
+    const title = costEstimateTitle({
+      kind: 'known',
+      usd: 0.01,
+      inputUsd: 0.005,
+      outputUsd: 0.005,
+      price: { inputPerMillionUsd: 0.8, outputPerMillionUsd: 4 },
+    });
+
+    expect(title).toContain('$0.80/M input, $4.00/M output');
+  });
+
+  it('explains a local run', () => {
+    expect(costEstimateTitle({ kind: 'local' })).toBe('Runs on this machine; no API charge.');
+  });
+
+  it('explains the subscription', () => {
+    expect(costEstimateTitle({ kind: 'subscription' })).toBe(
+      'Included in the OpenCode Go subscription; no per-token charge.',
+    );
+  });
+
+  it('explains a missing price', () => {
+    expect(costEstimateTitle({ kind: 'unknown' })).toBe(
+      'No list price is known for this model, so a cost cannot be estimated.',
+    );
   });
 });

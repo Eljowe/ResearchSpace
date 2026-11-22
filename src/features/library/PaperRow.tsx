@@ -108,43 +108,44 @@ export default function PaperRow({ row, selected, onSelect, collection = null }:
         >
           {row.title.length > 0 ? row.title : 'Untitled paper'}
         </Link>
-        <span className="source-kind">
-          {row.citeKey}
-          <span className="library-row__venue" title={row.container ?? 'Unknown venue'}>
-            {', '}
-            {row.container ?? 'Unknown venue'}
-          </span>
-        </span>
-        {collection === null ? null : (
-          <button
-            type="button"
-            className={collection.member ? 'chip chip--static chip--active' : 'chip chip--static'}
-            style={{
-              marginLeft: 6,
-              cursor: collection.busy ? 'progress' : 'pointer',
-            }}
-            aria-pressed={collection.member}
-            aria-label={
-              collection.member
-                ? `Remove ${row.title.length > 0 ? row.title : 'this paper'} from ${collection.name}`
-                : `Add ${row.title.length > 0 ? row.title : 'this paper'} to ${collection.name}`
-            }
-            title={
-              collection.member
-                ? `In ${collection.name}; click to remove`
-                : `Add to ${collection.name}`
-            }
-            disabled={collection.busy}
-            onClick={(event) => {
-              event.stopPropagation();
-              collection.onToggle(row.id);
-            }}
-          >
-            <span className="truncate" style={{ maxWidth: 160 }}>
-              {collection.member ? `In ${collection.name}` : `Add to ${collection.name}`}
+        <div className="library-row__secondary">
+          <span className="source-kind">
+            {row.citeKey}
+            <span className="library-row__venue" title={row.container ?? 'Unknown venue'}>
+              {', '}
+              {row.container ?? 'Unknown venue'}
             </span>
-          </button>
-        )}
+          </span>
+          {collection === null ? null : (
+            <button
+              type="button"
+              className={collection.member ? 'chip chip--static chip--active' : 'chip chip--static'}
+              style={{
+                cursor: collection.busy ? 'progress' : 'pointer',
+              }}
+              aria-pressed={collection.member}
+              aria-label={
+                collection.member
+                  ? `Remove ${row.title.length > 0 ? row.title : 'this paper'} from ${collection.name}`
+                  : `Add ${row.title.length > 0 ? row.title : 'this paper'} to ${collection.name}`
+              }
+              title={
+                collection.member
+                  ? `In ${collection.name}; click to remove`
+                  : `Add to ${collection.name}`
+              }
+              disabled={collection.busy}
+              onClick={(event) => {
+                event.stopPropagation();
+                collection.onToggle(row.id);
+              }}
+            >
+              <span className="truncate" style={{ maxWidth: 160 }}>
+                {collection.member ? `In ${collection.name}` : `Add to ${collection.name}`}
+              </span>
+            </button>
+          )}
+        </div>
       </td>
       <td className="library-table__cell--authors" style={{ paddingTop: 8, paddingBottom: 8 }}>
         <div className="source-authors truncate" title={row.authors}>
@@ -189,13 +190,14 @@ export default function PaperRow({ row, selected, onSelect, collection = null }:
           <button
             type="button"
             className="btn btn--sm"
+            aria-label="Edit metadata"
             aria-pressed={selected}
             onClick={(event) => {
               event.stopPropagation();
               onSelect(row.id);
             }}
           >
-            {selected ? 'Editing' : 'Edit metadata'}
+            {selected ? 'Editing' : 'Edit'}
           </button>
           <AddToProjectButton sourceId={row.id} label={`Add ${row.title} to a project`} compact />
         </div>

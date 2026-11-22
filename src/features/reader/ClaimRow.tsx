@@ -43,6 +43,7 @@ export function ClaimRow({ claim, number, anchors, active, onActivate }: ClaimRo
   }, [anchors, claim]);
 
   const grounding = claimGrounding(claim.quotes.length, anchors);
+  const primaryQuote = quoteMarks[0];
 
   return (
     <div className="claim-row" data-claim-row={claim.id}>
@@ -77,6 +78,9 @@ export function ClaimRow({ claim, number, anchors, active, onActivate }: ClaimRo
                 </sup>
               ))}
             </span>
+            {primaryQuote === undefined ? null : (
+              <span className="claim__quote">{primaryQuote.text}</span>
+            )}
           </span>
           <span className="claim__meta">
             <span className={`kind kind--${claim.kind}`}>{claim.kind}</span>

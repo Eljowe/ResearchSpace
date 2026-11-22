@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   ANNOTATION_COLORS,
+  CLICK_DRAG_THRESHOLD_PX,
   UNDO_WINDOW_MS,
+  annotationAccessibleLabel,
   annotationColorSpec,
   annotationCountsBySection,
   annotationSortKey,
   compareAnnotations,
   excerpt,
   filterByColor,
+  interactiveRects,
   isOrphanedAnnotation,
+  isPlainClick,
   undoWindow,
   type AnnotationSummary,
 } from '../../../src/features/reader/annotationModel';
@@ -165,6 +169,71 @@ describe('annotationCountsBySection', () => {
 
   it('returns no counts without sections', () => {
     expect(annotationCountsBySection([], [{ page: 1 }])).toEqual({});
+  });
+});
+
+describe('interactiveRects', () => {
+  it('keeps the first rect as the named target and lists the rest in order', () => {
+    const rects = ['line-1', 'line-2', 'line-3'];
+    const { first, others } = interactiveRects(rects);
+
+    expect(first).toBe('line-1');
+    expect(others).toEqual(['line-2', 'line-3']);
+  });
+
+  it('gives a single-rect annotation one target and no siblings', () => {
+    expect(interactiveRects(['only'])).toEqual({ first: 'only', others: [] });
+  });
+
+  it('has no target when an annotation has no rects on a page', () => {
+    expect(interactiveRects([])).toEqual({ first: null, others: [] });
+  });
+});
+
+describe('isPlainClick', () => {
+  it('accepts a press and release up to the drag threshold on both axes', () => {
+    const start = { x: 100, y: 200 };
+
+    expect(isPlainClick(start, start)).toBe(true);
+    expect(isPlainClick(start, { x: 100 + CLICK_DRAG_THRESHOLD_PX, y: 200 })).toBe(true);
+    expect(isPlainClick(start, { x: 100, y: 200 - CLICK_DRAG_THRESHOLD_PX })).toBe(true);
+  });
+
+  it('rejects a drag past the threshold on either axis', () => {
+    const start = { x: 100, y: 200 };
+
+    expect(isPlainClick(start, { x: 100 + CLICK_DRAG_THRESHOLD_PX + 1, y: 200 })).toBe(false);
+    expect(isPlainClick(start, { x: 100, y: 200 + CLICK_DRAG_THRESHOLD_PX + 1 })).toBe(false);
+    // Both axes are compared: a diagonal drag still counts, and the boundary
+    // itself is a click.
+    expect(isPlainClick(start, { x: 103, y: 203 }, 4)).toBe(true);
+    expect(isPlainClick(start, { x: 104, y: 204 }, 4)).toBe(true);
+    expect(isPlainClick(start, { x: 105, y: 205 }, 4)).toBe(false);
+  });
+
+  it('honours a caller-supplied threshold', () => {
+    const start = { x: 0, y: 0 };
+    expect(isPlainClick(start, { x: 9, y: 0 }, 10)).toBe(true);
+    expect(isPlainClick(start, { x: 9, y: 0 }, 8)).toBe(false);
+  });
+});
+
+describe('annotationAccessibleLabel', () => {
+  it('names the page and the opening words of the quote', () => {
+    expect(annotationAccessibleLabel(4, 'one two three')).toBe(
+      'Highlight, page 4: "one two three"',
+    );
+  });
+
+  it('falls back to the page alone when the quote is missing or blank', () => {
+    expect(annotationAccessibleLabel(2, null)).toBe('Highlight, page 2');
+    expect(annotationAccessibleLabel(2, '   ')).toBe('Highlight, page 2');
+    expect(annotationAccessibleLabel(2)).toBe('Highlight, page 2');
+  });
+
+  it('truncates a long quote the way the inspector row does', () => {
+    const quote = Array.from({ length: 13 }, (_, index) => `w${index + 1}`).join(' ');
+    expect(annotationAccessibleLabel(1, quote)).toMatch(/…"$/);
   });
 });
 

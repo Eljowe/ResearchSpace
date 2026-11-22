@@ -15,6 +15,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { anchorsForClaim, sectionCoverage } from '../../lib/brief/coverage';
+import { estimateBriefCost } from '../../lib/brief/pricing';
 import { briefIssueLines, type BriefValidationError } from '../../lib/brief/validate';
 import { errorMessage } from '../../lib/errors';
 import type {
@@ -30,6 +31,7 @@ import {
   effectiveModelLabel,
   formatTokenUsage,
   needsAck,
+  providerIdForModel,
   providerLabelForId,
   readAck,
   writeAck,
@@ -37,7 +39,10 @@ import {
 } from './briefAckModel';
 import {
   briefProvenance,
+  briefSectionLabel,
+  costEstimateTitle,
   elapsedLabel,
+  formatCostEstimate,
   generationStatusLine,
   phaseIndex,
   phaseText,
@@ -103,6 +108,8 @@ export interface BriefPaneProps {
   providerIssue?: BriefProviderIssue;
   /** True while the provider and its key are being read for the chip. */
   providerResolving?: boolean;
+  /** Detected heading per brief section id, used for its label. */
+  sectionTitles?: Readonly<Record<string, string>>;
   /** Shown above a ready brief whose section could not be regenerated. */
   regenerateFailure?: BriefRegenerateFailure;
   onGenerate: () => void;
@@ -157,6 +164,7 @@ export function BriefPane({
   provider = DEFAULT_PROVIDER,
   providerIssue,
   providerResolving = false,
+  sectionTitles,
   regenerateFailure,
   onGenerate,
   onClaimActivate,
@@ -259,6 +267,21 @@ export function BriefPane({
         ? `${formatTokenUsage(record.usage)}, ${attemptsLabel(record.attempts)}`
         : formatTokenUsage(record.usage);
 
+  /**
+   * The record's provider, derived from its model id, and the list-price
+   * estimate over every attempt's usage. Derived here, never persisted: the
+   * stored record keeps its own shape and `cost_usd` stays reserved.
+   */
+  const recordProvider = record === null ? null : providerIdForModel(record.model);
+  const cost =
+    record === null
+      ? null
+      : estimateBriefCost({
+          provider: recordProvider,
+          model: record.model,
+          usage: record.usage,
+        });
+
   const issueLines =
     state.status === 'failed' ? briefIssueLines(state.issues ?? state.error.issues) : [];
 
@@ -320,6 +343,9 @@ export function BriefPane({
             <span className="meta-line">
               <span>{provenanceLine}</span>
               <span>{recordMeta}</span>
+              {cost !== null ? (
+                <span title={costEstimateTitle(cost)}>{formatCostEstimate(cost)}</span>
+              ) : null}
             </span>
           </div>
         ) : null}
@@ -553,9 +579,11 @@ export function BriefPane({
 
         {ready !== null ? (
           <>
-            {ready.brief.sections.map((section) => (
+            {ready.brief.sections.map((section, sectionIndex) => (
               <div className="brief-section" key={section.sectionId}>
-                <h2 className="brief-section__title">{section.sectionId}</h2>
+                <h2 className="brief-section__title">
+                  {briefSectionLabel(section.sectionId, sectionTitles, sectionIndex)}
+                </h2>
                 <p className="brief-section__summary">{section.summary}</p>
                 {section.claims.map((claim) => {
                   claimNumber += 1;

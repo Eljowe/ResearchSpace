@@ -102,3 +102,22 @@
     transform: scaleX(0.45);
   }
 }
+
+/*
+ * The primary quote under a claim, readable without a hover popup: one line,
+ * muted and slightly smaller than the claim, with the page superscript above
+ * it. It stays selectable inside the row's button so the quote can be copied.
+ */
+.claim__text .claim__quote {
+  display: block;
+  max-width: 100%;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  -webkit-user-select: text;
+  user-select: text;
+}

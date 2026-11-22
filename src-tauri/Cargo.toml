@@ -32,3 +32,7 @@ tauri = { version = "2.12.7", features = [] }
 tauri-plugin-dialog = "2"
 thiserror = "2"
 uuid = { version = "1", features = ["v7"] }
+# Unpacking the pinned portable Ollama runtime archive. Only the flate2
+# deflate codec (zlib-rs backend) is enabled: the archive uses deflate, and the
+# default feature set would pull in bzip2, lzma, zstd, AES, and zopfli.
+zip = { version = "7.4", default-features = false, features = ["deflate-flate2-zlib-rs"] }

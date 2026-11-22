@@ -33,6 +33,10 @@ export interface PageCanvasProps {
   pulseKey?: number | undefined;
   /** Persisted annotation highlights belonging to this page. */
   annotations?: readonly AnnotationPaint[] | undefined;
+  /** The annotation the rail inspector is editing. */
+  selectedAnnotationId?: string | null | undefined;
+  /** Selects a highlight clicked or activated on the page. */
+  onSelectAnnotation?: ((id: string) => void) | undefined;
   /** Reports a text selection ending inside this page. */
   onTextSelected?: ((selection: TextSelectionSnapshot) => void) | undefined;
   onMeasured?: (pageNumber: number, dims: PageSize) => void;
@@ -60,6 +64,8 @@ export function PageCanvas({
   rects,
   pulseKey,
   annotations,
+  selectedAnnotationId,
+  onSelectAnnotation,
   onTextSelected,
   onMeasured,
 }: PageCanvasProps) {
@@ -176,7 +182,12 @@ export function PageCanvas({
         </div>
       ) : null}
 
-      <AnnotationLayer annotations={annotations ?? []} scale={scale} />
+      <AnnotationLayer
+        annotations={annotations ?? []}
+        scale={scale}
+        selectedId={selectedAnnotationId}
+        onSelect={onSelectAnnotation}
+      />
       <AnchorOverlay rects={rects} scale={scale} pulseKey={pulseKey} />
 
       {renderError !== null ? (

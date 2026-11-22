@@ -42,6 +42,10 @@ export interface PdfViewerProps {
   anchor?: Pick<AnchorMatch, 'rects'> | null;
   /** Persisted annotations, grouped per page by this viewer. */
   annotations?: readonly AnnotationPaint[] | undefined;
+  /** The annotation the rail inspector is editing. */
+  selectedAnnotationId?: string | null | undefined;
+  /** Selects a highlight clicked on a page, as the rail row does. */
+  onSelectAnnotation?: ((id: string) => void) | undefined;
   /** Reports a finished text selection inside a page. */
   onTextSelected?: ((selection: TextSelectionSnapshot) => void) | undefined;
   /** Increments to replay the highlight pulse on the target rects. */
@@ -130,6 +134,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     pageSizes,
     anchor,
     annotations,
+    selectedAnnotationId,
+    onSelectAnnotation,
     onTextSelected,
     pulseKey,
     initialPage,
@@ -480,7 +486,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
       }
       for (const [page, rects] of byPage) {
         const list = map.get(page) ?? [];
-        list.push({ id: annotation.id, color: annotation.color, rects });
+        list.push({
+          id: annotation.id,
+          color: annotation.color,
+          rects,
+          quote: annotation.quote,
+        });
         map.set(page, list);
       }
     }
@@ -534,6 +545,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
                     height={height}
                     rects={rectsByPage.get(pageNumber) ?? []}
                     annotations={annotationPaintsByPage.get(pageNumber) ?? []}
+                    selectedAnnotationId={selectedAnnotationId}
+                    onSelectAnnotation={onSelectAnnotation}
                     pulseKey={pulseKey}
                     onTextSelected={onTextSelected}
                     onMeasured={handleMeasured}
