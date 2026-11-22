@@ -87,6 +87,61 @@
         "clear": true
       },
       "problemMatcher": []
+    },
+    {
+      "label": "researchSpace: build installer",
+      "detail": "Release build plus MSI and NSIS bundles under src-tauri/target/release/bundle.",
+      "type": "shell",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-NoLogo",
+        "-Command",
+        "$env:Path = \"$env:USERPROFILE\\.cargo\\bin;\" + $env:Path; npm run tauri build"
+      ],
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": false,
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "researchSpace: install (MSI)",
+      "detail": "Launch the newest MSI under src-tauri/target/release/bundle/msi with the normal installer UI.",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": [
+        "-NoProfile",
+        "-NoLogo",
+        "-Command",
+        "$msi = Get-ChildItem src-tauri/target/release/bundle/msi/*.msi -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if (-not $msi) { Write-Output 'No MSI yet. Run \"researchSpace: build installer\" first.'; exit 1 }; Start-Process msiexec.exe -ArgumentList '/i', ('\"' + $msi.FullName + '\"')"
+      ],
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": false,
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "researchSpace: open installer folder",
+      "detail": "Open src-tauri/target/release/bundle in Explorer.",
+      "type": "process",
+      "command": "explorer.exe",
+      "args": ["src-tauri\\target\\release\\bundle"],
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": false,
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
     }
   ]
 }

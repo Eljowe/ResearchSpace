@@ -20,7 +20,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "installer": "tauri build"
   },
   "dependencies": {
     "@citation-js/core": "^0.7.21",
