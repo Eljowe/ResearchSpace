@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { rectsForRange } from '../../../src/lib/anchor/rects';
-import type { LayoutItem, PageLayout, PaperLayout } from '../../../src/lib/anchor/types';
+import type {
+  AnchorRect,
+  LayoutItem,
+  PageLayout,
+  PaperLayout,
+} from '../../../src/lib/anchor/types';
 
 function makeItem(
   overrides: Partial<LayoutItem> & Pick<LayoutItem, 'charStart' | 'charEnd'>,
@@ -93,7 +98,11 @@ describe('rectsForRange', () => {
     const rects = rectsForRange(layout, 5, 25);
 
     expect(rects).toHaveLength(3);
-    expect(rects[0]?.w).toBe(102);
+    // The edge lines are clamped to the selected half of their item; the
+    // middle line is fully covered.
+    expect(rects[0]?.w).toBe(52);
+    expect(rects[1]?.w).toBe(102);
+    expect(rects[2]?.w).toBe(52);
   });
 
   it('selects only items that overlap the range', () => {
@@ -115,5 +124,76 @@ describe('rectsForRange', () => {
     expect(rectsForRange(layout, 8, 2)).toEqual([]);
     expect(rectsForRange(layout, 40, 60)).toEqual([]);
     expect(rectsForRange(makeLayout([]), 0, 10)).toEqual([]);
+  });
+});
+
+type ItemSpec = Partial<LayoutItem> & Pick<LayoutItem, 'charStart' | 'charEnd'>;
+
+interface SelectionCase {
+  name: string;
+  items: ItemSpec[];
+  start: number;
+  end: number;
+  expected: AnchorRect[];
+}
+
+const selectionCases: SelectionCase[] = [
+  {
+    name: 'clamps a selection inside one authored line to the selected glyphs',
+    items: [{ charStart: 10, charEnd: 20, x: 72, w: 100, str: 'abcdefghij' }],
+    start: 12,
+    end: 16,
+    expected: [{ page: 1, x: 91, y: 99, w: 42, h: 12 }],
+  },
+  {
+    name: 'keeps the full width when the selection covers the whole item',
+    items: [{ charStart: 10, charEnd: 20, x: 72, w: 100, str: 'abcdefghij' }],
+    start: 10,
+    end: 20,
+    expected: [{ page: 1, x: 71, y: 99, w: 102, h: 12 }],
+  },
+  {
+    name: 'clamps only the edge lines of a multi-line selection',
+    items: [
+      { charStart: 0, charEnd: 10, y: 100, x: 72, w: 100, str: 'abcdefghij' },
+      { charStart: 10, charEnd: 20, y: 120, x: 72, w: 100, str: 'klmnopqrst' },
+      { charStart: 20, charEnd: 30, y: 140, x: 72, w: 100, str: 'uvwxyzABCD' },
+    ],
+    start: 5,
+    end: 25,
+    expected: [
+      { page: 1, x: 121, y: 99, w: 52, h: 12 },
+      { page: 1, x: 71, y: 119, w: 102, h: 12 },
+      { page: 1, x: 71, y: 139, w: 52, h: 12 },
+    ],
+  },
+  {
+    name: 'excludes leading and trailing spaces from the rect',
+    items: [{ charStart: 0, charEnd: 4, x: 72, w: 100, str: ' ab ' }],
+    start: 0,
+    end: 4,
+    expected: [{ page: 1, x: 96, y: 99, w: 52, h: 12 }],
+  },
+  {
+    name: 'keeps whitespace inside the selection',
+    items: [{ charStart: 0, charEnd: 4, x: 72, w: 100, str: 'a b ' }],
+    start: 0,
+    end: 4,
+    expected: [{ page: 1, x: 71, y: 99, w: 77, h: 12 }],
+  },
+  {
+    name: 'yields nothing for an empty selection',
+    items: [{ charStart: 0, charEnd: 10 }],
+    start: 5,
+    end: 5,
+    expected: [],
+  },
+];
+
+describe('rectsForRange selection clamping', () => {
+  it.each(selectionCases)('$name', ({ items, start, end, expected }) => {
+    const layout = makeLayout(items.map((item) => makeItem(item)));
+
+    expect(rectsForRange(layout, start, end)).toEqual(expected);
   });
 });

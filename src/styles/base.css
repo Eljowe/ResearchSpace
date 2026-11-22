@@ -2889,10 +2889,6 @@ a {
 
 /* -- claim row and grounding variants ------------------------------------- */
 
-.claim-row {
-  position: relative;
-}
-
 .claim-row__quotes {
   margin-left: 2px;
 }
@@ -2936,126 +2932,6 @@ a {
 
 .claim--unresolved:not(.claim--active) {
   border-color: color-mix(in srgb, var(--danger) 22%, transparent);
-}
-
-/* -- quote peek ----------------------------------------------------------- */
-
-.quote-peek {
-  position: fixed;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 11px 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-  background: var(--panel);
-  box-shadow: var(--shadow-card);
-  color: var(--fg);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
-.quote-peek::before {
-  content: '';
-  position: absolute;
-  left: 14px;
-  width: 8px;
-  height: 8px;
-  border: 1px solid var(--line-strong);
-  background: inherit;
-  transform: rotate(45deg);
-}
-
-.quote-peek--below::before {
-  top: -5px;
-  border-right: none;
-  border-bottom: none;
-}
-
-.quote-peek--above::before {
-  bottom: -5px;
-  border-top: none;
-  border-left: none;
-}
-
-.quote-peek__quote {
-  color: var(--fg);
-  font-size: 13px;
-  font-style: italic;
-  line-height: 1.55;
-}
-
-.quote-peek__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.quote-peek__method {
-  display: inline-flex;
-  align-items: center;
-  height: 19px;
-  padding: 0 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.quote-peek__method--exact {
-  border-color: color-mix(in srgb, var(--success) 35%, transparent);
-  color: var(--success);
-}
-
-.quote-peek__method--fuzzy {
-  border-color: color-mix(in srgb, var(--warning) 35%, transparent);
-  color: var(--warning);
-}
-
-.quote-peek__method--context {
-  border-color: var(--accent-strong);
-  color: var(--fg);
-}
-
-.quote-peek__method--orphan {
-  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
-  color: var(--danger);
-}
-
-.quote-peek__page,
-.quote-peek__count {
-  color: var(--muted-2);
-  font-size: 12px;
-}
-
-.quote-peek__count {
-  margin-left: auto;
-}
-
-.quote-peek__note {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.quote-peek__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.quote-peek__hint {
-  margin-left: auto;
-  color: var(--muted-2);
-  font-size: 12px;
-}
-
-.quote-peek__status {
-  color: var(--danger);
-  font-size: 12px;
 }
 
 /* -- generation phases ---------------------------------------------------- */
@@ -3560,4 +3436,38 @@ a {
   font-weight: 500;
   letter-spacing: 0;
   line-height: 1.2;
+}
+
+/* -- brief provenance and whole-brief re-run ------------------------------ */
+
+/*
+ * The strip names what produced the shown brief and holds its re-run action.
+ * A stale record gets the notice and the primary run; a current one keeps the
+ * same frame with the secondary regenerate. Orange belongs to the primary
+ * action only, so the frame stays paper and ink.
+ */
+.brief-stale {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--fg);
+}
+
+.brief-stale__copy {
+  margin: 0;
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.brief-stale__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

@@ -3,7 +3,7 @@
 ## 1. Principles
 
 - One primary action per screen. The library imports; the reader reads; nothing competes with the paper.
-- Provenance is always visible, never modal. A claim carries its quote in a hover/focus peek and its page in text.
+- Provenance is always visible, never modal. A claim carries its quote inline in the row and its page in text.
 - The PDF is never replaced by the brief. Brief and paper sit side by side; jumping moves the paper, not the brief.
 - Failures are states, not alerts. Every async surface has empty, loading, partial, and failed variants.
 - Keyboard first for the reading loop; pointer for arranging the board.
@@ -153,22 +153,20 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 - Clicking a row expands an inline editor with the same 800 ms autosave as the Notes screen, `Ctrl+Enter` to save now, and `Esc` or Close to flush and collapse. Leaving the panel or opening another paper flushes the latest edit; a failed save keeps the editor open with Retry.
 - Loading, empty ("No notes on this paper yet") and failed states stay inside the margin; the failed state offers Retry, and the rest of the reader remains usable.
 
-## 6. Claim hover peek
+## 6. Claim row
 
-Trigger: pointer rests on a claim for 150 ms, or the claim receives keyboard focus. Dismiss: pointer leaves both claim and popover (200 ms grace), `Esc`, or scroll.
+Each claim is a button that shows the claim text with its quote superscripts, the kind badge and the grounding badge. The quote is shown inline in the row; there is no hover or focus popover, and clicking the row jumps to the passage (section 7).
 
 ```
 +--------------------------------------------------------+
-| "We employ a multi-head attention mechanism..."        |
-| p. 4 - exact match                                     |
-|                                                        |
-| Click to jump to this sentence       Esc to dismiss    |
+| [3] We employ a multi-head attention mechanism...      |
+|     [1]  result   exact                                |
 +--------------------------------------------------------+
 ```
 
-Contents: quote in quotation marks (max 4 lines, then ellipsis), page number, method badge (`exact` / `fuzzy 0.94` / `context`), and the hint line. If the claim has several quotes, show the first and `+2 more`; `Tab` cycles them inside the popover. If method is `orphan`: "Quote not found in the current PDF. Locate manually."
+Contents: claim text with one superscript per quote (the quote's page sits in the superscript's tooltip: `Quote 1, p. 4` or `Quote 2, not found`), the kind badge, and the grounding badge (`exact` / `fuzzy` / `not found`). The quote text is exposed through `aria-describedby` on the button, so screen readers get it without relying on the tooltip.
 
-Behaviour: the popover is non-interactive except for the "other quotes" navigation; it never covers the claim that spawned it; it flips above/below based on space. `aria-describedby` on the claim points at the quote text, so screen readers get it without the popover.
+Behaviour: the row is a button, reachable with `Tab` and activated with `Enter` or `Space`; the active claim carries `aria-pressed` and the `claim--active` style. Hovering or focusing the row has no side effect.
 
 ## 7. Click-to-jump
 
@@ -374,7 +372,7 @@ Type: UI in Inter 14 px/1.45 (12 px secondary); document text is the PDF itself;
 ## 18. Accessibility
 
 - Visible focus ring on every interactive element: 2 px `var(--focus)`, 2 px offset; never removed without an equivalent.
-- Claims are buttons with `aria-expanded` for the peek and `aria-describedby` pointing at the quote text. Annotations are buttons with a full label including page and quote prefix.
+- Claims are buttons with `aria-pressed` for the active claim and `aria-describedby` pointing at the quote text. Annotations are buttons with a full label including page and quote prefix.
 - The coverage badge has a text label, not colour alone, and `role="status"` updates when coverage changes.
 - Popovers close on `Esc` and return focus to their trigger. Dialogs trap focus and have a labelled title. The command palette is a combobox with `aria-activedescendant`.
 - Minimum target 24x24 px; toolbar buttons 32x32. Text contrast >= 4.5:1; muted text on `--bg-elevated` verified in both themes.

@@ -5,9 +5,14 @@
  * action is disabled), generating (prompt -> model -> grounding), ready
  * (claims + coverage) and failed (code + retry). Claim rows and the coverage
  * badge own their own interactions; the reader passes callbacks down.
+ *
+ * The header chip and the strip above the brief name the record that produced
+ * the brief, not the configured provider: a stored mock brief under an OpenAI
+ * setting is labelled as the mock and offered a whole-brief re-run. A ready
+ * brief stays on screen while that re-run resolves and generates.
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { anchorsForClaim, sectionCoverage } from '../../lib/brief/coverage';
 import { errorMessage } from '../../lib/errors';
@@ -25,12 +30,11 @@ import {
   formatTokenUsage,
   needsAck,
   providerLabelForId,
-  providerLabelForModel,
   readAck,
   writeAck,
   type PrivacyAck,
 } from './briefAckModel';
-import { phaseText } from './briefPaneModel';
+import { briefProvenance, phaseText } from './briefPaneModel';
 import { ClaimRow } from './ClaimRow';
 import { CoverageBadge } from './CoverageBadge';
 
@@ -72,7 +76,7 @@ export interface BriefRegenerateFailure {
 
 export interface BriefPaneProps {
   state: BriefPaneState;
-  /** Small model line in the header, e.g. `mock, document mode`. */
+  /** Model line in the header when no brief record exists yet. */
   modelLabel: string;
   activeClaimId: string | null;
   regeneratingSectionId: string | null;
@@ -109,12 +113,13 @@ const ACK_PANEL_STYLE = {
 
 function recordFor(
   state: BriefPaneState,
+  ready: GroundedBriefReady | null,
 ): { model: string; usage: BriefUsage; attempts: number; failed: boolean } | null {
-  if (state.status === 'ready') {
+  if (ready !== null) {
     return {
-      model: state.result.model,
-      usage: state.result.usage,
-      attempts: state.result.attempts,
+      model: ready.model,
+      usage: ready.usage,
+      attempts: ready.attempts,
       failed: false,
     };
   }
@@ -146,12 +151,30 @@ export function BriefPane({
 }: BriefPaneProps) {
   const [ack, setAck] = useState<PrivacyAck>(() => readAck(window.localStorage));
   const [ackOpen, setAckOpen] = useState(false);
+  /**
+   * The brief that was ready before a whole-brief re-run. A re-run replaces the
+   * pane state, so this keeps the claims on screen while the provider resolves;
+   * the strip still names the old record and offers the run. A failure or a
+   * different document's empty state clears it, so it never outlives its record.
+   */
+  const [previousReady, setPreviousReady] = useState<GroundedBriefReady | null>(null);
 
-  const ready = state.status === 'ready' ? state.result : null;
+  useEffect(() => {
+    if (state.status === 'ready') setPreviousReady(state.result);
+    else if (state.status === 'empty' || state.status === 'failed') setPreviousReady(null);
+  }, [state]);
+
+  const busy = state.status === 'loading' || state.status === 'generating';
+  const ready = state.status === 'ready' ? state.result : busy ? previousReady : null;
   const coverageSections = ready === null ? [] : sectionCoverage(ready.brief, ready.anchors);
-  const record = recordFor(state);
+  const record = recordFor(state, ready);
   const providerModel = effectiveModelLabel(provider.id, provider.model);
   const providerNeedsAck = needsAck(ack, provider.id);
+  const provenance = briefProvenance(record, { label: provider.label, model: providerModel });
+  const provenanceLine =
+    provenance.model.length === 0 || provenance.model === provenance.label
+      ? provenance.label
+      : `${provenance.label}, ${provenance.model}`;
   let claimNumber = 0;
 
   function requestGenerate(): void {
@@ -173,18 +196,6 @@ export function BriefPane({
     onGenerate();
   }
 
-  const recordProviderLabel =
-    record === null
-      ? ''
-      : record.model === providerModel
-        ? provider.label
-        : providerLabelForModel(record.model);
-  const recordProviderLine =
-    record === null
-      ? ''
-      : recordProviderLabel === record.model
-        ? record.model
-        : `${recordProviderLabel}, ${record.model}`;
   const recordMeta =
     record === null
       ? ''
@@ -197,7 +208,7 @@ export function BriefPane({
       <div className="brief__head">
         <div className="brief__head-row">
           <h2 className="pane-title">Brief</h2>
-          <span className="brief-pane__model">{modelLabel}</span>
+          <span className="brief-pane__model">{record === null ? modelLabel : provenanceLine}</span>
         </div>
 
         {record !== null ? (
@@ -232,29 +243,72 @@ export function BriefPane({
               }}
             />
             <span className="meta-line">
-              <span>{recordProviderLine}</span>
+              <span>{provenanceLine}</span>
               <span>{recordMeta}</span>
             </span>
           </div>
         ) : null}
 
-        {state.status === 'ready' ? (
+        {/*
+          Provenance and the whole-brief re-run. The record's model decides
+          staleness, so a mock brief under an OpenAI setting is labelled as the
+          mock and offered a run with the configured provider. The click still
+          goes through `requestGenerate`, which keeps the acknowledgement gate
+          and the click-time resolution.
+        */}
+        {ready !== null ? (
+          <div
+            className="brief-stale"
+            role={provenance.stale ? 'status' : 'group'}
+            aria-label="Brief provenance"
+          >
+            {provenance.stale ? (
+              <p className="brief-stale__copy">
+                This brief was generated with {provenanceLine}. Run it with {provider.label},{' '}
+                {providerModel} to replace it.
+              </p>
+            ) : null}
+            <div className="brief-stale__actions">
+              {provenance.stale ? (
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm"
+                  disabled={busy || providerResolving}
+                  onClick={requestGenerate}
+                >
+                  {busy ? `Running with ${provider.label}…` : `Run with ${provider.label}`}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  disabled={busy || providerResolving}
+                  onClick={requestGenerate}
+                >
+                  {busy ? 'Regenerating brief…' : 'Regenerate brief'}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        {ready !== null ? (
           <>
             <CoverageBadge
-              coverage={state.result.coverage}
+              coverage={ready.coverage}
               sections={coverageSections}
               regeneratingSectionId={regeneratingSectionId}
               onRegenerateSection={onRegenerateSection}
             />
-            <p className="tldr brief-pane__tldr">{state.result.brief.tldr}</p>
+            <p className="tldr brief-pane__tldr">{ready.brief.tldr}</p>
           </>
         ) : null}
 
-        {state.status === 'generating' ? (
+        {state.status === 'generating' && ready === null ? (
           <p className="tldr">Generating a grounded brief…</p>
         ) : null}
 
-        {state.status === 'loading' ? (
+        {state.status === 'loading' && ready === null ? (
           <p className="tldr">Resolving the configured provider…</p>
         ) : null}
 
@@ -386,9 +440,9 @@ export function BriefPane({
           </div>
         ) : null}
 
-        {state.status === 'ready' ? (
+        {ready !== null ? (
           <>
-            {state.result.brief.sections.map((section) => (
+            {ready.brief.sections.map((section) => (
               <div className="brief-section" key={section.sectionId}>
                 <h2 className="brief-section__title">{section.sectionId}</h2>
                 <p className="brief-section__summary">{section.summary}</p>
@@ -399,7 +453,7 @@ export function BriefPane({
                       key={claim.id}
                       claim={claim}
                       number={claimNumber}
-                      anchors={anchorsForClaim(state.result.anchors, claim.id)}
+                      anchors={anchorsForClaim(ready.anchors, claim.id)}
                       active={claim.id === activeClaimId}
                       onActivate={onClaimActivate}
                     />
@@ -408,12 +462,12 @@ export function BriefPane({
               </div>
             ))}
 
-            {state.result.brief.terms.length > 0 || state.result.brief.openQuestions.length > 0 ? (
+            {ready.brief.terms.length > 0 || ready.brief.openQuestions.length > 0 ? (
               <details className="brief-terms">
                 <summary>Terms and open questions</summary>
-                {state.result.brief.terms.length > 0 ? (
+                {ready.brief.terms.length > 0 ? (
                   <dl className="brief-terms__list">
-                    {state.result.brief.terms.map((term) => (
+                    {ready.brief.terms.map((term) => (
                       <div key={term.term}>
                         <dt>{term.term}</dt>
                         {term.definition === undefined ? null : <dd>{term.definition}</dd>}
@@ -421,9 +475,9 @@ export function BriefPane({
                     ))}
                   </dl>
                 ) : null}
-                {state.result.brief.openQuestions.length > 0 ? (
+                {ready.brief.openQuestions.length > 0 ? (
                   <ul className="brief-terms__questions">
-                    {state.result.brief.openQuestions.map((question) => (
+                    {ready.brief.openQuestions.map((question) => (
                       <li key={question}>{question}</li>
                     ))}
                   </ul>

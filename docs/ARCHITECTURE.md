@@ -65,7 +65,7 @@ PDF file/DOI/arXiv
         FTS body update
    -> job brief.generate (renderer): LLM -> zod -> brief.json
    -> job brief.anchor (renderer): resolve quotes -> anchors rows -> coverage
-   -> UI: reader, hover peek, jump-to-rect, annotations, notes, board, export
+   -> UI: reader, click-to-jump, annotations, notes, board, export
 ```
 
 ## 5. Ingest pipeline

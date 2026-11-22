@@ -2,15 +2,13 @@
  * Brief pane presentation model (TASKS M2-08..M2-10).
  *
  * Pure and synchronous: empty-state reasons, generation phase copy and the
- * quote list the hover peek shows. The components stay thin and every
- * branching rule here has a table-driven unit test.
+ * claim quote helpers. The components stay thin and every branching rule here
+ * has a table-driven unit test.
  */
 
-import type { AnchorMethod } from '../../lib/anchor/types';
-import type { ClaimAnchor } from '../../lib/brief/coverage';
-import type { Claim } from '../../lib/brief/schema';
 import type { BriefGenerationPhase } from '../../services/brief/generate';
 import type { BriefProviderResolution } from '../../services/llm/selection';
+import { providerLabelForModel } from './briefAckModel';
 
 export interface GenerateAvailability {
   /** A PDF has been opened in the reader. */
@@ -60,45 +58,39 @@ export function providerChipLabel(resolution: BriefProviderResolution | null): s
   return resolution.reason;
 }
 
-export interface PeekQuote {
-  /** Index inside `claim.quotes`; also the quote superscript on the row. */
-  index: number;
-  text: string;
-  page: number | null;
-  method: AnchorMethod;
-  confidence: number;
+export interface BriefProvenance {
+  /** Who produced the shown brief; the configured provider when none is shown. */
+  label: string;
+  /** The model that produced it, or the configured model; empty when unknown. */
+  model: string;
+  /** True when a stored record names a model other than the configured one. */
+  stale: boolean;
+}
+
+export interface BriefProvenanceConfig {
+  /** Display label of the provider a new run would call. */
+  label: string;
+  /** Effective model a new run would call. */
+  model: string;
 }
 
 /**
- * Pair a claim's quotes with their anchors for the peek. A quote with no
- * anchor (or an orphan row) becomes `orphan` with no page, so the peek can say
- * "not found" instead of inventing one.
+ * What the shown brief was produced by, not what the settings would call now.
+ * A record with a model that differs from the configured one is stale: the
+ * chip still names the record, and the pane offers a run with the configured
+ * provider. A record without a model is unknown, never stale.
  */
-export function peekQuotesFor(claim: Claim, anchors: readonly ClaimAnchor[]): PeekQuote[] {
-  const byIndex = new Map<number, ClaimAnchor>();
-  for (const anchor of anchors) {
-    if (anchor.claimId === claim.id) byIndex.set(anchor.quoteIndex, anchor);
+export function briefProvenance(
+  record: { model: string } | null,
+  configured: BriefProvenanceConfig,
+): BriefProvenance {
+  const configuredModel = configured.model.trim();
+  if (record === null) {
+    return { label: configured.label, model: configuredModel, stale: false };
   }
 
-  return claim.quotes.map((quote, index) => {
-    const anchor = byIndex.get(index);
-    return {
-      index,
-      text: quote.text,
-      page: anchor === undefined ? (quote.page ?? null) : anchor.page,
-      method: anchor?.method ?? 'orphan',
-      confidence: anchor?.confidence ?? 0,
-    };
-  });
-}
-
-/**
- * Method badge text for the peek: `exact match`, `fuzzy 0.92`, `context 0.75`
- * or `not found`. Fuzzy confidence is shown to two decimals, matching UX 6.
- */
-export function methodLabel(method: AnchorMethod, confidence: number): string {
-  if (method === 'exact') return 'exact match';
-  if (method === 'orphan') return 'not found';
-  const score = Number.isFinite(confidence) ? Math.min(1, Math.max(0, confidence)) : 0;
-  return `${method} ${score.toFixed(2)}`;
+  const model = record.model.trim();
+  const label =
+    model.length > 0 && model === configuredModel ? configured.label : providerLabelForModel(model);
+  return { label, model, stale: model.length > 0 && model !== configuredModel };
 }

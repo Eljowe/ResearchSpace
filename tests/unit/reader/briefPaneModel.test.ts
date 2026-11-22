@@ -1,48 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import type { AnchorMethod } from '../../../src/lib/anchor/types';
-import type { ClaimAnchor } from '../../../src/lib/brief/coverage';
-import type { Claim, ClaimQuote } from '../../../src/lib/brief/schema';
 import type { BriefGenerationPhase } from '../../../src/services/brief/generate';
 import { createMockProvider } from '../../../src/services/llm/mock';
 import type { BriefProviderResolution } from '../../../src/services/llm/selection';
 import { MISSING_KEY_MESSAGE } from '../../../src/services/llm/selection';
 import {
+  briefProvenance,
   generateDisabledReason,
-  methodLabel,
-  peekQuotesFor,
   phaseText,
   providerChipLabel,
+  type BriefProvenanceConfig,
   type GenerateAvailability,
 } from '../../../src/features/reader/briefPaneModel';
-
-const FIRST_QUOTE = 'a verbatim sentence copied from the document body';
-const SECOND_QUOTE = 'another sentence copied verbatim from the same page';
-
-function quote(text: string, page?: number): ClaimQuote {
-  return page === undefined ? { text } : { text, page };
-}
-
-function claim(quotes: ClaimQuote[], id = 'claim-1'): Claim {
-  return { id, text: 'A claim with quotes.', kind: 'result', quotes };
-}
-
-function anchor(overrides: Partial<ClaimAnchor> = {}): ClaimAnchor {
-  return {
-    claimId: 'claim-1',
-    sectionId: 'method',
-    quoteIndex: 0,
-    quote: FIRST_QUOTE,
-    page: 3,
-    rects: [],
-    prefix: '',
-    suffix: '',
-    charStart: 40,
-    charEnd: 90,
-    method: 'exact',
-    confidence: 0.98,
-    ...overrides,
-  };
-}
 
 describe('generateDisabledReason', () => {
   const cases: { label: string; input: GenerateAvailability; expected: string | null }[] = [
@@ -150,76 +118,68 @@ describe('providerChipLabel', () => {
   });
 });
 
-describe('peekQuotesFor', () => {
-  it('pairs each quote with its anchor in quote order', () => {
-    const subject = claim([quote(FIRST_QUOTE), quote(SECOND_QUOTE)]);
-    const anchors = [
-      anchor({ quoteIndex: 1, page: 7, method: 'fuzzy', confidence: 0.91 }),
-      anchor({ quoteIndex: 0, page: 3, method: 'exact', confidence: 1 }),
-    ];
+describe('briefProvenance', () => {
+  const openai: BriefProvenanceConfig = { label: 'OpenAI', model: 'gpt-6-luna' };
 
-    expect(peekQuotesFor(subject, anchors)).toEqual([
-      { index: 0, text: FIRST_QUOTE, page: 3, method: 'exact', confidence: 1 },
-      { index: 1, text: SECOND_QUOTE, page: 7, method: 'fuzzy', confidence: 0.91 },
-    ]);
-  });
-
-  it('falls back to the quote page hint when the quote has no anchor', () => {
-    const subject = claim([quote(FIRST_QUOTE, 5)]);
-
-    expect(peekQuotesFor(subject, [])).toEqual([
-      { index: 0, text: FIRST_QUOTE, page: 5, method: 'orphan', confidence: 0 },
-    ]);
-  });
-
-  it('reports no page when neither an anchor nor a hint exists', () => {
-    const subject = claim([quote(FIRST_QUOTE)]);
-
-    expect(peekQuotesFor(subject, [])).toEqual([
-      { index: 0, text: FIRST_QUOTE, page: null, method: 'orphan', confidence: 0 },
-    ]);
-  });
-
-  it('keeps an orphan anchor unresolved instead of trusting the page hint', () => {
-    const subject = claim([quote(FIRST_QUOTE, 2)]);
-    const anchors = [anchor({ page: null, method: 'orphan', confidence: 0 })];
-
-    expect(peekQuotesFor(subject, anchors)).toEqual([
-      { index: 0, text: FIRST_QUOTE, page: null, method: 'orphan', confidence: 0 },
-    ]);
-  });
-
-  it('ignores anchors that belong to another claim', () => {
-    const subject = claim([quote(FIRST_QUOTE)]);
-    const anchors = [anchor({ claimId: 'claim-2', page: 9, method: 'context', confidence: 0.75 })];
-
-    expect(peekQuotesFor(subject, anchors)).toEqual([
-      { index: 0, text: FIRST_QUOTE, page: null, method: 'orphan', confidence: 0 },
-    ]);
-  });
-
-  it('returns no rows for a claim without quotes', () => {
-    expect(peekQuotesFor(claim([]), [anchor()])).toEqual([]);
-  });
-});
-
-describe('methodLabel', () => {
-  const cases: { method: AnchorMethod; confidence: number; expected: string }[] = [
-    { method: 'exact', confidence: 0.99, expected: 'exact match' },
-    { method: 'orphan', confidence: 0, expected: 'not found' },
-    { method: 'orphan', confidence: 0.82, expected: 'not found' },
-    { method: 'fuzzy', confidence: 0.916, expected: 'fuzzy 0.92' },
-    { method: 'context', confidence: 0.75, expected: 'context 0.75' },
-    { method: 'fuzzy', confidence: 1.4, expected: 'fuzzy 1.00' },
-    { method: 'fuzzy', confidence: -0.2, expected: 'fuzzy 0.00' },
-    { method: 'context', confidence: Number.NaN, expected: 'context 0.00' },
-    { method: 'context', confidence: Number.POSITIVE_INFINITY, expected: 'context 0.00' },
+  const cases: {
+    label: string;
+    record: { model: string } | null;
+    configured: BriefProvenanceConfig;
+    expected: { label: string; model: string; stale: boolean };
+  }[] = [
+    {
+      label: 'names a stored mock record and marks it stale under a network provider',
+      record: { model: 'mock' },
+      configured: openai,
+      expected: { label: 'Mock (offline fixtures)', model: 'mock', stale: true },
+    },
+    {
+      label: 'keeps the configured label when the record used the same model',
+      record: { model: 'gpt-6-luna' },
+      configured: openai,
+      expected: { label: 'OpenAI', model: 'gpt-6-luna', stale: false },
+    },
+    {
+      label: 'names the configured provider when no record exists',
+      record: null,
+      configured: openai,
+      expected: { label: 'OpenAI', model: 'gpt-6-luna', stale: false },
+    },
+    {
+      label: 'treats an empty record model as unknown and not stale',
+      record: { model: '  ' },
+      configured: openai,
+      expected: { label: 'Unknown provider', model: '', stale: false },
+    },
+    {
+      label: 'derives another registry model label from the record',
+      record: { model: 'claude-haiku-4-5' },
+      configured: openai,
+      expected: { label: 'Anthropic', model: 'claude-haiku-4-5', stale: true },
+    },
+    {
+      label: 'keeps a custom model id as its own label',
+      record: { model: 'house-model-2' },
+      configured: openai,
+      expected: { label: 'house-model-2', model: 'house-model-2', stale: true },
+    },
+    {
+      label: 'compares trimmed model ids',
+      record: { model: ' gpt-6-luna ' },
+      configured: { label: 'OpenAI', model: ' gpt-6-luna ' },
+      expected: { label: 'OpenAI', model: 'gpt-6-luna', stale: false },
+    },
   ];
 
-  it.each(cases)(
-    'labels $method at $confidence as "$expected"',
-    ({ method, confidence, expected }) => {
-      expect(methodLabel(method, confidence)).toBe(expected);
-    },
-  );
+  it.each(cases)('$label', ({ record, configured, expected }) => {
+    expect(briefProvenance(record, configured)).toEqual(expected);
+  });
+
+  it('marks a named record stale when the settings name no model', () => {
+    expect(briefProvenance({ model: 'mock' }, { label: 'Mock', model: '  ' })).toEqual({
+      label: 'Mock (offline fixtures)',
+      model: 'mock',
+      stale: true,
+    });
+  });
 });
