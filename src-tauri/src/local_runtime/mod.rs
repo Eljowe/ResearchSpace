@@ -1,16 +1,18 @@
-//! The bundled Ollama runtime for Windows: download, verify, unpack, and report
-//! progress.
+//! The bundled Ollama runtime on every supported platform: download, verify,
+//! unpack, and report progress.
 //!
-//! The bundled runtime is Windows-only. On Windows the app needs no separate
-//! Ollama install: on first local use the renderer calls
-//! `local_runtime_install`, and this module downloads the pinned CLI archive
-//! from the official GitHub release, checks its exact byte count and SHA-256,
-//! and unpacks it under `<app_local_data_dir>/runtime/ollama/<version>/`,
-//! recording the executable's path in `installed.json`. On macOS and Linux the
-//! install reports that the bundled runtime is unsupported, and the app uses an
-//! external Ollama on the default port instead.
+//! The app needs no separate Ollama install. On first local use the renderer
+//! calls `local_runtime_install`, and this module downloads the pinned CLI
+//! archive for this platform from the official GitHub release, checks its exact
+//! byte count and SHA-256, and unpacks it under
+//! `<app_local_data_dir>/runtime/ollama/<version>/`, recording the executable's
+//! path in `installed.json`. Windows ships a zip, macOS a gzipped tar with a
+//! flat root, and Linux a zstd-compressed tar that keeps its `bin`/`lib` tree.
+//! A target with no archive (android, an unknown architecture) reports that no
+//! bundled runtime exists, and the app then uses an external Ollama on the
+//! default port.
 //!
-//! The archive is about 1.6 GB, so the work runs on a dedicated thread and
+//! The archive is up to about 1.6 GB, so the work runs on a dedicated thread and
 //! progress is published in a process-wide state that the command layer reads.
 //! The HTTP request follows redirects because GitHub serves release assets from
 //! `objects.githubusercontent.com`; the loopback Ollama client in `local_llm`
@@ -23,45 +25,34 @@
 //!
 //! ```text
 //! <data dir>/runtime/ollama/installed.json
-//! <data dir>/runtime/ollama/0.40.17/ollama.exe
-//! <data dir>/runtime/ollama/0.40.17/...       (libraries, whatever the zip ships)
+//! <data dir>/runtime/ollama/0.40.17/ollama.exe     (Windows)
+//! <data dir>/runtime/ollama/0.40.17/ollama         (macOS)
+//! <data dir>/runtime/ollama/0.40.17/bin/ollama     (Linux)
+//! <data dir>/runtime/ollama/0.40.17/...            (libraries, as the archive ships them)
 //! ```
 //!
 //! The marker stores the executable relative to `runtime/ollama`, so it stays
-//! valid whether the zip's entries sit at the archive root or inside a wrapping
-//! directory.
+//! valid whether the archive's entries sit at its root, inside a wrapping
+//! directory, or under `bin`.
 
 pub mod models;
 pub mod service;
 
 use std::fs::{self, File};
-use std::io::{self, Read, Seek};
-#[cfg(any(windows, test))]
-use std::io::{BufWriter, Write};
+use std::io::{self, BufWriter, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-#[cfg(any(windows, test))]
-use std::time::Duration;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-#[cfg(any(windows, test))]
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 /// Pinned Ollama release. Bumping this is one edit: the URL, the target
-/// directory, and the part file name all derive from it.
+/// directory, the part file name, and the per-platform archive table all derive
+/// from it.
 pub const OLLAMA_VERSION: &str = "0.40.17";
-
-/// Release asset name, built into the download URL.
-pub const ARCHIVE_NAME: &str = "ollama-windows-amd64.zip";
-
-/// Exact size of the pinned archive in bytes.
-pub const ARCHIVE_BYTES: u64 = 1_618_522_644;
-
-/// SHA-256 of the pinned archive, lowercase hex.
-pub const ARCHIVE_SHA256: &str = "3dd80f6e3a9699f2eadf4ac418f00529cee594df9557541806eda1f1f3f5588a";
 
 /// Directory under the caller-supplied data dir that holds the runtime.
 pub const RUNTIME_DIR: &str = "runtime/ollama";
@@ -69,27 +60,124 @@ pub const RUNTIME_DIR: &str = "runtime/ollama";
 /// Marker written once an install is complete.
 pub const MARKER_FILE: &str = "installed.json";
 
-/// The executable inside the archive.
-pub const OLLAMA_EXE: &str = "ollama.exe";
+/// How a pinned archive is compressed. The container differs by platform, so
+/// the kind travels with the pinned row instead of being inferred from a name.
+// Each target's pinned row constructs only its own variant, so for a given build
+// the other two are never constructed; `extract_archive` and its tests handle all three.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArchiveKind {
+    Zip,
+    TarGz,
+    TarZst,
+}
+
+/// One release asset: the file name GitHub serves, the exact size and digest we
+/// accept, the container, and the executable's name inside it.
+#[derive(Debug)]
+struct PinnedArchive {
+    file: &'static str,
+    bytes: u64,
+    sha256: &'static str,
+    kind: ArchiveKind,
+    exe: &'static str,
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+const PINNED: PinnedArchive = PinnedArchive {
+    file: "ollama-windows-amd64.zip",
+    bytes: 1_618_522_644,
+    sha256: "3dd80f6e3a9699f2eadf4ac418f00529cee594df9557541806eda1f1f3f5588a",
+    kind: ArchiveKind::Zip,
+    exe: "ollama.exe",
+};
+
+#[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+const PINNED: PinnedArchive = PinnedArchive {
+    file: "ollama-windows-arm64.zip",
+    bytes: 387_167_070,
+    sha256: "f5eab93c7e6dca27f47d556489fa89f760979c6f6f83e0bf1cb26d38630ce83a",
+    kind: ArchiveKind::Zip,
+    exe: "ollama.exe",
+};
+
+/// One universal archive carries both the Intel and the Apple silicon binary.
+#[cfg(target_os = "macos")]
+const PINNED: PinnedArchive = PinnedArchive {
+    file: "ollama-darwin.tgz",
+    bytes: 187_626_746,
+    sha256: "4b9db20d077c5a1e52fb4a6f2e6791f76ae945fd07c9b1a5647c82e927826653",
+    kind: ArchiveKind::TarGz,
+    exe: "ollama",
+};
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const PINNED: PinnedArchive = PinnedArchive {
+    file: "ollama-linux-amd64.tar.zst",
+    bytes: 1_545_470_208,
+    sha256: "1df9d6228bac5a22e420b242708c0d10e5b886db97bab99d446a41760f4e79af",
+    kind: ArchiveKind::TarZst,
+    exe: "ollama",
+};
+
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const PINNED: PinnedArchive = PinnedArchive {
+    file: "ollama-linux-arm64.tar.zst",
+    bytes: 1_601_174_092,
+    sha256: "0ec632480057cef6300459d1fa7dbbb3fc188b9a7d56cd0b0a72d05927d90ecc",
+    kind: ArchiveKind::TarZst,
+    exe: "ollama",
+};
+
+#[cfg(any(
+    all(target_os = "windows", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "aarch64"),
+    target_os = "macos",
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+))]
+fn pinned() -> Option<&'static PinnedArchive> {
+    Some(&PINNED)
+}
+
+/// No release asset exists for this target, so nothing can be installed.
+#[cfg(not(any(
+    all(target_os = "windows", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "aarch64"),
+    target_os = "macos",
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+)))]
+fn pinned() -> Option<&'static PinnedArchive> {
+    None
+}
+
+/// Exact byte count of this platform's pinned archive, or 0 when this target
+/// has none. Shared code never cfg-gates on the platform.
+fn archive_bytes() -> u64 {
+    pinned().map_or(0, |archive| archive.bytes)
+}
+
+/// The executable's file name inside this platform's pinned archive. `ollama` is
+/// the fallback only so the answer is total; a target with no archive never
+/// installs.
+fn exe_name() -> &'static str {
+    pinned().map_or("ollama", |archive| archive.exe)
+}
 
 /// GitHub redirects the asset to `objects.githubusercontent.com`.
-#[cfg(windows)]
 const MAX_REDIRECTS: usize = 10;
 /// The download itself may take minutes; the connect step is bounded tighter.
-#[cfg(windows)]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Total budget for one archive download, so a stalled socket fails instead of hanging.
-#[cfg(windows)]
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(3600);
 /// Progress is published at most about this often.
 const PROGRESS_STEP: u64 = 1_048_576;
 /// Bytes read from the socket per iteration.
-#[cfg(any(windows, test))]
 const COPY_BUFFER: usize = 256 * 1024;
-/// How deep to look for `ollama.exe` after extraction.
+/// How deep to look for the runtime executable after extraction.
 const MAX_SEARCH_DEPTH: u8 = 8;
 
-#[cfg(windows)]
 const USER_AGENT: &str = concat!("researchSpace/", env!("CARGO_PKG_VERSION"));
 
 const DOWNLOAD_FAILED: &str = "The local model runtime could not be downloaded. Check your connection and free disk space, then try again.";
@@ -98,12 +186,13 @@ const EXTRACT_FAILED: &str =
     "The local model runtime could not be unpacked. Check free disk space, then try again.";
 const INSTALL_FAILED: &str =
     "The local model runtime could not be installed. Check free disk space, then try again.";
-#[cfg(not(windows))]
-const UNSUPPORTED_PLATFORM: &str = "The bundled local model runtime ships for Windows only. Install Ollama yourself and the app will use the server on the default port.";
+const UNSUPPORTED_PLATFORM: &str = "This platform has no bundled local model runtime. Install Ollama yourself and the app will use the server on the default port.";
 
-/// The URL for the pinned release, built from [`OLLAMA_VERSION`].
+/// The URL for the pinned release, built from [`OLLAMA_VERSION`] and this
+/// platform's archive file name.
 pub fn archive_url() -> String {
-    format!("https://github.com/ollama/ollama/releases/download/v{OLLAMA_VERSION}/{ARCHIVE_NAME}")
+    let file = pinned().map(|archive| archive.file).unwrap_or_default();
+    format!("https://github.com/ollama/ollama/releases/download/v{OLLAMA_VERSION}/{file}")
 }
 
 /// Where the install stands. Serialised lowercase, as the renderer expects.
@@ -121,14 +210,18 @@ pub enum RuntimePhase {
 /// Progress published to the renderer.
 ///
 /// `completed` and `total` are bytes of the active phase; on `ready`, `failed`,
-/// and `cancelled` they may be stale or zero. `message` is a user-facing
-/// sentence and is present only on `failed`. `version` is present on `ready`.
+/// and `cancelled` they may be stale or zero. `archiveBytes` is the pinned
+/// archive size for this platform, so the renderer can show the real download
+/// size before installing; it is 0 when the target has no bundled runtime.
+/// `message` is a user-facing sentence and is present only on `failed`.
+/// `version` is present on `ready`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeState {
     pub phase: RuntimePhase,
     pub completed: u64,
     pub total: u64,
+    pub archive_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -141,6 +234,7 @@ impl RuntimeState {
             phase: RuntimePhase::Idle,
             completed: 0,
             total: 0,
+            archive_bytes: archive_bytes(),
             message: None,
             version: None,
         }
@@ -151,6 +245,7 @@ impl RuntimeState {
             phase: RuntimePhase::Downloading,
             completed: 0,
             total,
+            archive_bytes: archive_bytes(),
             message: None,
             version: None,
         }
@@ -161,6 +256,7 @@ impl RuntimeState {
             phase: RuntimePhase::Extracting,
             completed: 0,
             total,
+            archive_bytes: archive_bytes(),
             message: None,
             version: None,
         }
@@ -171,6 +267,7 @@ impl RuntimeState {
             phase: RuntimePhase::Ready,
             completed: 0,
             total: 0,
+            archive_bytes: archive_bytes(),
             message: None,
             version: Some(version.to_string()),
         }
@@ -181,6 +278,7 @@ impl RuntimeState {
             phase: RuntimePhase::Failed,
             completed: 0,
             total: 0,
+            archive_bytes: archive_bytes(),
             message: Some(message.to_string()),
             version: None,
         }
@@ -191,6 +289,7 @@ impl RuntimeState {
             phase: RuntimePhase::Cancelled,
             completed: 0,
             total: 0,
+            archive_bytes: archive_bytes(),
             message: None,
             version: None,
         }
@@ -209,7 +308,8 @@ impl Default for RuntimeState {
 struct RuntimeMarker {
     version: String,
     sha256: String,
-    /// Path of `ollama.exe` relative to `runtime/ollama`, `/`-separated.
+    /// Path of the runtime executable relative to `runtime/ollama`,
+    /// `/`-separated.
     exe: String,
     /// ISO-8601 UTC, e.g. `2026-11-22T10:00:00.000Z`.
     installed_at: String,
@@ -231,10 +331,9 @@ enum RuntimeError {
     UnsafeEntry,
     #[error("the marker could not be written")]
     Marker,
-    /// The pinned archive only ships Windows executables, so macOS and Linux
-    /// install through an external Ollama instead.
-    #[cfg(not(windows))]
-    #[error("the bundled runtime is not available on this platform")]
+    /// No archive exists for this target (android, an unknown architecture), so
+    /// the app relies on an external Ollama instead.
+    #[error("the bundled runtime has no archive for this platform")]
     Unsupported,
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -250,7 +349,6 @@ impl RuntimeError {
             Self::Checksum => CHECKSUM_FAILED,
             Self::Archive | Self::UnsafeEntry => EXTRACT_FAILED,
             Self::Marker | Self::Io(_) => INSTALL_FAILED,
-            #[cfg(not(windows))]
             Self::Unsupported => UNSUPPORTED_PLATFORM,
         }
     }
@@ -332,7 +430,7 @@ pub fn install(data_dir: &Path) -> RuntimeState {
     }
 
     CANCEL.store(false, Ordering::SeqCst);
-    let initial = RuntimeState::downloading(ARCHIVE_BYTES);
+    let initial = RuntimeState::downloading(archive_bytes());
     set_state(initial.clone());
 
     let owned_dir = data_dir.to_path_buf();
@@ -388,11 +486,12 @@ fn run_install(data_dir: &Path) {
 }
 
 fn install_worker(data_dir: &Path) -> Result<RuntimeMarker, RuntimeError> {
+    let archive = pinned().ok_or(RuntimeError::Unsupported)?;
     let root = runtime_root(data_dir);
     fs::create_dir_all(&root)?;
 
     let version_dir = root.join(OLLAMA_VERSION);
-    let part = root.join(format!("ollama-{OLLAMA_VERSION}.zip.part"));
+    let part = part_path(&root);
 
     download_archive(&part)?;
 
@@ -400,21 +499,21 @@ fn install_worker(data_dir: &Path) -> Result<RuntimeMarker, RuntimeError> {
         return Err(RuntimeError::Cancelled);
     }
 
-    set_state(RuntimeState::extracting(ARCHIVE_BYTES));
+    set_state(RuntimeState::extracting(archive_bytes()));
     if version_dir.exists() {
         fs::remove_dir_all(&version_dir)?;
     }
     fs::create_dir_all(&version_dir)?;
 
     let archive_file = File::open(&part)?;
-    let progress_reader = ProgressReader::new(archive_file, ARCHIVE_BYTES);
-    let exe_relative = extract_archive(progress_reader, &version_dir, &CANCEL)?;
+    let progress_reader = ProgressReader::new(archive_file, archive_bytes());
+    let exe_relative = extract_archive(progress_reader, &version_dir, archive, &CANCEL)?;
 
     remove_file_if_exists(&part);
 
     let marker = RuntimeMarker {
         version: OLLAMA_VERSION.to_string(),
-        sha256: ARCHIVE_SHA256.to_string(),
+        sha256: archive.sha256.to_string(),
         exe: format!("{OLLAMA_VERSION}/{}", slash_path(&exe_relative)),
         installed_at: iso8601_utc(SystemTime::now()),
     };
@@ -423,26 +522,28 @@ fn install_worker(data_dir: &Path) -> Result<RuntimeMarker, RuntimeError> {
     Ok(marker)
 }
 
+/// The in-progress download. Its extension does not matter: the pinned archive
+/// kind, not the name, decides how it is unpacked.
+fn part_path(root: &Path) -> PathBuf {
+    root.join(format!("ollama-{OLLAMA_VERSION}.part"))
+}
+
 /// Removes the part file and a partially unpacked version directory. Runs only
 /// after a failed or cancelled install; a valid marker is never touched because
 /// `install` short-circuits before spawning.
 fn cleanup_partial(data_dir: &Path) {
     let root = runtime_root(data_dir);
-    remove_file_if_exists(&root.join(format!("ollama-{OLLAMA_VERSION}.zip.part")));
+    remove_file_if_exists(&part_path(&root));
     let _ = fs::remove_dir_all(root.join(OLLAMA_VERSION));
 }
 
-/// Downloads and verifies the pinned archive into `dest`. The pinned archive is
-/// a Windows build, so other platforms refuse instead of fetching 1.6 GB they
-/// cannot run.
-#[cfg(not(windows))]
-fn download_archive(_dest: &Path) -> Result<(), RuntimeError> {
-    Err(RuntimeError::Unsupported)
-}
-
-/// Downloads and verifies the pinned archive into `dest`.
-#[cfg(windows)]
+/// Downloads and verifies this platform's pinned archive into `dest`. A target
+/// with no archive refuses instead of fetching up to 1.6 GB it cannot run.
 fn download_archive(dest: &Path) -> Result<(), RuntimeError> {
+    let Some(archive) = pinned() else {
+        return Err(RuntimeError::Unsupported);
+    };
+
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
         .connect_timeout(CONNECT_TIMEOUT)
@@ -459,15 +560,15 @@ fn download_archive(dest: &Path) -> Result<(), RuntimeError> {
         return Err(RuntimeError::Network);
     }
 
-    let total = response.content_length().unwrap_or(ARCHIVE_BYTES);
+    let total = response.content_length().unwrap_or(archive.bytes);
     set_progress(0, total);
 
     receive_to_file(
         &mut response,
         dest,
         &CANCEL,
-        ARCHIVE_BYTES,
-        ARCHIVE_SHA256,
+        archive.bytes,
+        archive.sha256,
         total,
         &mut |completed, total| set_progress(completed, total),
     )
@@ -476,7 +577,6 @@ fn download_archive(dest: &Path) -> Result<(), RuntimeError> {
 
 /// Streams `reader` into `dest`, verifying the byte count and SHA-256. On any
 /// failure the part file is deleted, so a retry never resumes from bad bytes.
-#[cfg(any(windows, test))]
 fn receive_to_file<R: Read>(
     reader: &mut R,
     dest: &Path,
@@ -501,7 +601,6 @@ fn receive_to_file<R: Read>(
     outcome
 }
 
-#[cfg(any(windows, test))]
 fn write_verified<R: Read>(
     reader: &mut R,
     dest: &Path,
@@ -554,14 +653,12 @@ fn write_verified<R: Read>(
 
 /// A writer that hashes and counts what passes through it, so the 1.6 GB
 /// archive is never read twice.
-#[cfg(any(windows, test))]
 struct HashingWriter<W> {
     inner: W,
     hasher: Sha256,
     written: u64,
 }
 
-#[cfg(any(windows, test))]
 impl<W> HashingWriter<W> {
     fn new(inner: W) -> Self {
         Self {
@@ -577,7 +674,6 @@ impl<W> HashingWriter<W> {
     }
 }
 
-#[cfg(any(windows, test))]
 impl<W: Write> Write for HashingWriter<W> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         let count = self.inner.write(buffer)?;
@@ -632,15 +728,43 @@ impl<R: Seek> Seek for ProgressReader<R> {
     }
 }
 
-/// Unpacks `reader` into `target` with zip-slip protection and returns the path
-/// of `ollama.exe` relative to `target`.
+/// Unpacks `reader` into `target` and returns the runtime executable's path
+/// relative to `target`.
 ///
-/// Accepts both layouts seen in release archives: entries at the archive root,
-/// or entries under one wrapping directory. Symbolic links are skipped; nothing
-/// is ever written outside `target`.
+/// The container, and the executable's name, come from the pinned row rather
+/// than from the host, so an archive for another platform can still be unpacked
+/// and inspected here. Every layout is written with the same path guard;
+/// symbolic links are skipped and nothing is ever written outside `target`.
 fn extract_archive<R: Read + Seek>(
     reader: R,
     target: &Path,
+    archive: &PinnedArchive,
+    cancel: &AtomicBool,
+) -> Result<PathBuf, RuntimeError> {
+    match archive.kind {
+        ArchiveKind::Zip => extract_zip(reader, target, archive.exe, cancel),
+        ArchiveKind::TarGz => extract_tar(
+            flate2::read::GzDecoder::new(reader),
+            target,
+            archive.exe,
+            cancel,
+        ),
+        ArchiveKind::TarZst => {
+            let decoder = ruzstd::decoding::StreamingDecoder::new(reader)
+                .map_err(|_| RuntimeError::Archive)?;
+            extract_tar(decoder, target, archive.exe, cancel)
+        }
+    }
+}
+
+/// Unpacks a zip into `target` and returns `exe`'s path relative to `target`.
+///
+/// Accepts both layouts seen in release archives: entries at the archive root,
+/// or entries under one wrapping directory.
+fn extract_zip<R: Read + Seek>(
+    reader: R,
+    target: &Path,
+    exe: &str,
     cancel: &AtomicBool,
 ) -> Result<PathBuf, RuntimeError> {
     let mut archive = zip::ZipArchive::new(reader).map_err(|_| RuntimeError::Archive)?;
@@ -668,7 +792,61 @@ fn extract_archive<R: Read + Seek>(
         io::copy(&mut entry, &mut file)?;
     }
 
-    find_ollama_exe(target).ok_or(RuntimeError::Archive)
+    find_exe(target, exe).ok_or(RuntimeError::Archive)
+}
+
+/// Unpacks a tar stream into `target` and returns `exe`'s path relative to
+/// `target`.
+///
+/// Only regular files are written. Directories, symbolic links, hard links,
+/// and special files are skipped, so a link that points outside the archive can
+/// never be materialised. On unix the entry's permission bits are kept, which
+/// leaves `bin/ollama` executable.
+fn extract_tar<R: Read>(
+    reader: R,
+    target: &Path,
+    exe: &str,
+    cancel: &AtomicBool,
+) -> Result<PathBuf, RuntimeError> {
+    let mut archive = tar::Archive::new(reader);
+    let entries = archive.entries().map_err(|_| RuntimeError::Archive)?;
+
+    for entry in entries {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(RuntimeError::Cancelled);
+        }
+
+        let mut entry = entry.map_err(|_| RuntimeError::Archive)?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+
+        let path = entry.path().map_err(|_| RuntimeError::Archive)?;
+        let name = path.to_string_lossy().into_owned();
+        let relative = entry_relative_path(&name).ok_or(RuntimeError::UnsafeEntry)?;
+        let destination = target.join(&relative);
+        if !destination.starts_with(target) {
+            return Err(RuntimeError::UnsafeEntry);
+        }
+
+        #[cfg(unix)]
+        let mode = entry.header().mode().ok().map(|mode| mode & 0o777);
+
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut file = File::create(&destination)?;
+        io::copy(&mut entry, &mut file)?;
+        drop(file);
+
+        #[cfg(unix)]
+        if let Some(mode) = mode {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&destination, fs::Permissions::from_mode(mode))?;
+        }
+    }
+
+    find_exe(target, exe).ok_or(RuntimeError::Archive)
 }
 
 /// A `/`- or `\`-separated archive entry converted to a safe relative path.
@@ -689,9 +867,10 @@ fn entry_relative_path(name: &str) -> Option<PathBuf> {
     Some(relative)
 }
 
-/// Finds `ollama.exe` anywhere under `root` and returns its `root`-relative path.
-fn find_ollama_exe(root: &Path) -> Option<PathBuf> {
-    let absolute = find_named_entry(root, OLLAMA_EXE, 0)?;
+/// Finds the executable named `name` anywhere under `root` and returns its
+/// `root`-relative path.
+fn find_exe(root: &Path, name: &str) -> Option<PathBuf> {
+    let absolute = find_named_entry(root, name, 0)?;
     absolute.strip_prefix(root).ok().map(Path::to_path_buf)
 }
 
@@ -736,7 +915,9 @@ fn read_marker(data_dir: &Path) -> Option<RuntimeMarker> {
     let bytes = fs::read(marker_path(data_dir)).ok()?;
     let marker: RuntimeMarker = serde_json::from_slice(&bytes).ok()?;
 
-    if marker.version != OLLAMA_VERSION || !marker.sha256.eq_ignore_ascii_case(ARCHIVE_SHA256) {
+    let digest_matches =
+        pinned().is_none_or(|archive| marker.sha256.eq_ignore_ascii_case(archive.sha256));
+    if marker.version != OLLAMA_VERSION || !digest_matches {
         return None;
     }
     marker_exe_path(&runtime_root(data_dir), &marker)?;
@@ -744,10 +925,12 @@ fn read_marker(data_dir: &Path) -> Option<RuntimeMarker> {
     Some(marker)
 }
 
-/// Resolves the marker's `exe` and confirms it is the expected file.
+/// Resolves the marker's `exe` and confirms it is this platform's executable.
+/// The marker is written by this host's install, so the file name must be the
+/// one this host's archive ships.
 fn marker_exe_path(root: &Path, marker: &RuntimeMarker) -> Option<PathBuf> {
     let relative = entry_relative_path(&marker.exe)?;
-    if relative.file_name().and_then(|value| value.to_str()) != Some(OLLAMA_EXE) {
+    if relative.file_name().and_then(|value| value.to_str()) != Some(exe_name()) {
         return None;
     }
     let absolute = root.join(relative);
@@ -778,7 +961,6 @@ fn slash_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-#[cfg(any(windows, test))]
 fn to_hex(bytes: impl AsRef<[u8]>) -> String {
     let mut hex = String::with_capacity(bytes.as_ref().len() * 2);
     for byte in bytes.as_ref() {
@@ -876,6 +1058,67 @@ mod tests {
         to_hex(hasher.finalize())
     }
 
+    /// A pinned row for an in-memory archive. The byte count and digest name the
+    /// real asset and are unused by extraction.
+    fn fixture_archive(kind: ArchiveKind, exe: &'static str) -> PinnedArchive {
+        PinnedArchive {
+            file: "fixture",
+            bytes: 0,
+            sha256: "",
+            kind,
+            exe,
+        }
+    }
+
+    /// An uncompressed tar holding `(name, contents, mode)` regular files.
+    fn build_tar(entries: &[(&str, &[u8], u32)]) -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, data, mode) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(*mode);
+            header.set_entry_type(tar::EntryType::Regular);
+            builder
+                .append_data(&mut header, name, *data)
+                .expect("a test tar entry should append");
+        }
+        builder.into_inner().expect("the test tar should finish")
+    }
+
+    fn gzip(bytes: &[u8]) -> Vec<u8> {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder
+            .write_all(bytes)
+            .expect("the test tar should compress");
+        encoder.finish().expect("the gzip stream should finish")
+    }
+
+    /// Overwrites the first tar header's 100-byte name field and recomputes its
+    /// checksum, so the archive stays well-formed while carrying `name`.
+    fn patch_tar_name(bytes: &mut [u8], name: &str) {
+        assert!(bytes.len() >= 512, "a tar starts with a 512-byte header");
+        assert!(name.len() <= 100, "a name field holds at most 100 bytes");
+
+        bytes[..100].fill(0);
+        bytes[..name.len()].copy_from_slice(name.as_bytes());
+        bytes[148..156].fill(b' ');
+
+        let sum: u32 = bytes[..512].iter().map(|byte| u32::from(*byte)).sum();
+        let checksum = format!("{sum:06o}\0 ");
+        bytes[148..156].copy_from_slice(checksum.as_bytes());
+    }
+
+    fn unhex(text: &str) -> Vec<u8> {
+        assert_eq!(text.len() % 2, 0, "hex text has an odd length");
+        text.as_bytes()
+            .chunks(2)
+            .map(|pair| {
+                let pair = std::str::from_utf8(pair).expect("hex text is ASCII");
+                u8::from_str_radix(pair, 16).expect("hex text holds only hex digits")
+            })
+            .collect()
+    }
+
     #[test]
     fn hashes_the_known_sha256_vector() {
         assert_eq!(
@@ -944,8 +1187,13 @@ mod tests {
             ("lib/nested/y.dll", b"nested"),
         ]);
 
-        let exe = extract_archive(Cursor::new(bytes), target, &AtomicBool::new(false))
-            .expect("a flat archive should extract");
+        let exe = extract_archive(
+            Cursor::new(bytes),
+            target,
+            &fixture_archive(ArchiveKind::Zip, "ollama.exe"),
+            &AtomicBool::new(false),
+        )
+        .expect("a flat archive should extract");
 
         assert_eq!(exe, PathBuf::from("ollama.exe"));
         assert_eq!(
@@ -965,8 +1213,13 @@ mod tests {
             ("ollama-v0.40.17/lib/x.dll", b"library"),
         ]);
 
-        let exe = extract_archive(Cursor::new(bytes), target, &AtomicBool::new(false))
-            .expect("a wrapping directory should extract");
+        let exe = extract_archive(
+            Cursor::new(bytes),
+            target,
+            &fixture_archive(ArchiveKind::Zip, "ollama.exe"),
+            &AtomicBool::new(false),
+        )
+        .expect("a wrapping directory should extract");
 
         assert_eq!(exe, PathBuf::from("ollama-v0.40.17").join("ollama.exe"));
         assert!(target.join(&exe).is_file());
@@ -980,7 +1233,12 @@ mod tests {
         fs::create_dir_all(&target).expect("the target directory should be creatable");
         let bytes = build_zip(&[("../escape.txt", b"escaped")]);
 
-        let result = extract_archive(Cursor::new(bytes), &target, &AtomicBool::new(false));
+        let result = extract_archive(
+            Cursor::new(bytes),
+            &target,
+            &fixture_archive(ArchiveKind::Zip, "ollama.exe"),
+            &AtomicBool::new(false),
+        );
 
         assert!(matches!(result, Err(RuntimeError::UnsafeEntry)));
         assert!(!root.join("runtime").join("escape.txt").exists());
@@ -992,9 +1250,218 @@ mod tests {
         let temp = TempDir::new("runtime-no-exe");
         let bytes = build_zip(&[("lib/x.dll", b"library")]);
 
-        let result = extract_archive(Cursor::new(bytes), temp.path(), &AtomicBool::new(false));
+        let result = extract_archive(
+            Cursor::new(bytes),
+            temp.path(),
+            &fixture_archive(ArchiveKind::Zip, "ollama.exe"),
+            &AtomicBool::new(false),
+        );
 
         assert!(matches!(result, Err(RuntimeError::Archive)));
+    }
+
+    #[test]
+    fn extracts_a_targz_archive_and_resolves_the_executable() {
+        let temp = TempDir::new("runtime-targz");
+        let target = temp.path();
+        let tar = build_tar(&[
+            ("bin/ollama", b"binary", 0o755),
+            ("lib/ollama/libggml-fixture.so", b"library", 0o644),
+        ]);
+
+        let exe = extract_archive(
+            Cursor::new(gzip(&tar)),
+            target,
+            &fixture_archive(ArchiveKind::TarGz, "ollama"),
+            &AtomicBool::new(false),
+        )
+        .expect("a gzipped tar should extract");
+
+        assert_eq!(exe, PathBuf::from("bin").join("ollama"));
+        assert_eq!(
+            fs::read(target.join("bin").join("ollama")).expect("the executable should exist"),
+            b"binary"
+        );
+        assert_eq!(
+            fs::read(target.join("lib").join("ollama").join("libggml-fixture.so"))
+                .expect("the library should exist"),
+            b"library"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(target.join("bin").join("ollama"))
+                .expect("the executable should exist")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o755, "the executable bit must be kept");
+        }
+    }
+
+    #[test]
+    fn rejects_a_tar_slip_entry_without_writing_outside_the_target() {
+        let temp = TempDir::new("runtime-tar-slip");
+        let root = temp.path();
+        let target = root.join("runtime").join(OLLAMA_VERSION);
+        fs::create_dir_all(&target).expect("the target directory should be creatable");
+        let mut tar = build_tar(&[("evil.bin", b"escaped", 0o644)]);
+        patch_tar_name(&mut tar, "../evil");
+
+        let result = extract_archive(
+            Cursor::new(gzip(&tar)),
+            &target,
+            &fixture_archive(ArchiveKind::TarGz, "ollama"),
+            &AtomicBool::new(false),
+        );
+
+        assert!(matches!(result, Err(RuntimeError::UnsafeEntry)));
+        assert!(!root.join("runtime").join("evil").exists());
+        assert!(!root.join("evil").exists());
+    }
+
+    #[test]
+    fn skips_a_tar_symlink_entry() {
+        let temp = TempDir::new("runtime-tar-link");
+        let target = temp.path();
+
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut link_header = tar::Header::new_gnu();
+        link_header.set_entry_type(tar::EntryType::Symlink);
+        link_header.set_size(0);
+        builder
+            .append_link(&mut link_header, "link", "/etc/passwd")
+            .expect("the test symlink should append");
+        let mut file_header = tar::Header::new_gnu();
+        file_header.set_size(6);
+        file_header.set_mode(0o755);
+        builder
+            .append_data(&mut file_header, "bin/ollama", &b"binary"[..])
+            .expect("the test executable should append");
+        let tar = builder.into_inner().expect("the test tar should finish");
+
+        let exe = extract_archive(
+            Cursor::new(gzip(&tar)),
+            target,
+            &fixture_archive(ArchiveKind::TarGz, "ollama"),
+            &AtomicBool::new(false),
+        )
+        .expect("a symlink should be skipped, not fail the install");
+
+        assert_eq!(exe, PathBuf::from("bin").join("ollama"));
+        assert!(target.join("bin").join("ollama").is_file());
+        assert!(
+            !target.join("link").exists(),
+            "a symlink must not be written"
+        );
+    }
+
+    #[test]
+    fn extracts_a_tar_zst_archive() {
+        // A zstd frame around a 10 KiB tar holding `bin/ollama` (mode 0755) and
+        // `lib/ollama/libggml-fixture.so` (mode 0644). Made once with
+        // `tar --format=gnu -cf - bin lib | zstd -19`, so the archive decoder is
+        // exercised against a real encoder rather than our own bytes.
+        let bytes = unhex(concat!(
+            "28b52ffd6000270d0500f206181b80b73a00b0746c5346e80b125f19eca84412fbcce6812174102809e630f248fa4cc28b",
+            "039720c86a8756bb82216249b441c06c0f85c6e07264785e635cb488945e08103807ee12113f2625d5bc6a1a2a9351f9ff",
+            "574affdf6cb2ce3da4f40a1700990f540fe0060228801bb0813af3c20d6340d540c6c006b080008dfcf5f800d99d3d50",
+            "a0da82453d374701b01870a028668ca15a0570ac5cc626e005"
+        ));
+        let temp = TempDir::new("runtime-tarzst");
+        let target = temp.path();
+
+        let exe = extract_archive(
+            Cursor::new(bytes),
+            target,
+            &fixture_archive(ArchiveKind::TarZst, "ollama"),
+            &AtomicBool::new(false),
+        )
+        .expect("a zstd tar should extract");
+
+        assert_eq!(exe, PathBuf::from("bin").join("ollama"));
+        assert_eq!(
+            fs::read(target.join("bin").join("ollama")).expect("the executable should exist"),
+            b"#!/bin/sh\necho researchSpace-fixture\n"
+        );
+        assert_eq!(
+            fs::read(target.join("lib").join("ollama").join("libggml-fixture.so"))
+                .expect("the library should exist"),
+            b"fixture"
+        );
+    }
+
+    /// Manual check against a downloaded release asset. Set
+    /// `OLLAMA_RUNTIME_ARCHIVE` to the asset path; `OLLAMA_RUNTIME_TARGET_DIR`
+    /// keeps the extracted tree, `OLLAMA_RUNTIME_SHA256` also verifies the
+    /// source. Never downloaded by the test itself.
+    #[test]
+    #[ignore = "needs a downloaded release asset in OLLAMA_RUNTIME_ARCHIVE"]
+    fn real_archive_installs_its_runtime() {
+        let Ok(archive_path) = std::env::var("OLLAMA_RUNTIME_ARCHIVE") else {
+            println!("skipping real_archive_installs_its_runtime: OLLAMA_RUNTIME_ARCHIVE is unset");
+            return;
+        };
+        let archive_path = PathBuf::from(archive_path);
+        let (kind, exe) = match archive_path.extension().and_then(|value| value.to_str()) {
+            Some("zip") => (ArchiveKind::Zip, "ollama.exe"),
+            Some("tgz") => (ArchiveKind::TarGz, "ollama"),
+            Some("zst") => (ArchiveKind::TarZst, "ollama"),
+            other => panic!("unknown release asset extension: {other:?}"),
+        };
+
+        let persistent = std::env::var_os("OLLAMA_RUNTIME_TARGET_DIR").map(PathBuf::from);
+        let temp;
+        let target = match &persistent {
+            Some(dir) => {
+                fs::create_dir_all(dir)
+                    .expect("the requested target directory should be creatable");
+                dir.as_path()
+            }
+            None => {
+                temp = TempDir::new("runtime-real-archive");
+                temp.path()
+            }
+        };
+
+        if let Ok(expected) = std::env::var("OLLAMA_RUNTIME_SHA256") {
+            let mut source = File::open(&archive_path).expect("the archive should open");
+            let mut hasher = Sha256::new();
+            let mut buffer = vec![0_u8; 256 * 1024];
+            loop {
+                let count = source.read(&mut buffer).expect("the archive should read");
+                if count == 0 {
+                    break;
+                }
+                hasher.update(&buffer[..count]);
+            }
+            assert!(
+                to_hex(hasher.finalize()).eq_ignore_ascii_case(&expected),
+                "the archive digest did not match OLLAMA_RUNTIME_SHA256"
+            );
+        }
+
+        let file = File::open(&archive_path).expect("the archive should open");
+        let started = std::time::Instant::now();
+        let exe_relative = extract_archive(
+            file,
+            target,
+            &fixture_archive(kind, exe),
+            &AtomicBool::new(false),
+        )
+        .expect("the real archive should extract");
+        let elapsed = started.elapsed();
+
+        let exe_path = target.join(&exe_relative);
+        let size = fs::metadata(&exe_path)
+            .expect("the extracted executable should exist")
+            .len();
+        println!(
+            "{} extracted in {elapsed:?}; executable {} ({size} bytes)",
+            archive_path.display(),
+            exe_path.display()
+        );
+        assert!(size > 0, "the extracted executable should be non-empty");
     }
 
     #[test]
@@ -1003,11 +1470,14 @@ mod tests {
         let root = runtime_root(temp.path());
         let version_dir = root.join(OLLAMA_VERSION);
         fs::create_dir_all(&version_dir).expect("the version directory should be creatable");
-        fs::write(version_dir.join(OLLAMA_EXE), b"binary").expect("the executable should write");
+        fs::write(version_dir.join(exe_name()), b"binary").expect("the executable should write");
         let marker = RuntimeMarker {
             version: OLLAMA_VERSION.to_string(),
-            sha256: ARCHIVE_SHA256.to_string(),
-            exe: format!("{OLLAMA_VERSION}/{OLLAMA_EXE}"),
+            sha256: pinned()
+                .expect("the host has a pinned archive")
+                .sha256
+                .to_string(),
+            exe: format!("{OLLAMA_VERSION}/{}", exe_name()),
             installed_at: "2026-11-22T10:00:00.000Z".to_string(),
         };
         write_marker(&root, &marker).expect("the marker should write");
@@ -1017,7 +1487,7 @@ mod tests {
             installed_version(temp.path()),
             Some(OLLAMA_VERSION.to_string())
         );
-        assert_eq!(ollama_exe(temp.path()), Some(version_dir.join(OLLAMA_EXE)));
+        assert_eq!(ollama_exe(temp.path()), Some(version_dir.join(exe_name())));
     }
 
     #[test]
@@ -1037,8 +1507,11 @@ mod tests {
             &root,
             &RuntimeMarker {
                 version: OLLAMA_VERSION.to_string(),
-                sha256: ARCHIVE_SHA256.to_string(),
-                exe: format!("{OLLAMA_VERSION}/{OLLAMA_EXE}"),
+                sha256: pinned()
+                    .expect("the host has a pinned archive")
+                    .sha256
+                    .to_string(),
+                exe: format!("{OLLAMA_VERSION}/{}", exe_name()),
                 installed_at: "2026-11-22T10:00:00.000Z".to_string(),
             }
         )
@@ -1053,13 +1526,16 @@ mod tests {
         let root = runtime_root(temp.path());
         let version_dir = root.join(OLLAMA_VERSION);
         fs::create_dir_all(&version_dir).expect("the version directory should be creatable");
-        fs::write(version_dir.join(OLLAMA_EXE), b"binary").expect("the executable should write");
+        fs::write(version_dir.join(exe_name()), b"binary").expect("the executable should write");
         write_marker(
             &root,
             &RuntimeMarker {
                 version: OLLAMA_VERSION.to_string(),
-                sha256: ARCHIVE_SHA256.to_string(),
-                exe: format!("{OLLAMA_VERSION}/{OLLAMA_EXE}"),
+                sha256: pinned()
+                    .expect("the host has a pinned archive")
+                    .sha256
+                    .to_string(),
+                exe: format!("{OLLAMA_VERSION}/{}", exe_name()),
                 installed_at: "2026-11-22T10:00:00.000Z".to_string(),
             },
         )
@@ -1094,13 +1570,16 @@ mod tests {
         let root = runtime_root(temp.path());
         let version_dir = root.join(OLLAMA_VERSION);
         fs::create_dir_all(&version_dir).expect("the version directory should be creatable");
-        fs::write(version_dir.join(OLLAMA_EXE), b"binary").expect("the executable should write");
+        fs::write(version_dir.join(exe_name()), b"binary").expect("the executable should write");
         write_marker(
             &root,
             &RuntimeMarker {
                 version: OLLAMA_VERSION.to_string(),
-                sha256: ARCHIVE_SHA256.to_string(),
-                exe: format!("{OLLAMA_VERSION}/{OLLAMA_EXE}"),
+                sha256: pinned()
+                    .expect("the host has a pinned archive")
+                    .sha256
+                    .to_string(),
+                exe: format!("{OLLAMA_VERSION}/{}", exe_name()),
                 installed_at: "2026-11-22T10:00:00.000Z".to_string(),
             },
         )
@@ -1227,15 +1706,15 @@ mod tests {
         let _guard = STATE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         let _ = state();
 
-        set_state(RuntimeState::downloading(ARCHIVE_BYTES));
-        set_progress(1_024, ARCHIVE_BYTES);
+        set_state(RuntimeState::downloading(archive_bytes()));
+        set_progress(1_024, archive_bytes());
         let downloading = state();
         assert_eq!(downloading.phase, RuntimePhase::Downloading);
         assert_eq!(downloading.completed, 1_024);
-        assert_eq!(downloading.total, ARCHIVE_BYTES);
+        assert_eq!(downloading.total, archive_bytes());
 
-        set_state(RuntimeState::extracting(ARCHIVE_BYTES));
-        set_progress(ARCHIVE_BYTES, ARCHIVE_BYTES);
+        set_state(RuntimeState::extracting(archive_bytes()));
+        set_progress(archive_bytes(), archive_bytes());
         assert_eq!(state().phase, RuntimePhase::Extracting);
 
         set_state(RuntimeState::failed(CHECKSUM_FAILED));
@@ -1261,7 +1740,7 @@ mod tests {
     fn progress_is_ignored_once_the_phase_is_terminal() {
         let _guard = STATE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         set_state(RuntimeState::ready(OLLAMA_VERSION));
-        set_progress(5_000, ARCHIVE_BYTES);
+        set_progress(5_000, archive_bytes());
         assert_eq!(state().completed, 0, "a late callback must not regress");
     }
 
@@ -1291,22 +1770,6 @@ mod tests {
         assert!(url.contains(OLLAMA_VERSION));
     }
 
-    #[cfg(not(windows))]
-    #[test]
-    fn refuses_the_bundled_download_off_windows() {
-        let temp = TempDir::new("runtime-unsupported");
-        let dest = temp.path().join("part.zip");
-
-        let result = download_archive(&dest);
-
-        assert!(matches!(result, Err(RuntimeError::Unsupported)));
-        assert!(!dest.exists(), "no part file must be written");
-        assert_eq!(
-            RuntimeError::Unsupported.user_message(),
-            UNSUPPORTED_PLATFORM
-        );
-    }
-
     #[test]
     fn maps_errors_to_fixed_user_sentences() {
         for (error, expected) in [
@@ -1315,6 +1778,7 @@ mod tests {
             (RuntimeError::Archive, EXTRACT_FAILED),
             (RuntimeError::UnsafeEntry, EXTRACT_FAILED),
             (RuntimeError::Marker, INSTALL_FAILED),
+            (RuntimeError::Unsupported, UNSUPPORTED_PLATFORM),
         ] {
             let message = error.user_message();
             assert_eq!(message, expected);

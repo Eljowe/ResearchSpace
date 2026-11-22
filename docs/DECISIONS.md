@@ -15,7 +15,8 @@ Architecture Decision Records. Statuses: `accepted`, `deferred`, `superseded`. D
 | ADR-009 | No auth, no sync, no collaboration in v1 | accepted | 2026-11-20 |
 | ADR-010 | One SQLite job queue with two consumers | accepted | 2026-11-21 |
 | ADR-011 | Local model via Ollama, loopback from the Rust shell | superseded | 2026-11-22 |
-| ADR-012 | On-demand portable Ollama runtime | accepted | 2026-11-22 |
+| ADR-012 | On-demand portable Ollama runtime | superseded | 2026-11-22 |
+| ADR-013 | Per-platform portable Ollama runtime | accepted | 2026-11-22 |
 
 ## ADR-001: Tauri v2 over Electron
 
@@ -112,6 +113,14 @@ Architecture Decision Records. Statuses: `accepted`, `deferred`, `superseded`. D
 **Decision.** On first local use the app downloads the pinned portable `ollama-windows-amd64.zip` (Ollama v0.40.17, 1,618,522,644 bytes, SHA-256 pinned in `src-tauri/src/local_runtime/mod.rs`), verifies size and hash, and unpacks it under `<app local data dir>/runtime/ollama/<version>/`. An Ollama already running on `127.0.0.1:11434` is preferred and nothing is started; otherwise the app runs its own `ollama.exe serve` on a private loopback port (`11435`-`11445`, or an OS-assigned one) with `OLLAMA_HOST` on that port, models under `<app local data dir>/models`, `OLLAMA_NO_CLOUD=1`, an 8192 context, one loaded model and one parallel request, no console window, and the child killed on application exit. The model is pulled separately with `POST /api/pull`. The installer ships no runtime; a bundled offline installer is deferred.
 
 **Consequences.** First setup downloads about 1.6 GB (runtime) and about 2.5 GB (model) and needs roughly 7 GB free while it runs. Antivirus and firewall software may scrutinise the download and the spawned child, and a child process can outlive a crash without the exit hook. The app owns the runtime version, so a runtime update is an app release rather than a user action. The model stays on disk after uninstall by default because the app data directory is not removed automatically. Offline first-run and a bundled installer remain open, and need their own ADR.
+
+## ADR-013: Per-platform portable Ollama runtime
+
+**Context.** ADR-012 shipped a single portable runtime, the Windows zip, so macOS and Linux fell back to a manual Ollama install and a probe of `127.0.0.1:11434`. That split one feature into a managed path on one platform and an unmanaged one on two others, and the fallback was the step ADR-012 existed to remove.
+
+**Decision.** Pin one archive per platform family from the same Ollama v0.40.17 release, each with the byte count and SHA-256 published in the release's `sha256sum.txt`: the Windows zip (`ollama-windows-amd64.zip`, `ollama-windows-arm64.zip`), the universal macOS `ollama-darwin.tgz`, and the Linux `ollama-linux-amd64.tar.zst` / `ollama-linux-arm64.tar.zst`. zstd is decoded in pure Rust with `ruzstd`, which sets the MSRV at 1.87. Extraction keeps the archive's own shape — `ollama.exe` on Windows, a flat bundle on macOS, and `bin/` plus `lib/ollama/` on Linux, where the binary finds its runner libraries at `<exe dir>/../lib/ollama` — rejects absolute paths, `..` and drive prefixes, skips symlinks, and preserves the tar header's mode so the Linux binary stays executable. The result is the same everywhere: `<app local data dir>/runtime/ollama/<version>/`, an already-running Ollama on `127.0.0.1:11434` preferred, else a private `serve` on a loopback port, `OLLAMA_NO_CLOUD=1`, models under the app local data dir, and the child killed on exit. A platform with no pinned archive says so and uses an external server.
+
+**Consequences.** One code path with a per-platform table replaces a Windows-only one, so a runtime update remains an app release on every platform. The download is about 180 MB on macOS against roughly 1.5 GB on Linux and 1.6 GB on Windows, and the model (~2.5 GB) still needs the network; the installer ships no runtime either way. Windows arm64 is covered by the same table rather than a special case. macOS and Linux remain unproven until a build runs there: the archives and the extraction code were exercised on a Windows host, not the resulting application. Offline first-run and a bundled installer still need their own ADR.
 
 ## How decisions change
 

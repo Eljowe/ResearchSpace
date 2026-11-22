@@ -147,7 +147,7 @@ pub fn run() {
     };
 
     // The private model server is a child of this process; kill it on the way
-    // out so no `ollama.exe` outlives the app.
+    // out so no bundled model server outlives the app.
     app.run(|_handle, event| {
         if matches!(event, tauri::RunEvent::Exit) {
             local_runtime::service::stop();

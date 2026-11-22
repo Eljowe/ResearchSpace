@@ -3,7 +3,7 @@ name = "researchspace"
 version = "0.1.0"
 description = "Desktop-first reading and sense-making workspace for academic papers."
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.87"
 
 [lib]
 # The binary entry point calls `researchspace_lib::run()`.
@@ -33,6 +33,14 @@ uuid = { version = "1", features = ["v7"] }
 # deflate codec (zlib-rs backend) is enabled: the archive uses deflate, and the
 # default feature set would pull in bzip2, lzma, zstd, AES, and zopfli.
 zip = { version = "7.4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Unpacking the same runtime on macOS (`ollama-darwin.tgz`) and Linux
+# (`ollama-linux-*.tar.zst`), for the on-demand runtime on every target. Both
+# decoders are pure Rust, as the project keeps native C codecs out of the build:
+# flate2 uses zlib-rs (already in the tree through zip), tar handles the format
+# only, and ruzstd decodes zstd. `ruzstd` needs `std` for its `Read` decoder.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+tar = { version = "0.4", default-features = false }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 
 # OS keychain access for provider API keys, one backend per platform: Windows
 # Credential Manager, macOS Keychain, and the freedesktop Secret Service on Linux.

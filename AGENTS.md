@@ -8,7 +8,7 @@ Windows 10/11 x64 is the primary target; WebView2 is assumed present. macOS 11+ 
 
 | Layer | Choice |
 |---|---|
-| Shell | Tauri 2.x (Rust stable, 1.80+) |
+| Shell | Tauri 2.x (Rust stable, 1.87+) |
 | UI | React 19.x, TypeScript 5.7+, Vite 7.x |
 | Routing | React Router 7.x (library mode) |
 | Styling | Plain CSS with design tokens in `src/styles/tokens.css`; no CSS-in-JS |

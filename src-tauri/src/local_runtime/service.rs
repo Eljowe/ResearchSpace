@@ -1,10 +1,11 @@
 //! The private Ollama server: endpoint resolution, start, health, and stop.
 //!
-//! The app ships its own runtime (see [`super::ollama_exe`]), so a user needs no
-//! separate Ollama install. On the first local use [`ensure_started`] prefers a
-//! server the user already runs on `127.0.0.1:11434`; otherwise it spawns the
-//! pinned `ollama.exe serve` on a private loopback port, with its models under
-//! `<data dir>/models`.
+//! The app ships its own runtime for every supported platform (see
+//! [`super::ollama_exe`]), so a user needs no separate Ollama install. On the
+//! first local use [`ensure_started`] prefers a server the user already runs on
+//! `127.0.0.1:11434`; otherwise it spawns the bundled runtime on a private
+//! loopback port, with its models under `<data dir>/models`. The managed child
+//! is the platform's `ollama` binary (Windows `ollama.exe`).
 //!
 //! The server is process-global and outlives individual commands: the child
 //! handle is kept for the life of the app and killed on exit. Probes are short
@@ -15,46 +16,37 @@
 //! probe only parses model names from `/api/tags`.
 
 use std::io;
-#[cfg(windows)]
 use std::net::TcpListener;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Child;
-#[cfg(windows)]
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
-#[cfg(windows)]
 use std::time::Instant;
 
 use serde::Serialize;
 use thiserror::Error;
 
-#[cfg(windows)]
 use super::{installed_version, ollama_exe, OLLAMA_VERSION};
 use crate::local_llm::{model_names_from_tags, DEFAULT_ENDPOINT};
 
 /// Ports tried, in order, for the private server. They start just above
 /// Ollama's default so an existing install is never shadowed.
-#[cfg(any(windows, test))]
 pub const PREFERRED_PORTS: [u16; 11] = [
     11435, 11436, 11437, 11438, 11439, 11440, 11441, 11442, 11443, 11444, 11445,
 ];
 
 /// Directory under the data dir that holds downloaded model blobs.
-#[cfg(windows)]
 const MODELS_DIR: &str = "models";
 /// The only address a managed server is bound to.
-#[cfg(any(windows, test))]
 const HOST: &str = "127.0.0.1";
 /// `/api/tags` budget for health checks; a listing is local and small.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(700);
 /// How long a freshly spawned server has to answer a listing.
-#[cfg(windows)]
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// Poll interval while the server warms up.
-#[cfg(windows)]
 const START_STEP: Duration = Duration::from_millis(250);
 
 const START_FAILED: &str = "The local model server did not start. Try again, or check that another program is not using the port.";
@@ -246,13 +238,6 @@ fn stop_running() -> Option<RunningService> {
 }
 
 /// Starts the pinned runtime, or reports that it is not installed.
-#[cfg(not(windows))]
-fn start_managed(_data_dir: &Path) -> Result<LocalServiceStatus, ServiceError> {
-    // v1 targets Windows; the archive only carries `ollama.exe`.
-    Ok(LocalServiceStatus::not_installed())
-}
-
-#[cfg(windows)]
 fn start_managed(data_dir: &Path) -> Result<LocalServiceStatus, ServiceError> {
     let Some(exe) = ollama_exe(data_dir) else {
         return Ok(LocalServiceStatus::not_installed());
@@ -283,7 +268,6 @@ fn start_managed(data_dir: &Path) -> Result<LocalServiceStatus, ServiceError> {
 }
 
 /// The private server's environment. Split out so a test can pin every value.
-#[cfg(any(windows, test))]
 fn environment(port: u16, models_dir: &Path) -> Vec<(String, String)> {
     vec![
         ("OLLAMA_HOST".to_string(), format!("{HOST}:{port}")),
@@ -300,18 +284,15 @@ fn environment(port: u16, models_dir: &Path) -> Vec<(String, String)> {
 }
 
 /// The first preferred port the checker accepts, or `None` when all are taken.
-#[cfg(any(windows, test))]
 fn preferred_port(is_free: impl Fn(u16) -> bool) -> Option<u16> {
     PREFERRED_PORTS.into_iter().find(|port| is_free(*port))
 }
 
-#[cfg(any(windows, test))]
 fn endpoint_for(port: u16) -> String {
     format!("http://{HOST}:{port}")
 }
 
 /// A private port: a preferred one when bindable, else one the OS assigns.
-#[cfg(windows)]
 fn choose_port() -> io::Result<u16> {
     // The listener is dropped before the server binds; the check only rules out
     // an address another process already owns.
@@ -325,10 +306,10 @@ fn choose_port() -> io::Result<u16> {
     Ok(port)
 }
 
-/// Spawns `ollama.exe serve` for the private endpoint.
-#[cfg(windows)]
+/// Spawns the bundled runtime's `ollama serve` for the private endpoint.
 fn spawn_server(exe: &Path, models_dir: &Path, port: u16) -> Result<Child, ServiceError> {
     // Windows: never flash a console window for the background server.
+    #[cfg(windows)]
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let mut command = Command::new(exe);
@@ -343,13 +324,13 @@ fn spawn_server(exe: &Path, models_dir: &Path, port: u16) -> Result<Child, Servi
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
 
     Ok(command.spawn()?)
 }
 
 /// Polls `/api/tags` until the server answers or the child exits/times out.
-#[cfg(windows)]
 fn wait_for_server(endpoint: &str, child: &mut Child) -> Option<Vec<String>> {
     let deadline = Instant::now() + START_TIMEOUT;
     loop {
@@ -391,12 +372,38 @@ fn probe_models(endpoint: &str) -> Option<Vec<String>> {
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
-    use std::process::{Command, Stdio};
     use std::sync::Mutex as StdMutex;
 
     /// Tests that touch the process-wide service take this lock.
     static SERVICE_LOCK: StdMutex<()> = StdMutex::new(());
+
+    /// A process that stays alive until it is killed, without a shell.
+    #[cfg(windows)]
+    fn long_running_process() -> Command {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "ping -n 60 127.0.0.1"]);
+        command
+    }
+
+    #[cfg(not(windows))]
+    fn long_running_process() -> Command {
+        let mut command = Command::new("sleep");
+        command.arg("60");
+        command
+    }
+
+    /// A process that exits at once.
+    #[cfg(windows)]
+    fn short_lived_process() -> Command {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "exit 0"]);
+        command
+    }
+
+    #[cfg(not(windows))]
+    fn short_lived_process() -> Command {
+        Command::new("true")
+    }
 
     #[test]
     fn builds_the_managed_environment_map() {
@@ -496,7 +503,6 @@ mod tests {
         assert_eq!(active_endpoint(), None);
     }
 
-    #[cfg(windows)]
     #[test]
     fn a_live_child_survives_a_missed_probe() {
         let _guard = SERVICE_LOCK
@@ -505,8 +511,7 @@ mod tests {
 
         // A process that stays alive, with an endpoint nothing listens on, so
         // the `/api/tags` probe is guaranteed to miss.
-        let child = Command::new("cmd")
-            .args(["/C", "ping -n 60 127.0.0.1"])
+        let child = long_running_process()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -540,15 +545,13 @@ mod tests {
         assert!(managed_status().is_none());
     }
 
-    #[cfg(windows)]
     #[test]
     fn an_exited_child_is_not_managed() {
         let _guard = SERVICE_LOCK
             .lock()
             .unwrap_or_else(|error| error.into_inner());
 
-        let mut child = Command::new("cmd")
-            .args(["/C", "exit 0"])
+        let mut child = short_lived_process()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -570,15 +573,13 @@ mod tests {
         let _ = stop_running();
     }
 
-    #[cfg(windows)]
     #[test]
     fn stop_kills_and_reaps_the_managed_child() {
         let _guard = SERVICE_LOCK
             .lock()
             .unwrap_or_else(|error| error.into_inner());
 
-        let child = Command::new("cmd")
-            .args(["/C", "ping -n 60 127.0.0.1"])
+        let child = long_running_process()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
