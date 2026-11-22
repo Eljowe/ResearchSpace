@@ -106,6 +106,16 @@ export function splitSnippetMarks(snippet: string): SnippetSegment[] {
   return segments.filter((segment) => segment.text.length > 0);
 }
 
+/**
+ * Destination for one hit. Papers keep their reader route; a note is addressed
+ * by the notes screen's existing `?note=<id>` parameter, so a reload or a
+ * back/forward navigation lands on the same note.
+ */
+export function searchHitPath(hit: Pick<SearchHit, 'kind' | 'id'>): string {
+  if (hit.kind === 'source') return `/reader/${encodeURIComponent(hit.id)}`;
+  return `/notes?note=${encodeURIComponent(hit.id)}`;
+}
+
 /** Groups hits in the order the page renders them. */
 export function groupSearchResults(hits: readonly SearchHit[]): SearchGroups {
   const sources: SearchHit[] = [];

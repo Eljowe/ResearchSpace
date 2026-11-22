@@ -5,7 +5,8 @@ import { messageFor } from '../../lib/errors';
 import type { SearchHit } from '../../services/contracts';
 import { searchAll } from '../../services/search';
 import { activeProjectOf, useProjects } from '../projects/projectStore';
-import { groupSearchResults, splitSnippetMarks } from './searchModel';
+import { groupSearchResults, searchHitPath, splitSnippetMarks } from './searchModel';
+import './search.css';
 
 const SUGGESTIONS = ['routing', 'transformers', 'retrieval', 'attention'];
 const DEBOUNCE_MS = 200;
@@ -129,7 +130,6 @@ export default function Search() {
     <div className="page">
       <div className="page__head">
         <div className="page__head-main">
-          <p className="eyebrow">Search</p>
           <h1 className="page__title">
             {urlQuery.length === 0 ? 'Search the workspace' : `Results for “${urlQuery}”`}
           </h1>
@@ -200,20 +200,17 @@ export default function Search() {
           ) : null}
 
           {urlQuery.length === 0 ? (
-            <div className="card settings__card" style={{ marginTop: 18 }}>
-              <p className="eyebrow">Try a query</p>
-              <div className="chip-row" style={{ marginTop: 10 }}>
-                {SUGGESTIONS.map((suggestion) => (
-                  <Link
-                    key={suggestion}
-                    className="chip"
-                    to={`/search?q=${encodeURIComponent(suggestion)}`}
-                  >
-                    <SearchIcon size={12} />
-                    {suggestion}
-                  </Link>
-                ))}
-              </div>
+            <div className="chip-row" style={{ marginTop: 18 }}>
+              {SUGGESTIONS.map((suggestion) => (
+                <Link
+                  key={suggestion}
+                  className="chip"
+                  to={`/search?q=${encodeURIComponent(suggestion)}`}
+                >
+                  <SearchIcon size={12} />
+                  {suggestion}
+                </Link>
+              ))}
             </div>
           ) : null}
 
@@ -233,7 +230,7 @@ export default function Search() {
                 Papers <span className="mono">{groups.sources.length}</span>
               </h2>
               {groups.sources.map((hit) => (
-                <Link className="search-result" key={hit.id} to={`/reader/${hit.id}`}>
+                <Link className="search-result" key={hit.id} to={searchHitPath(hit)}>
                   <div className="search-result__title">{hit.title}</div>
                   <HighlightedSnippet snippet={hit.snippet} />
                   <div className="search-result__meta">Open paper in the reader</div>
@@ -248,10 +245,10 @@ export default function Search() {
                 Notes <span className="mono">{groups.notes.length}</span>
               </h2>
               {groups.notes.map((hit) => (
-                <Link className="search-result" key={hit.id} to="/notes">
+                <Link className="search-result" key={hit.id} to={searchHitPath(hit)}>
                   <div className="search-result__title">{hit.title}</div>
                   <HighlightedSnippet snippet={hit.snippet} />
-                  <div className="search-result__meta">Open notes</div>
+                  <div className="search-result__meta">Open this note</div>
                 </Link>
               ))}
             </section>

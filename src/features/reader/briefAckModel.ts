@@ -158,10 +158,10 @@ export function topbarStatusLabel(
   model: string,
 ): { text: string; offline: boolean } {
   if (providerId === 'mock') {
-    return { text: 'Offline · Mock provider', offline: true };
+    return { text: 'Offline, Mock provider', offline: true };
   }
   return {
-    text: `${shortProviderLabel(providerId)} · ${effectiveModelLabel(providerId, model)}`,
+    text: `${shortProviderLabel(providerId)}, ${effectiveModelLabel(providerId, model)}`,
     offline: false,
   };
 }

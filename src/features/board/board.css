@@ -1,0 +1,73 @@
+/* Hallmark · v2.0.0 · theme: studio (by request) · genre: editorial · scope: app · shape: app screen · date: 2026-11-22 */
+
+/*
+ * Board additions for the printed-mark pass.
+ *
+ * The canvas grid, the card frame, radii and hairlines live in
+ * `src/styles/base.css`; this file only settles the node identity marks and
+ * the card typography: one neutral printed mark per kind, the accent reserved
+ * for the selected card, and the numeric foot set in the body face.
+ */
+
+/* Every kind carries the same neutral printed mark. */
+.board-node .board-node__dot,
+.board-node--paper .board-node__dot,
+.board-node--note .board-node__dot,
+.board-node--text .board-node__dot,
+.board-node--group .board-node__dot,
+.board-node--placeholder .board-node__dot {
+  background: var(--muted-2);
+}
+
+/* Only the selected card takes the single accent. */
+.react-flow__node.selected .board-node__dot {
+  background: var(--accent);
+}
+
+/*
+ * Gate 73: Chrome 157 normalises `display: -webkit-box` to `flow-root`, so
+ * `-webkit-line-clamp` stops clipping and the third line stays in layout under
+ * the meta. Every line here is one line with a real ellipsis instead.
+ * 620 is a synthetic weight; 500 is the body face's real medium.
+ */
+.board-node__title {
+  display: block;
+  overflow: hidden;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.board-node__meta,
+.board-node__body {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A squeezed flex child had height 0 and painted its text over the foot hint. */
+.board-node__body {
+  min-height: 1.4em;
+}
+
+/* The hint sits as a direct card child and was inflating the card by ~6px. */
+.board-node__hint {
+  font-size: 12px;
+}
+
+/*
+ * One-line text must not set the card's min-content width. Without this the
+ * nowrap title widened the card past its node frame and the foot painted over
+ * the canvas beside it (gate 73).
+ */
+.board-node__card {
+  min-width: 0;
+}
+
+.board-node__foot {
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}

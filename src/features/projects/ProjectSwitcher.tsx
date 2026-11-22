@@ -3,9 +3,11 @@
  *
  * One menu drives both controls: the rail `<select>` above Collections and the
  * global chip in the top bar. "All projects" is the default; archived projects
- * are hidden unless one is already active, in which case it stays visible and
- * dimmed. Every switch is announced in a live region and persisted through the
- * settings service by `projectStore`.
+ * are never selectable and leave the list as soon as they are archived. If the
+ * active project was archived, the store falls back to "All projects". Every
+ * switch is announced in a live region and persisted through the settings
+ * service by `projectStore`. Rename and archive act on the active project with
+ * inline disclosure rather than a modal.
  */
 
 import {
@@ -22,21 +24,21 @@ import { PROJECT_NAME_MAX_LENGTH, type ProjectRecord } from '../../services/cont
 import { createProject } from '../../services/projects';
 import {
   activeProjectOf,
+  archiveProject,
   refreshProjects,
+  renameProject,
   setActiveProject,
   useProjects,
   type ProjectsSnapshot,
 } from './projectStore';
 
-/** Projects the switchers show: live ones plus the active archived one. */
+/** Projects the switchers show: archived ones are never selectable. */
 export function visibleProjects(state: ProjectsSnapshot): ProjectRecord[] {
-  return state.projects.filter(
-    (project) => project.archivedAt === null || project.id === state.activeId,
-  );
+  return state.projects.filter((project) => project.archivedAt === null);
 }
 
 function projectLabel(project: ProjectRecord): string {
-  return project.archivedAt === null ? project.name : `${project.name} (archived)`;
+  return project.name;
 }
 
 /** "Project: Thesis, 34 papers" in a visually hidden polite region. */
@@ -134,10 +136,152 @@ export function NewProjectForm({
   );
 }
 
+type ProjectActionMode = 'idle' | 'rename' | 'archive';
+
+/** Inline rename and archive controls for the active project. */
+export function ProjectActions({ project }: { project: ProjectRecord }) {
+  const fieldId = useId();
+  const [mode, setMode] = useState<ProjectActionMode>('idle');
+  const [name, setName] = useState(project.name);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setMode('idle');
+    setName(project.name);
+    setError(null);
+  }, [project.id, project.name]);
+
+  const submitRename = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (busy) return;
+    if (trimmed.length === 0) {
+      setError('A project name is required.');
+      return;
+    }
+    if (trimmed === project.name) {
+      setMode('idle');
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    void renameProject(project.id, trimmed)
+      .then(() => {
+        setMode('idle');
+      })
+      .catch((caught: unknown) => {
+        setError(errorText(caught));
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  };
+
+  const confirmArchive = (): void => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    void archiveProject(project.id)
+      .then(() => {
+        setMode('idle');
+      })
+      .catch((caught: unknown) => {
+        setError(errorText(caught));
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  };
+
+  if (mode === 'rename') {
+    return (
+      <form
+        onSubmit={submitRename}
+        aria-label={`Rename ${project.name}`}
+        style={{ display: 'grid', gap: 4 }}
+      >
+        <label className="field__label" htmlFor={`${fieldId}-rename`}>
+          Rename project
+        </label>
+        <div className="form-row" style={{ gap: 6 }}>
+          <input
+            id={`${fieldId}-rename`}
+            className="input"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={PROJECT_NAME_MAX_LENGTH}
+            autoComplete="off"
+            autoFocus
+            disabled={busy}
+          />
+          <button type="submit" className="btn btn--sm" disabled={busy || name.trim().length === 0}>
+            {busy ? 'Saving…' : 'Save'}
+          </button>
+          <button
+            type="button"
+            className="btn btn--sm"
+            onClick={() => setMode('idle')}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+        </div>
+        {error === null ? null : (
+          <p className="field__hint" role="alert" style={{ margin: 0, color: 'var(--danger)' }}>
+            {error}
+          </p>
+        )}
+      </form>
+    );
+  }
+
+  if (mode === 'archive') {
+    return (
+      <div role="group" aria-label={`Archive ${project.name}`} style={{ display: 'grid', gap: 4 }}>
+        <p className="field__hint" style={{ margin: 0 }}>
+          Archive “{project.name}”? Its papers and notes stay in the library.
+        </p>
+        <div className="form-row" style={{ gap: 6 }}>
+          <button type="button" className="btn btn--sm" onClick={confirmArchive} disabled={busy}>
+            {busy ? 'Archiving…' : 'Archive'}
+          </button>
+          <button
+            type="button"
+            className="btn btn--sm"
+            onClick={() => setMode('idle')}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+        </div>
+        {error === null ? null : (
+          <p className="field__hint" role="alert" style={{ margin: 0, color: 'var(--danger)' }}>
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="form-row" style={{ gap: 6 }}>
+      <button type="button" className="btn btn--sm" onClick={() => setMode('rename')}>
+        Rename
+      </button>
+      <button type="button" className="btn btn--sm" onClick={() => setMode('archive')}>
+        Archive
+      </button>
+    </div>
+  );
+}
+
 /** The rail-mounted native select, above Collections in the library sidebar. */
 export function ProjectSelect() {
   const state = useProjects();
   const [creating, setCreating] = useState(false);
+  const active = activeProjectOf(state);
   const options = visibleProjects(state);
 
   return (
@@ -167,6 +311,8 @@ export function ProjectSelect() {
           {state.notice}
         </p>
       )}
+
+      {active !== undefined && !creating ? <ProjectActions project={active} /> : null}
 
       {creating ? (
         <NewProjectForm
@@ -249,6 +395,12 @@ export function ProjectChip() {
   };
 
   const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (
+      event.target instanceof HTMLElement &&
+      event.target.closest('input, textarea, select, form') !== null
+    ) {
+      return;
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       close();
@@ -350,19 +502,21 @@ export function ProjectChip() {
               role="option"
               aria-selected={state.activeId === project.id}
               className={state.activeId === project.id ? 'chip chip--active' : 'chip'}
-              style={{
-                justifyContent: 'space-between',
-                opacity: project.archivedAt === null ? 1 : 0.6,
-              }}
+              style={{ justifyContent: 'space-between' }}
               onClick={() => choose(project.id)}
             >
               <span>{project.name}</span>
               <span className="field__hint" style={{ margin: 0 }}>
-                {project.archivedAt === null ? '' : 'archived · '}
                 {project.sourceCount}
               </span>
             </button>
           ))}
+
+          {active !== undefined && !creating ? (
+            <div style={{ padding: 4 }}>
+              <ProjectActions project={active} />
+            </div>
+          ) : null}
 
           {creating ? (
             <div style={{ padding: 4 }}>

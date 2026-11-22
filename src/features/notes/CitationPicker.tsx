@@ -184,7 +184,7 @@ export function CitationPicker({ sources, body, onInsert, onClose }: CitationPic
             <span className="citation-picker__title">{source.title}</span>
             <span className="citation-picker__meta">
               <span>{shortAuthors(source.authors)}</span>
-              <span aria-hidden="true">·</span>
+              <span aria-hidden="true">—</span>
               <span>{source.year ?? 'n.d.'}</span>
               <span className="citation-picker__key">{source.citeKey}</span>
             </span>
@@ -193,7 +193,28 @@ export function CitationPicker({ sources, body, onInsert, onClose }: CitationPic
       </ul>
 
       {results.length === 0 ? (
-        <p className="citation-picker__empty">No sources match “{query}”.</p>
+        <div className="citation-picker__empty">
+          {sources.length === 0 ? (
+            <p>
+              No sources in your library yet. Add a paper in the Library, then reopen this picker to
+              cite it.
+            </p>
+          ) : (
+            <>
+              <p>
+                No sources match “{query}”. Clear the search or try a title, author, year, or cite
+                key.
+              </p>
+              <button
+                type="button"
+                className="btn btn--sm btn--ghost"
+                onClick={() => updateQuery('')}
+              >
+                Clear search
+              </button>
+            </>
+          )}
+        </div>
       ) : null}
 
       <div className="citation-picker__locator">

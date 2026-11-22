@@ -189,9 +189,16 @@ export default function Storage(): JSX.Element {
           <div role="status" style={{ marginTop: 12 }}>
             {lastResult.kind === 'created' ? (
               <p className="field__hint" style={{ color: 'var(--accent-strong)' }}>
-                Backup written to <span className="mono">{lastResult.info.path}</span> ·{' '}
-                {formatSize(lastResult.info.bytes)} · {lastResult.info.sources}{' '}
-                {lastResult.info.sources === 1 ? 'source' : 'sources'}.
+                <span className="meta-line">
+                  <span>
+                    Backup written to <span className="mono">{lastResult.info.path}</span>
+                  </span>
+                  <span>{formatSize(lastResult.info.bytes)}</span>
+                  <span>
+                    {lastResult.info.sources} {lastResult.info.sources === 1 ? 'source' : 'sources'}
+                    .
+                  </span>
+                </span>
               </p>
             ) : (
               <p className="field__hint" style={{ color: 'var(--accent-strong)' }}>
@@ -293,8 +300,13 @@ export default function Storage(): JSX.Element {
                         {backup.path}
                       </p>
                       <p className="field__hint" style={{ margin: 0 }}>
-                        {formatWhen(backup.createdAt)} · {formatSize(backup.bytes)} ·{' '}
-                        {backup.sources} {backup.sources === 1 ? 'source' : 'sources'}
+                        <span className="meta-line">
+                          <span>{formatWhen(backup.createdAt)}</span>
+                          <span>{formatSize(backup.bytes)}</span>
+                          <span>
+                            {backup.sources} {backup.sources === 1 ? 'source' : 'sources'}
+                          </span>
+                        </span>
                       </p>
                     </div>
                     <button

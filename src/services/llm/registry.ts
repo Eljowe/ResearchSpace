@@ -15,39 +15,6 @@ export interface ProviderOption {
   note: string;
 }
 
-export const providerOptions: readonly ProviderOption[] = [
-  {
-    id: 'mock',
-    label: 'Mock',
-    available: true,
-    note: 'Deterministic offline fixtures. No network, no key.',
-  },
-  {
-    id: 'opencode',
-    label: 'OpenCode Go (OpenAI-compatible)',
-    available: true,
-    note: 'Chat-completions endpoint from Settings; default model gpt-6-luna, cheap fallback gpt-5.4-nano.',
-  },
-  {
-    id: 'anthropic',
-    label: 'Anthropic',
-    available: true,
-    note: 'Native Messages API; the key is held by the desktop shell or this session.',
-  },
-  {
-    id: 'openai',
-    label: 'OpenAI',
-    available: false,
-    note: 'Wired in a later milestone; the desktop shell will hold the key.',
-  },
-  {
-    id: 'ollama',
-    label: 'Ollama',
-    available: false,
-    note: 'Local HTTP provider planned; unavailable in the browser build.',
-  },
-];
-
 const mock = createMockProvider();
 
 const registry: Partial<Record<ProviderId, LlmProvider>> = {
@@ -77,6 +44,10 @@ export function listInstalledProviders(): LlmProvider[] {
 export interface ProviderMetadata {
   id: ProviderId;
   label: string;
+  /** False when the transport is listed but cannot run in this build. */
+  available: boolean;
+  /** Honest one-line status shown next to the label; never promises more than the code does. */
+  note: string;
   needsKey: boolean;
   /** Prefilled into an empty model field when the provider is chosen. */
   defaultModel: string;
@@ -90,6 +61,8 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
   {
     id: 'mock',
     label: 'Mock (offline fixtures)',
+    available: true,
+    note: 'Deterministic offline fixtures. No network, no key.',
     needsKey: false,
     defaultModel: 'mock',
     models: ['mock'],
@@ -98,6 +71,8 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
   {
     id: 'opencode',
     label: 'OpenCode Go (OpenAI-compatible)',
+    available: true,
+    note: 'Chat-completions endpoint from Settings; default model gpt-6-luna, cheap fallback gpt-5.4-nano.',
     needsKey: true,
     // Verified served by https://api.openai.com/v1 on 2026-11-21.
     defaultModel: 'gpt-6-luna',
@@ -107,6 +82,8 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
   {
     id: 'anthropic',
     label: 'Anthropic',
+    available: true,
+    note: 'Native Messages API; the key is held by the desktop shell or this session.',
     needsKey: true,
     // Assumption: the ids below are the current Sonnet/Haiku generation as
     // known when this transport landed; model ids cannot be verified offline.
@@ -118,6 +95,8 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
   {
     id: 'openai',
     label: 'OpenAI',
+    available: true,
+    note: 'OpenAI chat-completions API at https://api.openai.com/v1; the key is held by the desktop shell or this session.',
     needsKey: true,
     defaultModel: 'gpt-5',
     models: ['gpt-5'],
@@ -126,6 +105,8 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
   {
     id: 'google',
     label: 'Google',
+    available: true,
+    note: 'Gemini API over its OpenAI-compatible endpoint; the key is held by the desktop shell or this session.',
     needsKey: true,
     // Assumption: the ids below are the Gemini generation as known when this
     // transport landed; model ids cannot be verified offline. `defaultModel`
@@ -137,6 +118,8 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
   {
     id: 'ollama',
     label: 'Ollama',
+    available: false,
+    note: 'Local models: not available in this build.',
     needsKey: false,
     defaultModel: 'llama3.1:8b',
     models: ['llama3.1:8b'],
@@ -144,14 +127,19 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
   },
 ];
 
+/** Flattened status metadata; derived from `PROVIDERS` so the two cannot disagree. */
+export const providerOptions: readonly ProviderOption[] = PROVIDERS.map(
+  ({ id, label, available, note }) => ({ id, label, available, note }),
+);
+
 /** The settings fields `activeProvider` needs. */
 export interface ProviderSelection {
   provider: ProviderId;
   /** `opencode`: chat-completions root from settings; empty fails with E_VALIDATION on first call. */
   baseUrl?: string;
-  /** `opencode`/`anthropic`/`google`: model id; empty uses `defaultModel`. */
+  /** `opencode`/`openai`/`anthropic`/`google`: model id; empty uses `defaultModel`. */
   model?: string;
-  /** `opencode`/`anthropic`/`google`: caller-supplied key. Never stored in settings or raised back up. */
+  /** `opencode`/`openai`/`anthropic`/`google`: caller-supplied key. Never stored in settings or raised back up. */
   apiKey?: string;
 }
 
@@ -159,7 +147,7 @@ const unavailable: Partial<Record<ProviderId, LlmProvider>> = {};
 
 /**
  * A provider that is listed but not implemented yet (M2-05/M2-06 built
- * Anthropic and Google; OpenAI and Ollama still resolve here). Every method
+ * Anthropic, Google and OpenAI; Ollama still resolves here). Every method
  * fails with `E_LLM_AUTH` so a UI that calls it shows the same actionable
  * error as a missing key.
  */
@@ -188,9 +176,11 @@ function createUnimplementedProvider(metadata: ProviderMetadata): LlmProvider {
  * native Messages provider from the settings' model plus the caller-supplied
  * key (it has no base URL field); `google` builds the Google (Gemini) provider
  * over its fixed OpenAI-compatible endpoint from the settings' model plus the
- * caller-supplied key. The remaining network providers resolve to their
- * placeholder until M2-06 installs the real implementation, so the registry
- * shape does not change when that lands.
+ * caller-supplied key; `openai` builds an OpenAI-compatible provider over the
+ * fixed `https://api.openai.com/v1` root from the settings' model plus the
+ * caller-supplied key. `ollama` stays a listed-but-unimplemented placeholder
+ * that fails every call with `E_LLM_AUTH`, so a stored setting naming it
+ * surfaces an actionable error instead of a crash.
  *
  * @throws {LlmProviderError} `E_VALIDATION` for an id outside `PROVIDERS`.
  */
@@ -208,6 +198,17 @@ export function activeProvider(settings: ProviderSelection): LlmProvider {
       id: metadata.id,
       label: metadata.label,
       baseUrl: settings.baseUrl ?? '',
+      model: model.length > 0 ? model : metadata.defaultModel,
+      apiKey: settings.apiKey ?? '',
+    });
+  }
+
+  if (metadata.id === 'openai') {
+    const model = (settings.model ?? '').trim();
+    return createOpenAiCompatibleProvider({
+      id: metadata.id,
+      label: metadata.label,
+      baseUrl: 'https://api.openai.com/v1',
       model: model.length > 0 ? model : metadata.defaultModel,
       apiKey: settings.apiKey ?? '',
     });

@@ -12,7 +12,14 @@ import {
 import { listNoteRefs, savePassageRef, syncNoteRefs } from '../../services/noteRefs';
 import { updateNote } from '../../services/notes';
 import { CitationPicker, type InsertMode } from './CitationPicker';
-import { insertCitation, knownKeys, unknownKeys, type CitationSource } from './citationPickerModel';
+import {
+  insertCitation,
+  knownKeys,
+  unknownKeys,
+  type CitationSource,
+  type CitationSourcesStatus,
+} from './citationPickerModel';
+import { groupNoteBacklinks, type NoteBacklinkGroup } from './backlinksModel';
 
 /** Debounce before an edit is written; matches the UX autosave timing. */
 const AUTOSAVE_DELAY_MS = 800;
@@ -100,9 +107,25 @@ function formatBytes(bytes: number): string {
   return `${(kilobytes / 1024).toFixed(1)} MB`;
 }
 
+/** First author family name plus `et al.` for the backlink rows. */
+function shortAuthors(authors: readonly string[]): string {
+  const first = authors[0]?.trim();
+  if (first === undefined || first.length === 0) return '';
+  const family =
+    first
+      .split(/\s+/)
+      .filter((part) => part.length > 0)
+      .at(-1) ?? first;
+  return authors.length > 1 ? `${family} et al.` : family;
+}
+
 interface NoteEditorProps {
   note: NoteRecord;
   sources: readonly CitationSource[];
+  /** The library list is shared by the picker, export and ref reconciliation. */
+  sourcesStatus: CitationSourcesStatus;
+  sourcesError: string | null;
+  onRetrySources: () => void;
   onSaved: (note: NoteRecord) => void;
   onDelete: (note: NoteRecord) => void;
 }
@@ -115,9 +138,18 @@ interface NoteEditorProps {
  * While the title field is untouched the title follows the first `# Heading`
  * in the body, which is why the note can be written before it is named.
  */
-export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps) {
+export function NoteEditor({
+  note,
+  sources,
+  sourcesStatus,
+  sourcesError,
+  onRetrySources,
+  onSaved,
+  onDelete,
+}: NoteEditorProps) {
   const navigate = useNavigate();
   const storedTitle = note.title ?? '';
+  const citationsReady = sourcesStatus === 'ready';
 
   const [titleInput, setTitleInput] = useState(storedTitle);
   const [titleTouched, setTitleTouched] = useState(false);
@@ -133,6 +165,7 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
   const [refs, setRefs] = useState<NoteRefRecord[]>([]);
   const [refsLoading, setRefsLoading] = useState(true);
   const [refsError, setRefsError] = useState<string | null>(null);
+  const [refsToken, setRefsToken] = useState(0);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const caretRef = useRef(0);
@@ -148,13 +181,23 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
       ? derivedTitle
       : storedTitle;
   const effectiveTitle = displayTitle.trim();
-  const missingCitationKeys = useMemo(() => unknownKeys(body, sources), [body, sources]);
+  // Until the library list is usable, every marker would look unknown and the
+  // ref sync would wrongly drop rows. Both checks wait for `ready`.
+  const missingCitationKeys = useMemo(
+    () => (citationsReady ? unknownKeys(body, sources) : []),
+    [body, citationsReady, sources],
+  );
   const citedCount = useMemo(() => knownKeys(body).size, [body]);
   /** Cited keys that have a source; what the confirm panel and result report. */
   const foundCitationCount = citedCount - missingCitationKeys.length;
   const passageRefs = useMemo(
     () => refs.filter((ref) => ref.locator !== null || ref.quote !== null),
     [refs],
+  );
+  const backlinkGroups = useMemo(() => groupNoteBacklinks(refs, sources), [refs, sources]);
+  const backlinkPassageCount = useMemo(
+    () => backlinkGroups.reduce((total, group) => total + group.passageCount, 0),
+    [backlinkGroups],
   );
 
   const persist = useCallback(
@@ -184,7 +227,9 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
       onSaved(saved);
 
       // Ref reconciliation rides the same autosave: a save that succeeded must
-      // not fail because the ref table lagged behind.
+      // not fail because the ref table lagged behind. It waits for the library
+      // list, because an empty source list would derive an empty ref set.
+      if (!citationsReady) return;
       try {
         const synced = await syncNoteRefs(note.id, text, sources);
         if (seq !== sequence.current) return;
@@ -196,7 +241,7 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
         setRefsError(describeError(caught));
       }
     },
-    [note.id, onSaved, sources],
+    [citationsReady, note.id, onSaved, sources],
   );
 
   // Autosave: arm one timer per editing burst, and keep the draft for recovery.
@@ -249,14 +294,15 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
     setOfferedDraft(stored);
   }, [note.id, note.body, storedTitle]);
 
-  // Load the stored refs once per note. A failed load is shown next to the
-  // passage list; editing and saving still work.
+  // Load the stored refs once per note, and again when the library list first
+  // arrives (the browser fallback parses keys through it). A failed load is
+  // shown beside the backlinks; editing and saving still work.
   useEffect(() => {
     let cancelled = false;
     setRefsLoading(true);
     setRefsError(null);
 
-    listNoteRefs(note.id, sources)
+    listNoteRefs(note.id, citationsReady ? sources : undefined)
       .then((loaded) => {
         if (cancelled) return;
         setRefs(loaded);
@@ -271,7 +317,15 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
     return () => {
       cancelled = true;
     };
-  }, [note.id, sources]);
+  }, [citationsReady, note.id, refsToken, sources]);
+
+  const retryRefs = useCallback(() => setRefsToken((token) => token + 1), []);
+
+  // A library reload that fails closes the picker rather than leaving a stale
+  // list insertable.
+  useEffect(() => {
+    if (!citationsReady) setPickerOpen(false);
+  }, [citationsReady]);
 
   // An inserted citation moves focus back to the textarea, caret after the marker.
   useEffect(() => {
@@ -298,6 +352,7 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
   }, [body, effectiveTitle, note.id, persist, titleTouched]);
 
   const openPicker = (): void => {
+    if (!citationsReady) return;
     const textarea = textareaRef.current;
     if (textarea !== null) caretRef.current = textarea.selectionStart;
     setPickerOpen(true);
@@ -351,6 +406,21 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
   };
 
   /**
+   * Open the paper behind a backlink row. A passage ref carries its own id, so
+   * the reader can show the pending passage state; a plain citation opens the
+   * paper itself.
+   */
+  const openBacklink = (group: NoteBacklinkGroup): void => {
+    if (group.passageRefId !== null) {
+      navigate(
+        `/reader/${encodeURIComponent(group.sourceId)}?focus=${encodeURIComponent(group.passageRefId)}`,
+      );
+      return;
+    }
+    navigate(`/reader/${encodeURIComponent(group.sourceId)}`);
+  };
+
+  /**
    * Export the live editor state, not the last autosaved note: the user pressed
    * Export on the text they see. Both files are built before either is saved.
    */
@@ -396,7 +466,6 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
   return (
     <div className="note-editor" onKeyDown={onKeyDown}>
       <div className="notes__editor-head">
-        <p className="eyebrow">Note</p>
         <span
           className={
             status === 'saved' ? 'notes__save-state notes__save-state--flash' : 'notes__save-state'
@@ -461,9 +530,16 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
             type="button"
             className="btn btn--sm"
             onClick={openPicker}
+            disabled={!citationsReady}
             aria-haspopup="dialog"
             aria-expanded={pickerOpen}
-            title="Insert a citation (Ctrl+Shift+C)"
+            title={
+              citationsReady
+                ? 'Insert a citation (Ctrl+Shift+C)'
+                : sourcesStatus === 'loading'
+                  ? 'Loading library sources…'
+                  : 'Library sources are unavailable'
+            }
           >
             Cite
           </button>
@@ -471,13 +547,36 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
             type="button"
             className="btn btn--sm"
             onClick={() => setExportPhase({ status: 'confirming' })}
-            disabled={exportPhase.status === 'running'}
-            title="Export this note as Markdown and cited-only BibTeX"
+            disabled={exportPhase.status === 'running' || !citationsReady}
+            title={
+              citationsReady
+                ? 'Export this note as Markdown and cited-only BibTeX'
+                : 'Export needs the library source list'
+            }
           >
             Export
           </button>
         </div>
       </div>
+
+      {sourcesStatus === 'loading' ? (
+        <p className="note-editor__hint" role="status">
+          Loading library sources…
+        </p>
+      ) : null}
+
+      {sourcesStatus === 'failed' ? (
+        <div className="note-editor__warning" role="status">
+          <span>
+            {`Library sources could not be loaded, so citations cannot be inserted or checked (${
+              sourcesError ?? 'unknown error'
+            }).`}
+          </span>
+          <button type="button" className="btn btn--sm" onClick={onRetrySources}>
+            Retry
+          </button>
+        </div>
+      ) : null}
 
       {pickerOpen ? (
         <CitationPicker
@@ -488,15 +587,70 @@ export function NoteEditor({ note, sources, onSaved, onDelete }: NoteEditorProps
         />
       ) : null}
 
+      <section className="note-refs" aria-label="Backlinks to papers">
+        <p className="field__label">Backlinks</p>
+        {!refsLoading && refsError === null && backlinkGroups.length > 0 ? (
+          <p className="note-editor__hint">
+            {`${backlinkGroups.length} ${
+              backlinkGroups.length === 1 ? 'paper' : 'papers'
+            }, ${backlinkPassageCount} ${
+              backlinkPassageCount === 1 ? 'passage' : 'passages'
+            } in this note.`}
+          </p>
+        ) : null}
+        {refsLoading ? <p className="note-editor__hint">Loading backlinks…</p> : null}
+        {refsError !== null ? (
+          <div role="alert">
+            <p className="note-editor__error-text">Could not load backlinks ({refsError}).</p>
+            <button type="button" className="btn btn--sm" onClick={retryRefs}>
+              Retry
+            </button>
+          </div>
+        ) : null}
+        {!refsLoading && refsError === null && backlinkGroups.length === 0 ? (
+          <p className="note-editor__hint">
+            No papers linked yet. Use Cite to add a paper or a passage.
+          </p>
+        ) : null}
+        {backlinkGroups.length > 0 ? (
+          <ul className="note-refs__list">
+            {backlinkGroups.map((group) => {
+              const authorLine = shortAuthors(group.authors);
+              const meta = [authorLine, group.year === null ? '' : String(group.year)]
+                .filter((part) => part.length > 0)
+                .join(', ');
+              const counts = `${group.refCount} ${group.refCount === 1 ? 'ref' : 'refs'}${
+                group.passageCount > 0
+                  ? `, ${group.passageCount} ${group.passageCount === 1 ? 'passage' : 'passages'}`
+                  : ''
+              }`;
+              return (
+                <li key={group.sourceId}>
+                  <button
+                    type="button"
+                    className="note-refs__item"
+                    onClick={() => openBacklink(group)}
+                    title={
+                      group.passageRefId === null
+                        ? `Open ${group.title}`
+                        : `Open ${group.title} at the cited passage`
+                    }
+                  >
+                    <span className="note-refs__locator">{group.title}</span>
+                    {meta.length > 0 ? <span className="note-refs__quote">{meta}</span> : null}
+                    <span className="note-refs__key mono">{counts}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+      </section>
+
       <section className="note-refs" aria-label="Cited passages">
         <p className="field__label">Cited passages</p>
         {refsLoading ? <p className="note-editor__hint">Loading citations…</p> : null}
-        {refsError !== null ? (
-          <p className="note-editor__error-text" role="alert">
-            {refsError}
-          </p>
-        ) : null}
-        {!refsLoading && passageRefs.length === 0 ? (
+        {!refsLoading && refsError === null && passageRefs.length === 0 ? (
           <p className="note-editor__hint">
             No passages cited yet. Use Cite, type a locator such as p. 12, then Cite passage.
           </p>

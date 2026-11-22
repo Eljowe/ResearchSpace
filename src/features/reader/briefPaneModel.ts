@@ -10,6 +10,7 @@ import type { AnchorMethod } from '../../lib/anchor/types';
 import type { ClaimAnchor } from '../../lib/brief/coverage';
 import type { Claim } from '../../lib/brief/schema';
 import type { BriefGenerationPhase } from '../../services/brief/generate';
+import type { BriefProviderResolution } from '../../services/llm/selection';
 
 export interface GenerateAvailability {
   /** A PDF has been opened in the reader. */
@@ -44,6 +45,19 @@ const PHASE_TEXT: Record<BriefGenerationPhase, string> = {
 /** One line of progress copy per pipeline phase. */
 export function phaseText(phase: BriefGenerationPhase): string {
   return PHASE_TEXT[phase];
+}
+
+/**
+ * The header line naming what a Generate/Regenerate click will actually call.
+ * It comes from the same resolution generation uses, so the chip cannot claim
+ * a provider the pipeline will not reach. An unavailable provider shows the
+ * actionable failure copy instead of a provider label.
+ */
+export function providerChipLabel(resolution: BriefProviderResolution | null): string {
+  if (resolution === null) return 'Resolving provider…';
+  if (resolution.kind === 'mock') return 'mock, document mode';
+  if (resolution.kind === 'provider') return `${resolution.label}, ${resolution.model}`;
+  return resolution.reason;
 }
 
 export interface PeekQuote {

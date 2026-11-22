@@ -6,11 +6,16 @@
  * and wires the callbacks the nodes and edges use through context.
  */
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ResetIcon } from '../../components/Icons';
 import { repository } from '../../db/memory';
-import type { BoardEdge, BoardNode } from '../../lib/db/types';
+import type { BoardEdge, BoardNode, Note, Source } from '../../lib/db/types';
+import { messageFor } from '../../lib/errors';
 import type { ReactFlowInstance } from '@xyflow/react';
+import type { NoteRecord, SourceListRow } from '../../services/contracts';
+import { isTauriRuntime } from '../../services/ipc';
+import { listNotes } from '../../services/notes';
+import { listSources } from '../../services/sources';
 import { AddNodeMenu, useBoardAdd } from './AddNode';
 import { BoardCanvas } from './BoardCanvas';
 import type { BoardGraphRefs } from './boardGraph';
@@ -35,9 +40,96 @@ import {
 import { useBoardLayout } from './useBoardLayout';
 import { useOpenNode } from './useOpenNode';
 import { useProjects } from '../projects/projectStore';
+import './board.css';
+
+/** A desktop library row in the shape the board's reference lookups use. */
+function sourceFromRow(row: SourceListRow): Source {
+  const authors = row.authors
+    .split('; ')
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0);
+
+  return {
+    id: row.id,
+    title: row.title,
+    authors,
+    year: row.year,
+    venue: row.container ?? '',
+    status:
+      row.readingStatus === 'read'
+        ? 'read'
+        : row.readingStatus === 'skimming'
+          ? 'reading'
+          : 'queued',
+    tags: [...row.tags],
+    kind: 'pdf',
+    addedAt: row.addedAt,
+    doi: null,
+  };
+}
+
+function noteFromRecord(record: NoteRecord): Note {
+  return {
+    id: record.id,
+    title: record.title ?? '',
+    body: record.body,
+    sourceIds: [],
+    tags: [],
+    updatedAt: record.updatedAt,
+  };
+}
 
 export default function BoardPage() {
-  const layout = useBoardLayout(repository);
+  const isDesktop = isTauriRuntime();
+  const [sources, setSources] = useState<Source[]>(() => repository.listSources());
+  const [notes, setNotes] = useState<Note[]>(() => repository.listNotes());
+  const [refsReady, setRefsReady] = useState(!isDesktop);
+  const [refsError, setRefsError] = useState<string | null>(null);
+
+  // Desktop resolves references from the same persisted library and notes
+  // screens; the in-memory repository is only the browser fallback. Until the
+  // list lands, no reference is treated as dead.
+  useEffect(() => {
+    if (!isDesktop) return;
+    let active = true;
+
+    void Promise.all([listSources(), listNotes()])
+      .then(([rows, noteRows]) => {
+        if (!active) return;
+        setSources(
+          rows.map(sourceFromRow).sort((left, right) => left.addedAt.localeCompare(right.addedAt)),
+        );
+        setNotes(noteRows.map(noteFromRecord));
+        setRefsReady(true);
+        setRefsError(null);
+      })
+      .catch((caught: unknown) => {
+        if (!active) return;
+        // Keep every card as an honest placeholder rather than resolving
+        // against the demo repository's unrelated ids.
+        setSources([]);
+        setNotes([]);
+        setRefsReady(false);
+        setRefsError(messageFor(caught));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isDesktop]);
+
+  const refExists = useCallback(
+    (node: BoardNode): boolean => {
+      if (node.refId === null) return true;
+      const refId = node.refId;
+      return node.kind === 'paper'
+        ? sources.some((source) => source.id === refId)
+        : notes.some((note) => note.id === refId);
+    },
+    [sources, notes],
+  );
+
+  const layout = useBoardLayout(undefined, { refsReady, refExists });
   const projects = useProjects();
   const activeProjectId = projects.activeId;
   const [previewGroupBox, setPreviewGroupBox] = useState<Record<string, BoardNodeBox>>({});
@@ -45,9 +137,6 @@ export default function BoardPage() {
   const [canvasSize, setCanvasSize] = useState<BoardCanvasSize>({ width: 0, height: 0 });
   const [confirmEmpty, setConfirmEmpty] = useState(false);
   const instanceRef = useRef<ReactFlowInstance<BoardFlowNode, BoardFlowEdge> | null>(null);
-
-  const sources = useMemo(() => repository.listSources(), []);
-  const notes = useMemo(() => repository.listNotes(), []);
 
   const refs = useMemo((): BoardGraphRefs => {
     const bySource = new Map(sources.map((source) => [source.id, source]));
@@ -189,10 +278,10 @@ export default function BoardPage() {
     <div className="board">
       <div className="page__head">
         <div className="page__head-main">
-          <p className="eyebrow">Board</p>
-          <h1 className="page__title">Spatial canvas</h1>
+          <h1 className="page__title">Board</h1>
           <p className="page__sub">
-            Connect papers, notes and thoughts; positions and relations are saved as you go.
+            Spatial canvas: connect papers, notes and thoughts; positions and relations are saved as
+            you go.
           </p>
         </div>
         <div className="page__actions">
@@ -210,12 +299,18 @@ export default function BoardPage() {
         </div>
       </div>
 
-      {layout.saveError !== null ? (
+      {layout.saveError !== null || refsError !== null ? (
         <div className="board-banner" role="alert">
-          <span>Changes are not saving: {layout.saveError}</span>
-          <button type="button" className="btn" onClick={layout.retry}>
-            Retry
-          </button>
+          <span>
+            {layout.saveError !== null
+              ? `Changes are not saving: ${layout.saveError}`
+              : `Cards could not be checked against the library: ${refsError ?? ''}`}
+          </span>
+          {layout.saveError !== null ? (
+            <button type="button" className="btn" onClick={layout.retry}>
+              Retry
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -256,6 +351,13 @@ export default function BoardPage() {
           {confirmEmpty ? (
             <p className="board__error-text">This deletes every saved card and relation.</p>
           ) : null}
+        </div>
+      ) : layout.status === 'loading' ? (
+        <div className="board__canvas">
+          <div className="board__empty" role="status">
+            <p className="board__empty-title">Loading board…</p>
+            <p className="board__empty-text">Fetching your saved cards and relations.</p>
+          </div>
         </div>
       ) : (
         <div className="board__canvas">

@@ -237,7 +237,7 @@ export function ReaderNotesPanel({
   return (
     <aside id="reader-notes" className="reader-notes" aria-label="Notes on this paper">
       <header className="reader-notes__head">
-        <span className="eyebrow">Notes</span>
+        <h2 className="reader-notes__title">Notes</h2>
         <span className="reader-notes__count">
           {status === 'ready' ? `${rows.length} on this paper` : 'This paper'}
         </span>

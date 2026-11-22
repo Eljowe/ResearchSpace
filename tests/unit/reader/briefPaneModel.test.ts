@@ -3,11 +3,15 @@ import type { AnchorMethod } from '../../../src/lib/anchor/types';
 import type { ClaimAnchor } from '../../../src/lib/brief/coverage';
 import type { Claim, ClaimQuote } from '../../../src/lib/brief/schema';
 import type { BriefGenerationPhase } from '../../../src/services/brief/generate';
+import { createMockProvider } from '../../../src/services/llm/mock';
+import type { BriefProviderResolution } from '../../../src/services/llm/selection';
+import { MISSING_KEY_MESSAGE } from '../../../src/services/llm/selection';
 import {
   generateDisabledReason,
   methodLabel,
   peekQuotesFor,
   phaseText,
+  providerChipLabel,
   type GenerateAvailability,
 } from '../../../src/features/reader/briefPaneModel';
 
@@ -93,6 +97,56 @@ describe('phaseText', () => {
   it('gives every phase distinct copy', () => {
     const lines = cases.map((entry) => phaseText(entry.phase));
     expect(new Set(lines).size).toBe(cases.length);
+  });
+});
+
+describe('providerChipLabel', () => {
+  const providerResolution: BriefProviderResolution = {
+    kind: 'provider',
+    id: 'anthropic',
+    label: 'Anthropic',
+    model: 'claude-haiku-4-5',
+    provider: createMockProvider(),
+  };
+
+  const unavailableResolution: BriefProviderResolution = {
+    kind: 'unavailable',
+    id: 'anthropic',
+    label: 'Anthropic',
+    model: 'claude-sonnet-4-6',
+    code: 'E_LLM_AUTH',
+    reason: MISSING_KEY_MESSAGE,
+  };
+
+  it('says it is resolving before the first resolution', () => {
+    expect(providerChipLabel(null)).toBe('Resolving provider…');
+  });
+
+  it('names the mock in document mode', () => {
+    expect(providerChipLabel({ kind: 'mock' })).toBe('mock, document mode');
+  });
+
+  it('names the configured provider and model', () => {
+    expect(providerChipLabel(providerResolution)).toBe('Anthropic, claude-haiku-4-5');
+  });
+
+  it('shows the failure copy, never a mock label, when the provider is unavailable', () => {
+    const label = providerChipLabel(unavailableResolution);
+
+    expect(label).toBe(MISSING_KEY_MESSAGE);
+    expect(label).toContain('Settings → Providers');
+    expect(label).not.toMatch(/mock/i);
+  });
+
+  it('matches the resolution a click would use for every kind', () => {
+    const labels = [
+      providerChipLabel(null),
+      providerChipLabel({ kind: 'mock' }),
+      providerChipLabel(providerResolution),
+      providerChipLabel(unavailableResolution),
+    ];
+
+    expect(new Set(labels).size).toBe(labels.length);
   });
 });
 

@@ -7,8 +7,10 @@
  * settings live in memory for the session and keys in a plain in-memory map
  * (never localStorage, never the database).
  *
- * Key status is `{ present, lastFour }` only; the key itself is never returned
- * by any function here.
+ * Key status is `{ present, lastFour }`. `getKey` is the one reader of the
+ * secret itself: the brief generator awaits it at click time and hands it to an
+ * in-memory provider instance. It is never persisted in settings, rendered,
+ * logged, or put into an error.
  */
 
 import {
@@ -17,11 +19,13 @@ import {
   llmKeyProviderPayloadSchema,
   llmKeySetPayloadSchema,
   llmSettingsSetPayloadSchema,
+  type LlmKeyGetResult,
   type LlmKeyStatus,
   type LlmSettings,
   type LlmSettingsSetPayload,
 } from './contracts';
 import { invoke, isTauriRuntime } from './ipc';
+import { MISSING_KEY_MESSAGE } from './llm/selection';
 import { PROMPT_VERSION } from './llm/prompts';
 import type { ProviderId } from './llm/provider';
 
@@ -184,6 +188,46 @@ export async function deleteKey(provider: ProviderId): Promise<LlmKeyStatus> {
 
   browserKeys.delete(validProvider);
   return browserKeyStatus(validProvider);
+}
+
+/**
+ * Browser-mode `llm_key_get` fixture, also used by the service's browser path.
+ * Delegates to the session map and reports the same typed `E_NOT_FOUND` as the
+ * desktop command when no key is stored.
+ */
+export async function getKeyFallback(payload: unknown): Promise<LlmKeyGetResult> {
+  const { provider } = parseOrThrow(
+    llmKeyProviderPayloadSchema.safeParse(payload),
+    'The provider is not valid.',
+  );
+
+  const key = browserKeys.get(provider);
+  if (key === undefined) {
+    throw new IpcError({ code: 'E_NOT_FOUND', message: MISSING_KEY_MESSAGE });
+  }
+  return { key };
+}
+
+/**
+ * Reads the stored key for a generation call.
+ *
+ * @throws {IpcError} `E_VALIDATION` for the mock provider, or `E_NOT_FOUND` when
+ * no key is stored (the message names Settings).
+ */
+export async function getKey(provider: ProviderId): Promise<string> {
+  const validProvider = parseKeyProvider(provider);
+
+  if (isTauriRuntime()) {
+    const payload = parseOrThrow(
+      llmKeyProviderPayloadSchema.safeParse({ provider: validProvider }),
+      'The provider is not valid.',
+    );
+    const result = await invoke<LlmKeyGetResult>('llm_key_get', payload);
+    return result.key;
+  }
+
+  const result = await getKeyFallback({ provider: validProvider });
+  return result.key;
 }
 
 /* --------------------------------------------------------- project settings */

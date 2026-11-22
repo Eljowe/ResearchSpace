@@ -843,7 +843,7 @@ mod tests {
         }
 
         let upgraded = Db::open(&path).expect("the v1 database should upgrade");
-        assert_eq!(upgraded.schema_version().expect("user_version"), 2);
+        assert_eq!(upgraded.schema_version().expect("user_version"), 3);
 
         upgraded
             .with_connection(|connection| {
@@ -859,7 +859,11 @@ mod tests {
                 };
                 assert_eq!(
                     versions,
-                    vec![(1, "init".to_string()), (2, "projects".to_string())]
+                    vec![
+                        (1, "init".to_string()),
+                        (2, "projects".to_string()),
+                        (3, "board".to_string())
+                    ]
                 );
 
                 let (note_project, collection_project, node_project) = (

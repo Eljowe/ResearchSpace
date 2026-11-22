@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildDocIndex } from '../../../../src/lib/anchor/docIndex';
 import { resolveQuote } from '../../../../src/lib/anchor/resolve';
 import type { DocIndex, LayoutItem } from '../../../../src/lib/anchor/types';
-import { briefSchema, type Brief } from '../../../../src/lib/brief/schema';
+import { briefSchema, type Brief, type ClaimKind } from '../../../../src/lib/brief/schema';
 import { normalize } from '../../../../src/lib/text/normalize';
 import { PLANTED_QUOTE, createMockProvider } from '../../../../src/services/llm/mock';
 import { buildBriefPrompt } from '../../../../src/services/llm/prompts';
@@ -24,6 +24,8 @@ const SECTION_BODIES = [
     'Omicron baselines match activated parameters across every comparison. ' +
     'Pi results show lower validation loss at the same compute budget. ' +
     'Rho ablations remove the balancing loss and observe degraded perplexity. ' +
+    'We run every configuration on identical hardware with a fixed random seed per batch. ' +
+    'The sparse models improve validation loss by 12 percent relative to the dense baseline. ' +
     'Sigma robustness checks repeat each run with three different seeds. ' +
     'Tau conclusion argues that routing stability depends on tuning.',
 ] as const;
@@ -82,6 +84,7 @@ interface FlatClaim {
   sectionId: string;
   claimIndex: number;
   text: string;
+  kind: ClaimKind;
 }
 
 function flatClaims(brief: Brief): FlatClaim[] {
@@ -92,6 +95,7 @@ function flatClaims(brief: Brief): FlatClaim[] {
         sectionId: section.sectionId,
         claimIndex: flat.length,
         text: claim.quotes[0]?.text ?? '',
+        kind: claim.kind,
       });
     }
   }
@@ -144,10 +148,23 @@ describe('mock document mode', () => {
     const claims = flatClaims(brief);
 
     expect(claims[1]?.text).toBe(PLANTED_QUOTE);
+    expect(claims[1]?.kind).toBe('claim');
     for (const body of SECTION_BODIES) {
       expect(normalize(body).norm.includes(normalize(PLANTED_QUOTE).norm)).toBe(false);
     }
     expect(resolveQuote(buildDoc(SECTION_BODIES), PLANTED_QUOTE)).toBeNull();
+  });
+
+  it('classifies kinds from the quoted sentence, not from its position', async () => {
+    const brief = await completeDocument();
+    const claims = flatClaims(brief);
+
+    // The old positional rotation put "limitation" here; the sentence is a
+    // procedure description, so it must be a method.
+    expect(claims[4]?.text).toContain('We run every configuration');
+    expect(claims[4]?.kind).toBe('method');
+    // A section that reports an outcome still yields a result.
+    expect(claims[5]?.kind).toBe('result');
   });
 
   it('rotates picks between completions so section regeneration changes claims', async () => {

@@ -27,7 +27,7 @@ import {
 } from './exportModel';
 import './export.css';
 
-type ScopeKind = 'library' | 'selection' | 'cited';
+type ScopeKind = 'library' | 'selection' | 'cited' | 'collection';
 
 type Phase =
   | { status: 'idle' }
@@ -35,11 +35,26 @@ type Phase =
   | { status: 'done'; result: ExportRunResult }
   | { status: 'failed'; code: string; message: string };
 
+/** The library's selected collection, as the dialog needs it. */
+export interface CollectionExportOption {
+  id: string;
+  name: string;
+  /** Source ids the collection covers (its subtree, as the library filter does). */
+  sourceIds: readonly string[];
+}
+
+/** Where the notes list stands, so the cited scope can say why it is disabled. */
+export type ExportNotesStatus = 'loading' | 'ready' | 'failed';
+
 export interface ExportDialogProps {
   sources: readonly Source[];
   notes: readonly Note[];
   /** Rows the library screen has selected; empty disables the selection scope. */
   selectedIds: readonly string[];
+  /** The active collection, or null when the library shows all papers. */
+  collection?: CollectionExportOption | null;
+  notesStatus?: ExportNotesStatus;
+  notesError?: string | null;
   onClose: () => void;
 }
 
@@ -50,7 +65,15 @@ function formatBytes(bytes: number): string {
   return `${(kilobytes / 1024).toFixed(1)} MB`;
 }
 
-export function ExportDialog({ sources, notes, selectedIds, onClose }: ExportDialogProps) {
+export function ExportDialog({
+  sources,
+  notes,
+  selectedIds,
+  collection = null,
+  notesStatus = 'ready',
+  notesError = null,
+  onClose,
+}: ExportDialogProps) {
   const [scopeKind, setScopeKind] = useState<ScopeKind>('library');
   const [format, setFormat] = useState<ExportFormat>('apa');
   const [phase, setPhase] = useState<Phase>({ status: 'idle' });
@@ -109,13 +132,39 @@ export function ExportDialog({ sources, notes, selectedIds, onClose }: ExportDia
   const scope = useMemo<ExportScope>(() => {
     if (scopeKind === 'selection') return { kind: 'selection', ids: [...selectedIds] };
     if (scopeKind === 'cited') return { kind: 'cited', noteIds: notes.map((note) => note.id) };
+    if (scopeKind === 'collection') {
+      return { kind: 'collection', ids: collection === null ? [] : [...collection.sourceIds] };
+    }
     return { kind: 'library' };
-  }, [scopeKind, selectedIds, notes]);
+  }, [scopeKind, selectedIds, notes, collection]);
 
   const count = useMemo(() => countFor(scope, sources, notes), [scope, sources, notes]);
 
-  const scopeChoices = useMemo(
-    () => [
+  const scopeChoices = useMemo(() => {
+    const collectionCount =
+      collection === null
+        ? 0
+        : countFor({ kind: 'collection', ids: [...collection.sourceIds] }, sources, notes);
+
+    const collectionHint =
+      collection === null
+        ? 'Select a collection in the library sidebar first.'
+        : collection.sourceIds.length === 0
+          ? `"${collection.name}" has no papers yet.`
+          : collectionCount === 0
+            ? `None of "${collection.name}" papers are in the current list.`
+            : `Only the papers in "${collection.name}".`;
+
+    const citedHint =
+      notesStatus === 'loading'
+        ? 'Loading notes…'
+        : notesStatus === 'failed'
+          ? `Notes could not be loaded${notesError === null ? '' : ` (${notesError})`}.`
+          : notes.length === 0
+            ? 'No notes yet.'
+            : `Every key cited in ${notes.length === 1 ? '1 note' : `${notes.length} notes`}, without uncited sources.`;
+
+    return [
       {
         kind: 'library' as const,
         label: 'Whole library',
@@ -134,18 +183,21 @@ export function ExportDialog({ sources, notes, selectedIds, onClose }: ExportDia
         disabled: selectedIds.length === 0,
       },
       {
+        kind: 'collection' as const,
+        label: collection === null ? 'Collection' : `Collection: ${collection.name}`,
+        hint: collectionHint,
+        count: collectionCount,
+        disabled: collection === null || collection.sourceIds.length === 0 || collectionCount === 0,
+      },
+      {
         kind: 'cited' as const,
         label: 'Cited from notes',
-        hint:
-          notes.length === 0
-            ? 'No notes yet.'
-            : `Every key cited in ${notes.length === 1 ? '1 note' : `${notes.length} notes`}, without uncited sources.`,
+        hint: citedHint,
         count: countFor({ kind: 'cited', noteIds: notes.map((note) => note.id) }, sources, notes),
-        disabled: notes.length === 0,
+        disabled: notesStatus !== 'ready' || notes.length === 0,
       },
-    ],
-    [sources, notes, selectedIds],
-  );
+    ];
+  }, [sources, notes, notesStatus, notesError, selectedIds, collection]);
 
   const chooseScope = (next: ScopeKind): void => {
     setScopeKind(next);
@@ -184,7 +236,6 @@ export function ExportDialog({ sources, notes, selectedIds, onClose }: ExportDia
       >
         <div className="export-dialog__head">
           <div>
-            <p className="eyebrow">Export</p>
             <h2 className="export-dialog__title" id={titleId}>
               Export references
             </h2>
@@ -252,11 +303,12 @@ export function ExportDialog({ sources, notes, selectedIds, onClose }: ExportDia
         </fieldset>
 
         <p className="export-dialog__count" id={countId} role="status" aria-live="polite">
-          {count} of {sources.length} {sources.length === 1 ? 'source' : 'sources'}
-          <span className="export-dialog__count-sep" aria-hidden="true">
-            ·
+          <span className="meta-line">
+            <span>
+              {count} of {sources.length} {sources.length === 1 ? 'source' : 'sources'}
+            </span>
+            <span>{formatLabel(format)}</span>
           </span>
-          {formatLabel(format)}
         </p>
 
         {count === 0 ? (
@@ -267,21 +319,16 @@ export function ExportDialog({ sources, notes, selectedIds, onClose }: ExportDia
 
         {phase.status === 'done' ? (
           <div className="export-dialog__result" role="status">
-            <span>
-              <strong>{phase.result.formatLabel}</strong>
-              <span className="export-dialog__count-sep" aria-hidden="true">
-                ·
+            <span className="meta-line">
+              <span>
+                <strong>{phase.result.formatLabel}</strong>
               </span>
-              {phase.result.count} {phase.result.count === 1 ? 'item' : 'items'}
-              <span className="export-dialog__count-sep" aria-hidden="true">
-                ·
+              <span>
+                {phase.result.count} {phase.result.count === 1 ? 'item' : 'items'}
               </span>
-              {formatBytes(phase.result.byteSize)}
+              <span>{formatBytes(phase.result.byteSize)}</span>
               {phase.result.skipped > 0 ? (
                 <span>
-                  <span className="export-dialog__count-sep" aria-hidden="true">
-                    ·
-                  </span>
                   {phase.result.skipped} cited {phase.result.skipped === 1 ? 'key' : 'keys'} matched
                   no source
                 </span>
@@ -293,12 +340,11 @@ export function ExportDialog({ sources, notes, selectedIds, onClose }: ExportDia
 
         {phase.status === 'failed' ? (
           <div className="export-dialog__error" role="alert">
-            <span>
-              <code>{phase.code}</code>
-              <span className="export-dialog__count-sep" aria-hidden="true">
-                ·
+            <span className="meta-line">
+              <span>
+                <code>{phase.code}</code>
               </span>
-              {phase.message}
+              <span>{phase.message}</span>
             </span>
             <button type="button" className="btn btn--sm" onClick={() => void start()}>
               Retry

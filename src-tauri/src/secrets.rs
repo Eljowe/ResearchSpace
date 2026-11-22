@@ -2,12 +2,16 @@
 //!
 //! Windows Credential Manager stores one credential per provider: the service
 //! name is `researchSpace` and the account is the provider id (`opencode`,
-//! `anthropic`, `openai`, `google`, `ollama`). Keys never enter SQLite, settings, logs, or
-//! the renderer; `key_status` reports only presence and the last four
-//! characters so the UI can show `saved - ends 1234`.
+//! `anthropic`, `openai`, `google`, `ollama`). Keys never enter SQLite or
+//! settings; `key_status` reports only presence and the last four characters so
+//! the UI can show `saved - ends 1234`.
 //!
-//! A missing credential is a normal state, not an error. Platform failures map
-//! to `E_IO` at the command edge.
+//! `read_key` is the one path that returns the secret itself: the renderer's
+//! provider HTTP client asks for it at generation time through `llm_key_get`.
+//! It is never logged, never attached to an error, and never stored in a
+//! renderer setting. A missing credential is a normal state: `key_status` says
+//! absent and `read_key` returns [`SecretsError::KeyMissing`], which maps to
+//! `E_NOT_FOUND` at the command edge. Platform failures map to `E_IO`.
 
 use keyring::{Entry, Error as KeyringError};
 use serde::Serialize;
@@ -27,6 +31,9 @@ pub enum SecretsError {
         "unknown provider \"{0}\"; expected one of opencode, anthropic, openai, google, ollama"
     )]
     UnknownProvider(String),
+    /// No credential exists for a valid provider. Carries no key material.
+    #[error("no API key is stored for this provider")]
+    KeyMissing,
     #[error("the keychain could not be accessed: {0}")]
     Keychain(String),
 }
@@ -113,6 +120,18 @@ impl KeyStore {
         }
     }
 
+    /// Reads the stored key for `provider`. The caller must hold it only for
+    /// the outgoing request: never log it, persist it, or attach it to an error.
+    pub fn read_key(&self, provider: &str) -> Result<String, SecretsError> {
+        validate_provider(provider)?;
+
+        match self.entry(provider)?.get_password() {
+            Ok(secret) => Ok(secret),
+            Err(KeyringError::NoEntry) => Err(SecretsError::KeyMissing),
+            Err(error) => Err(keychain_error(error)),
+        }
+    }
+
     /// Removes the key for `provider`. Deleting an absent key is a no-op.
     pub fn delete_key(&self, provider: &str) -> Result<KeyStatus, SecretsError> {
         validate_provider(provider)?;
@@ -136,6 +155,11 @@ pub fn set_key(provider: &str, key: &str) -> Result<KeyStatus, SecretsError> {
 /// Reports the key state for `provider`.
 pub fn key_status(provider: &str) -> Result<KeyStatus, SecretsError> {
     KeyStore::new().key_status(provider)
+}
+
+/// Reads the key for `provider`; the secret is returned to the caller only.
+pub fn read_key(provider: &str) -> Result<String, SecretsError> {
+    KeyStore::new().read_key(provider)
 }
 
 /// Deletes the key for `provider`.
@@ -226,6 +250,48 @@ mod tests {
 
         assert!(!status.present);
         assert_eq!(status.last_four, None);
+    }
+
+    #[test]
+    fn reading_a_key_rejects_unknown_providers() {
+        let store = test_store();
+
+        let unknown = store
+            .read_key("huggingface")
+            .expect_err("an unknown provider must be rejected");
+        assert!(matches!(unknown, SecretsError::UnknownProvider(ref id) if id == "huggingface"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_a_stored_key_verbatim() {
+        let store = test_store();
+        let _cleanup = Cleanup {
+            store: store.clone(),
+            provider: "anthropic",
+        };
+
+        store
+            .set_key("anthropic", "sk-ant-test-read-1234")
+            .expect("the key should be stored");
+
+        assert_eq!(
+            store.read_key("anthropic").expect("the key should be read"),
+            "sk-ant-test-read-1234"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reading_an_absent_key_is_a_typed_missing_error() {
+        let store = test_store();
+
+        let missing = store
+            .read_key("google")
+            .expect_err("a missing credential must not read as a key");
+
+        assert!(matches!(missing, SecretsError::KeyMissing));
+        assert!(!missing.to_string().contains("sk-"));
     }
 
     #[cfg(windows)]

@@ -1,0 +1,282 @@
+/* Hallmark · v2.0.0 · theme: studio (by request) · genre: editorial · scope: app · shape: app screen · date: 2026-11-22
+ *
+ * Library list composition.
+ *
+ * The seven-column table is a fixed contract, not seven percentage hints: one
+ * flexible title column absorbs the slack, everything else has a width it can
+ * truncate inside. Below 1500px the venue moves into the title's secondary
+ * line and the tags column is dropped, so the app's real window sizes (1100px
+ * and up) never scroll sideways. Above 1500px the full set returns; from
+ * 1800px the inspector is a right rail rather than a panel under the table.
+ *
+ * Shared material (`.table`, `.card`, `.btn`, tokens) lives in `src/styles/`;
+ * this file owns only the library screen's layout and column contract.
+ */
+
+.library-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.library-sidebar {
+  min-width: 0;
+  padding: 12px;
+}
+
+.library-main {
+  min-width: 0;
+}
+
+.library-inspector {
+  min-width: 0;
+}
+
+/* Under the table: one reading-width panel, aligned with the list's left edge. */
+.page__body .library-layout > .library-inspector {
+  max-width: 640px;
+  margin-left: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+/* Sidebar beside the list; the inspector still sits underneath. */
+@media (min-width: 1280px) {
+  .library-layout {
+    grid-template-columns: 230px minmax(0, 1fr);
+  }
+
+  .library-sidebar {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .library-main {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .library-inspector {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+
+/* A wide window can carry the inspector as a third column instead. */
+@media (min-width: 1800px) {
+  .library-layout {
+    grid-template-columns: 230px minmax(0, 1fr) 340px;
+  }
+
+  .page__body .library-layout > .library-inspector {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+    width: 340px;
+    max-width: 100%;
+    padding-top: 0;
+    border-top: 0;
+  }
+}
+
+/* ------------------------------------------------------------- the table */
+
+.library-table__scroll {
+  max-height: 70vh;
+  overflow-x: auto;
+  overflow-y: auto;
+}
+
+.library-table {
+  width: 100%;
+  min-width: 720px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+/*
+ * Sentence-case column labels in the body face: 13px/500, muted, no tracking.
+ * Gate 56: one sticky cell, the header row itself — `top: 0` on each th gave
+ * every label its own sticky box. The cells are static.
+ */
+.library-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.library-table thead th {
+  position: static;
+  padding: 8px;
+  border-bottom: var(--rule-hair) solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.2;
+  text-align: left;
+  text-transform: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.library-table tbody td {
+  padding: 8px;
+  border-bottom: var(--rule-hair) solid var(--line);
+  vertical-align: middle;
+}
+
+.library-table tbody tr.library-row:hover {
+  background: var(--panel-2);
+}
+
+.library-table tbody tr.library-row[aria-current='true'] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* Pointer press reads the same as the selection that follows the click. */
+.library-table tbody tr.library-row:active {
+  background: var(--accent-soft);
+}
+
+/* Tabbing to a title, status control or action lights the whole row. */
+.library-row:focus-within {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}
+
+/* The flexible column: takes the leftover width, truncates instead of pushing. */
+.library-table__col--title {
+  width: auto;
+  min-width: 0;
+}
+
+.library-table__col--authors {
+  width: 15%;
+}
+
+.library-table__col--year {
+  width: 58px;
+}
+
+.library-table__col--venue {
+  width: 16%;
+}
+
+.library-table__col--status {
+  width: 112px;
+  text-align: right;
+}
+
+.library-table__col--tags {
+  width: 84px;
+  text-align: right;
+}
+
+.library-table__col--metadata {
+  width: 200px;
+  text-align: right;
+}
+
+.library-table__cell--title {
+  min-width: 0;
+  max-width: none;
+}
+
+.library-table__cell--authors,
+.library-table__cell--venue {
+  min-width: 0;
+}
+
+.library-table__cell--status {
+  text-align: right;
+}
+
+.library-table__cell--tags,
+.library-table__cell--metadata {
+  text-align: right;
+}
+
+/* The cite key line owns the venue at narrow widths, so it must ellipsise. */
+.library-table__cell--title .source-kind {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.library-table__cell--title .source-title {
+  min-width: 0;
+}
+
+/* One tag plus a count; the full list stays in the cell's title attribute. */
+.library-row__tags {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+
+.library-row__tags .tag {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.library-row__tags .tag > .truncate {
+  min-width: 0;
+}
+
+.library-row__tag-more {
+  flex: 0 0 auto;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Compact row actions: the pair has to fit a 64px row without wrapping. */
+.library-row__actions {
+  justify-content: flex-end;
+}
+
+.library-row__actions .btn--sm {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+/*
+ * Narrow contract (below 1500px): the venue is already on the title's second
+ * line, and tags live in the inspector, so both columns step out of the grid.
+ */
+.library-table__col--venue,
+.library-table__cell--venue,
+.library-table__col--tags,
+.library-table__cell--tags {
+  display: none;
+}
+
+.library-row__venue {
+  display: inline;
+}
+
+/* Full contract: every column, venue back in its own place. */
+@media (min-width: 1500px) {
+  .library-table__col--venue,
+  .library-table__cell--venue,
+  .library-table__col--tags,
+  .library-table__cell--tags {
+    display: table-cell;
+  }
+
+  .library-row__venue {
+    display: none;
+  }
+}

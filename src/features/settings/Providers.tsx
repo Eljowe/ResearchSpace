@@ -123,19 +123,30 @@ export default function Providers(): JSX.Element {
   }, [loading, provider, refreshKeyStatus]);
 
   function selectProvider(id: ProviderId): void {
+    const metadata = PROVIDERS.find((candidate) => candidate.id === id);
+    if (metadata === undefined || !metadata.available) return;
+
     setProvider(id);
     setSaved(false);
     setSaveError(null);
     setKeyInput('');
     setKeyNotice(null);
 
-    const metadata = PROVIDERS.find((candidate) => candidate.id === id);
-    if (metadata !== undefined && model.trim().length === 0) {
+    if (model.trim().length === 0) {
       setModel(metadata.defaultModel);
     }
   }
 
   async function handleSave(): Promise<void> {
+    if (selected !== undefined && !selected.available) {
+      setSaveError({
+        code: 'E_VALIDATION',
+        message: `${selected.label} is not available in this build. Choose a different provider.`,
+      });
+      setSaved(false);
+      return;
+    }
+
     const budgetValue = budget.trim().length === 0 ? 0 : Number(budget);
     if (!Number.isFinite(budgetValue) || budgetValue < 0) {
       setSaveError({
@@ -247,6 +258,8 @@ export default function Providers(): JSX.Element {
                     type="button"
                     role="radio"
                     aria-checked={active}
+                    aria-disabled={!metadata.available}
+                    disabled={!metadata.available}
                     className={
                       active ? 'provider-option provider-option--active' : 'provider-option'
                     }
@@ -255,17 +268,29 @@ export default function Providers(): JSX.Element {
                     <span className="provider-option__name">
                       <span className="provider-option__dot" aria-hidden="true" />
                       {metadata.label}
-                      {metadata.needsKey ? null : (
+                      {!metadata.available ? (
+                        <span className="tag" style={{ height: 16, fontSize: 9 }}>
+                          unavailable
+                        </span>
+                      ) : metadata.needsKey ? null : (
                         <span className="tag" style={{ height: 16, fontSize: 9 }}>
                           no key
                         </span>
                       )}
                     </span>
-                    <span className="provider-option__note">{metadata.defaultModel}</span>
+                    <span className="provider-option__note">
+                      {metadata.available ? metadata.defaultModel : metadata.note}
+                    </span>
                   </button>
                 );
               })}
             </div>
+
+            {selected !== undefined && !selected.available ? (
+              <p className="key-meta" role="alert">
+                {selected.label}: {selected.note} Pick a different provider before saving.
+              </p>
+            ) : null}
 
             {selected !== undefined && selected.docsUrl.length > 0 ? (
               <p className="key-meta">
@@ -318,7 +343,7 @@ export default function Providers(): JSX.Element {
               </div>
             </div>
 
-            {selected !== undefined && selected.needsKey ? (
+            {selected !== undefined && selected.id === 'opencode' ? (
               <div className="field" style={{ marginTop: 12 }}>
                 <label className="field__label" htmlFor="llm-base-url">
                   API base URL

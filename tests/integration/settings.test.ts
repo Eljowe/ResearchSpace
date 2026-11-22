@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   IpcError,
   KEY_PROVIDER_IDS,
@@ -40,6 +40,10 @@ const completionRequest: CompletionRequest = {
 
 beforeEach(() => {
   resetBrowserLlmSettings();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('LLM settings contracts', () => {
@@ -253,22 +257,41 @@ describe('provider registry resolution', () => {
     });
   });
 
-  it.each(['openai', 'ollama'] as const)(
-    'resolves %s to an unimplemented placeholder that fails with E_LLM_AUTH',
-    async (id) => {
-      const provider = activeProvider({ provider: id });
+  it('resolves openai to a real transport on the fixed /v1 endpoint', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (input: string) => {
+      urls.push(input);
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 1, completion_tokens: 1 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
 
-      expect(provider.id).toBe(id);
-      await expect(provider.complete(completionRequest)).rejects.toBeInstanceOf(LlmProviderError);
-      await expect(provider.complete(completionRequest)).rejects.toMatchObject({
-        code: 'E_LLM_AUTH',
-        message: expect.stringContaining('not implemented yet'),
-      });
-      await expect(provider.chat({ messages: [] })).rejects.toMatchObject({
-        code: 'E_LLM_AUTH',
-      });
-    },
-  );
+    const provider = activeProvider({ provider: 'openai', apiKey: 'x', model: 'gpt-5' });
+    expect(provider.id).toBe('openai');
+
+    const result = await provider.complete(completionRequest);
+    expect(result.text).toBe('pong');
+    expect(urls).toHaveLength(1);
+    expect(new URL(urls[0] ?? '').pathname).toBe('/v1/chat/completions');
+  });
+
+  it('resolves ollama to a placeholder that fails with a typed E_LLM_AUTH', async () => {
+    const provider = activeProvider({ provider: 'ollama' });
+
+    expect(provider.id).toBe('ollama');
+    await expect(provider.complete(completionRequest)).rejects.toBeInstanceOf(LlmProviderError);
+    await expect(provider.complete(completionRequest)).rejects.toMatchObject({
+      code: 'E_LLM_AUTH',
+      message: expect.stringContaining('not implemented yet'),
+    });
+    await expect(provider.chat({ messages: [] })).rejects.toMatchObject({
+      code: 'E_LLM_AUTH',
+    });
+  });
 
   it('resolves anthropic to the native provider and fails without a key', async () => {
     const provider = activeProvider({

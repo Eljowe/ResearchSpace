@@ -1,37 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PlusIcon } from '../../components/Icons';
-import { repository } from '../../db/memory';
-import { citeKey } from '../../lib/csl/citeKey';
-import type { CslItem } from '../../lib/csl/types';
-import type { Source } from '../../lib/db/types';
 import { describeError } from '../../lib/errors';
 import { type NoteRecord } from '../../services/contracts';
 import { createNote, deleteNote, listNotes } from '../../services/notes';
 import { activeProjectOf, useProjects } from '../projects/projectStore';
 import { NoteEditor } from './NoteEditor';
-import type { CitationSource } from './citationPickerModel';
+import { loadCitationSources } from './api';
+import type { CitationSource, CitationSourcesStatus } from './citationPickerModel';
 import './notes.css';
 
 /** How long a deleted note can be brought back before the row is soft-deleted. */
 const UNDO_WINDOW_MS = 5000;
-
-function citationKeyFor(source: Source): string {
-  const author = source.authors[0] ?? 'Unknown';
-  const parts = author.split(' ').filter((part) => part.length > 0);
-  const family = parts[parts.length - 1] ?? author;
-  const given = parts.slice(0, -1).join(' ');
-
-  const entry: CslItem = {
-    type: 'article-journal',
-    title: source.title,
-    author: [{ family, given }],
-    'container-title': source.venue,
-  };
-  if (source.year !== null) entry.issued = { year: source.year };
-
-  return citeKey(entry);
-}
 
 function formatDate(iso: string): string {
   const date = new Date(iso);
@@ -95,21 +75,42 @@ export default function Notes() {
   const pendingDelete = useRef<{ id: string; timer: number } | null>(null);
   const notesRef = useRef<NoteRecord[]>([]);
   notesRef.current = notes;
+  const noteButtonRefs = useRef(new Map<string, HTMLButtonElement>());
 
-  const sources = useMemo(() => repository.listSources(), []);
-  const citationSources = useMemo<CitationSource[]>(
-    () =>
-      sources.map((source) => ({
-        id: source.id,
-        citeKey: citationKeyFor(source),
-        title: source.title,
-        authors: source.authors,
-        year: source.year,
-      })),
-    [sources],
-  );
+  const [citationSources, setCitationSources] = useState<CitationSource[]>([]);
+  const [sourcesStatus, setSourcesStatus] = useState<CitationSourcesStatus>('loading');
+  const [sourcesError, setSourcesError] = useState<string | null>(null);
+  const [sourcesToken, setSourcesToken] = useState(0);
 
   const active = notes.find((note) => note.id === activeId) ?? null;
+
+  // The picker, the unknown-key warning and the export must all read the real
+  // library. The desktop path takes the stored cite key; the browser path
+  // derives it once in `api.ts`.
+  useEffect(() => {
+    let cancelled = false;
+    setSourcesStatus('loading');
+    setSourcesError(null);
+
+    loadCitationSources()
+      .then((loaded) => {
+        if (cancelled) return;
+        setCitationSources(loaded);
+        setSourcesStatus('ready');
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setCitationSources([]);
+        setSourcesStatus('failed');
+        setSourcesError(errorText(caught));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sourcesToken]);
+
+  const retrySources = useCallback(() => setSourcesToken((token) => token + 1), []);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -140,6 +141,18 @@ export default function Notes() {
     if (noteParam === null) return;
     if (notesRef.current.some((note) => note.id === noteParam)) setActiveId(noteParam);
   }, [noteParam]);
+
+  // A search hit and a library backlink both address a note as `?note=<id>`.
+  // Once the list has rendered that row, scroll it into the pane and move
+  // focus there so the opened note is reachable without another click. The
+  // query param is the whole state, so a reload lands on the same note.
+  useEffect(() => {
+    if (loading || noteParam === null || activeId !== noteParam) return;
+    const button = noteButtonRefs.current.get(noteParam);
+    if (button === undefined) return;
+    button.scrollIntoView({ block: 'nearest' });
+    button.focus({ preventScroll: true });
+  }, [activeId, loading, noteParam]);
 
   // The notes page scans the loaded list: title or body, case-insensitive. The
   // global search page is the FTS-backed path; this box stays a simple filter
@@ -235,7 +248,7 @@ export default function Notes() {
       <aside className="notes__list" aria-label="Note list">
         <div className="notes__list-head">
           <div>
-            <p className="eyebrow">Notes</p>
+            <h1 className="notes__list-title">Notes</h1>
             <p className="page__sub">
               {project === undefined
                 ? query.trim().length > 0
@@ -243,7 +256,7 @@ export default function Notes() {
                   : notes.length === 1
                     ? '1 note'
                     : `${notes.length} notes`
-                : `${project.name} · ${notes.length === 1 ? '1 note' : `${notes.length} notes`}`}
+                : `${project.name}, ${notes.length === 1 ? '1 note' : `${notes.length} notes`}`}
             </p>
           </div>
           <button type="button" className="btn btn--sm" onClick={() => void create()}>
@@ -296,6 +309,11 @@ export default function Notes() {
           {visibleNotes.map((note) => (
             <button
               key={note.id}
+              ref={(element) => {
+                if (element === null) noteButtonRefs.current.delete(note.id);
+                else noteButtonRefs.current.set(note.id, element);
+              }}
+              data-note-id={note.id}
               type="button"
               className={note.id === activeId ? 'note-item note-item--active' : 'note-item'}
               aria-pressed={note.id === activeId}
@@ -303,9 +321,10 @@ export default function Notes() {
             >
               <div className="note-item__title">{noteTitle(note)}</div>
               <div className="note-item__meta">
-                <span>{formatDate(note.updatedAt)}</span>
-                <span aria-hidden="true">·</span>
-                <span>{wordCount(note.body)} words</span>
+                <span className="meta-line">
+                  <span>{formatDate(note.updatedAt)}</span>
+                  <span>{wordCount(note.body)} words</span>
+                </span>
               </div>
               <div className="note-item__snippet">{noteSnippet(note.body)}</div>
             </button>
@@ -341,6 +360,9 @@ export default function Notes() {
             key={active.id}
             note={active}
             sources={citationSources}
+            sourcesStatus={sourcesStatus}
+            sourcesError={sourcesError}
+            onRetrySources={retrySources}
             onSaved={handleSaved}
             onDelete={requestDelete}
           />

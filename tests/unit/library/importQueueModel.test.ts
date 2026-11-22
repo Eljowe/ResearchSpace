@@ -300,9 +300,7 @@ describe('queueSummary', () => {
       failed: 1,
       finished: 5,
     });
-    expect(queueSummaryText(jobs)).toBe(
-      '3 imported · 1 duplicate · 1 failed · 1 importing · 1 queued',
-    );
+    expect(queueSummaryText(jobs)).toBe('3 imported, 1 duplicate, 1 failed, 1 importing, 1 queued');
   });
 
   it('is empty for an empty queue', () => {

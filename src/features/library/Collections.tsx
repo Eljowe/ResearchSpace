@@ -28,7 +28,12 @@ import {
 /** What the panel asks the library to show. `sourceIds: null` means all papers. */
 export interface CollectionFilter {
   collectionId: string | null;
+  /** Every paper in the selected collection and its children. */
   sourceIds: ReadonlySet<string> | null;
+  /** The selected collection's own members, for row and inspector controls. */
+  memberIds: ReadonlySet<string>;
+  /** The selected collection's name, for labels; null is All papers. */
+  collectionName: string | null;
 }
 
 export interface CollectionsProps {
@@ -36,6 +41,8 @@ export interface CollectionsProps {
   totalSources: number;
   /** Active project id; scopes the tree and files new collections. */
   projectId?: string | null;
+  /** Bumped after a membership write so counts and member ids reload. */
+  refreshToken?: number;
   /** Called whenever the selection or its membership changes. */
   onFilterChange: (filter: CollectionFilter) => void;
 }
@@ -57,6 +64,7 @@ function errorMessage(error: unknown): string {
 export default function Collections({
   totalSources,
   projectId = null,
+  refreshToken = 0,
   onFilterChange,
 }: CollectionsProps) {
   const [collections, setCollections] = useState<CollectionRecord[]>([]);
@@ -67,6 +75,9 @@ export default function Collections({
   const [busy, setBusy] = useState(false);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // The membership target outlives the filter: after All papers, rows still
+  // offer to file into the collection the user last picked.
+  const [targetId, setTargetId] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -112,20 +123,43 @@ export default function Collections({
     return records;
   }, [readMembers, projectId]);
 
+  // Membership writes happen on the library side; each one bumps the token and
+  // this reload keeps the tree's counts and the selected member ids in step.
+  const seenRefreshToken = useRef(refreshToken);
   useEffect(() => {
+    if (seenRefreshToken.current === refreshToken) return;
+
+    seenRefreshToken.current = refreshToken;
+    void refresh().catch((caught: unknown) => {
+      setStatus('failed');
+      setError(errorMessage(caught));
+    });
+  }, [refreshToken, refresh]);
+
+  useEffect(() => {
+    const targetRecord = collections.find((record) => record.id === (selectedId ?? targetId));
+
     if (selectedId === null) {
-      filterCallback.current({ collectionId: null, sourceIds: null });
+      filterCallback.current({
+        collectionId: null,
+        sourceIds: null,
+        memberIds: new Set(targetRecord === undefined ? [] : (members.get(targetRecord.id) ?? [])),
+        collectionName: targetRecord?.name ?? null,
+      });
       return;
     }
 
     filterCallback.current({
       collectionId: selectedId,
       sourceIds: membersOfSubtree(collectSubtreeIds(collections, selectedId), members),
+      memberIds: new Set(members.get(selectedId) ?? []),
+      collectionName: targetRecord?.name ?? null,
     });
-  }, [selectedId, collections, members]);
+  }, [selectedId, targetId, collections, members]);
 
   const tree = useMemo(() => buildCollectionTree(collections), [collections]);
   const selected = collections.find((record) => record.id === selectedId);
+  const target = collections.find((record) => record.id === targetId);
   const moveChoices = selectedId === null ? [] : moveTargets(collections, selectedId);
 
   const run = async (action: () => Promise<void>): Promise<void> => {
@@ -155,6 +189,7 @@ export default function Collections({
       setNewName('');
       await refresh();
       setSelectedId(created.id);
+      setTargetId(created.id);
       setNotice(`Created "${created.name}".`);
     });
   };
@@ -178,13 +213,15 @@ export default function Collections({
   };
 
   const handleDelete = (record: CollectionRecord): void => {
-    const removesSelection =
-      selectedId !== null && collectSubtreeIds(collections, record.id).includes(selectedId);
+    const subtree = collectSubtreeIds(collections, record.id);
+    const removesSelection = selectedId !== null && subtree.includes(selectedId);
+    const removesTarget = targetId !== null && subtree.includes(targetId);
 
     void run(async () => {
       const result = await deleteCollection(record.id);
       setConfirmingId(null);
       if (removesSelection) setSelectedId(null);
+      if (removesTarget) setTargetId(null);
       await refresh();
       const memberships =
         result.removedItems === 1 ? '1 membership was' : `${result.removedItems} memberships were`;
@@ -245,7 +282,9 @@ export default function Collections({
             className={selectedId === node.record.id ? 'chip chip--active' : 'chip'}
             aria-pressed={selectedId === node.record.id}
             onClick={() => {
-              setSelectedId(node.record.id === selectedId ? null : node.record.id);
+              const next = node.record.id === selectedId ? null : node.record.id;
+              setSelectedId(next);
+              setTargetId(next ?? node.record.id);
               setConfirmingId(null);
               setNotice(null);
             }}
@@ -325,7 +364,7 @@ export default function Collections({
 
   return (
     <section aria-label="Collections" style={{ display: 'grid', gap: 10 }}>
-      <p className="eyebrow">Collections</p>
+      <h2 className="collections__title">Collections</h2>
 
       <button
         type="button"
@@ -341,6 +380,12 @@ export default function Collections({
         <span>All papers</span>
         <span title={`${totalSources} papers`}>{totalSources}</span>
       </button>
+
+      {selectedId === null && target !== undefined ? (
+        <p className="field__hint">
+          Filing into &ldquo;{target.name}&rdquo;. Use a paper&apos;s collection control to add it.
+        </p>
+      ) : null}
 
       {status === 'loading' ? (
         <p className="field__hint" role="status">
@@ -416,6 +461,14 @@ export default function Collections({
             ))}
           </select>
         </div>
+      )}
+
+      {selected === undefined ? null : (
+        <p className="field__hint">
+          {selected.itemCount === 0
+            ? `"${selected.name}" has no papers yet. Use the collection control on a paper in All papers to file it here.`
+            : `${selected.itemCount} ${selected.itemCount === 1 ? 'paper' : 'papers'} in "${selected.name}".`}
+        </p>
       )}
 
       {error !== null && status === 'ready' ? (

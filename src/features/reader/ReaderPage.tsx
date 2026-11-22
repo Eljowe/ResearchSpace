@@ -32,7 +32,7 @@ import { createBriefStore } from '../../services/brief/persistence';
 import { buildMockBrief, createMockProvider } from '../../services/llm/mock';
 import type { Claim, LlmProvider } from '../../services/llm/provider';
 import type { BriefPromptSection } from '../../services/llm/prompts';
-import { activeProvider } from '../../services/llm/registry';
+import { resolveBriefProvider, type BriefProviderResolution } from '../../services/llm/selection';
 import type { BriefUsage } from '../../services/llm/brief';
 import { backlinksForSource, getNoteRef } from '../../services/noteRefs';
 import {
@@ -50,7 +50,7 @@ import type {
 import { extractPaper } from '../../services/pdf/extract';
 import { densityFromCounts, isLikelyScanned } from '../../services/pdf/diagnostics';
 import { isTauriRuntime } from '../../services/ipc';
-import { getKeyStatus, getLlmSettings } from '../../services/settings';
+import { getKey, getLlmSettings, subscribeLlmSettings } from '../../services/settings';
 import { getSourceOverview, readSourcePdf, type SourceOverview } from '../../services/sources';
 import {
   loadPdfJsHandle,
@@ -62,7 +62,13 @@ import type { ExtractionResult } from '../../services/pdf/schema';
 import { PdfToolbar } from './PdfToolbar';
 import { PdfViewer, type PdfViewerHandle } from './PdfViewer';
 import type { TextSelectionSnapshot } from './PageCanvas';
-import { BriefPane, type BriefPaneState, type BriefProviderInfo } from './BriefPane';
+import {
+  BriefPane,
+  type BriefPaneState,
+  type BriefProviderInfo,
+  type BriefProviderIssue,
+  type BriefRegenerateFailure,
+} from './BriefPane';
 import { AnnotationInspector } from './AnnotationInspector';
 import {
   annotationCountsBySection,
@@ -71,8 +77,8 @@ import {
   undoWindow,
 } from './annotationModel';
 import { SelectionToolbar } from './SelectionToolbar';
-import { effectiveModelLabel } from './briefAckModel';
-import { generateDisabledReason } from './briefPaneModel';
+import { providerLabelForId } from './briefAckModel';
+import { generateDisabledReason, providerChipLabel } from './briefPaneModel';
 import { announcementFor, jumpScrollTarget } from './jumpTarget';
 import {
   BRIEF_WIDTH,
@@ -131,14 +137,18 @@ type PdfState =
 
 type BriefState =
   | { status: 'empty' }
+  /** The click resolved the provider and key; generation has not started. */
+  | { status: 'loading' }
   | { status: 'generating'; phase: BriefGenerationPhase }
   | { status: 'ready'; result: GroundedBriefReady }
   | {
       status: 'failed';
       error: BriefPipelineError;
-      model: string;
-      usage: BriefUsage;
-      attempts: number;
+      model?: string;
+      usage?: BriefUsage;
+      attempts?: number;
+      /** App-authored next step, e.g. where a missing key is added. */
+      hint?: string;
     };
 
 const STUB = buildStubDocument();
@@ -600,6 +610,8 @@ export default function ReaderPage() {
   const [briefState, setBriefState] = useState<BriefState>({ status: 'empty' });
   const [activeClaimId, setActiveClaimId] = useState<string | null>(null);
   const [regeneratingSectionId, setRegeneratingSectionId] = useState<string | null>(null);
+  /** A section regeneration that stopped before calling the provider. */
+  const [regenerateFailure, setRegenerateFailure] = useState<BriefRegenerateFailure | null>(null);
   const [pulseKey, setPulseKey] = useState(0);
   const [announcement, setAnnouncement] = useState('');
   /** Scroll offset and claim to return to when Esc cancels a jump. */
@@ -619,67 +631,102 @@ export default function ReaderPage() {
     setBriefState({ status: 'empty' });
     setActiveClaimId(null);
     setRegeneratingSectionId(null);
+    setRegenerateFailure(null);
     setPulseKey(0);
     setAnnouncement('');
   }, [effectiveSourceId]);
 
-  const briefProviderRef = useRef<LlmProvider | null>(null);
-  if (briefProviderRef.current === null) {
-    // One provider per reader session: the document-mode mock rotates its
-    // sentence picks by completion count, which is what makes a section
-    // regeneration return different claims from the same text.
-    briefProviderRef.current = createMockProvider({ mode: 'document' });
-  }
-  const briefProvider = briefProviderRef.current;
+  /** One mock per reader session: document mode rotates its sentence picks. */
+  const mockBriefProviderRef = useRef<LlmProvider | null>(null);
+  const mockBriefProvider = useCallback((): LlmProvider => {
+    if (mockBriefProviderRef.current === null) {
+      mockBriefProviderRef.current = createMockProvider({ mode: 'document' });
+    }
+    return mockBriefProviderRef.current;
+  }, []);
+
+  /**
+   * The provider metadata the chip shows and the one a click uses. It is
+   * resolved again at click time, so a Settings change needs no reload. A
+   * settings read failure is reported as an unavailable provider: it is never
+   * papered over by the mock.
+   */
+  const resolveProviderNow = useCallback(async (): Promise<BriefProviderResolution> => {
+    try {
+      const settings = await getLlmSettings();
+      return await resolveBriefProvider({
+        settings: {
+          provider: settings.provider,
+          model: settings.model,
+          baseUrl: settings.baseUrl,
+        },
+        getKey,
+      });
+    } catch (error) {
+      // No settings were read, so no provider is named here; the id and model
+      // are unused on the unavailable branch and only satisfy the union.
+      return {
+        kind: 'unavailable',
+        id: 'mock',
+        label: 'Provider settings',
+        model: '',
+        code: 'E_LLM_PROVIDER',
+        reason: messageOf(error),
+      };
+    }
+  }, []);
+
+  const [briefResolution, setBriefResolution] = useState<BriefProviderResolution | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    function refresh(): void {
+      void resolveProviderNow().then((resolution) => {
+        if (!cancelled) setBriefResolution(resolution);
+      });
+    }
+
+    refresh();
+    // Settings saves notify, so the chip follows Providers without a reload;
+    // a click still re-resolves because a key may have been added or removed.
+    const unsubscribe = subscribeLlmSettings(refresh);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [resolveProviderNow]);
+
+  /**
+   * Provider metadata for the first-generate privacy gate. Only a resolved
+   * mock or network provider is passed on; an unavailable provider must not be
+   * shown as if it could run.
+   */
+  const briefProviderInfo = useMemo<BriefProviderInfo | null>(() => {
+    if (briefResolution === null || briefResolution.kind === 'unavailable') return null;
+    if (briefResolution.kind === 'mock') {
+      return { id: 'mock', label: providerLabelForId('mock'), model: 'mock' };
+    }
+    return {
+      id: briefResolution.id,
+      label: briefResolution.label,
+      model: briefResolution.model,
+    };
+  }, [briefResolution]);
+
+  /** The actionable reason a configured provider cannot run, if any. */
+  const briefProviderIssue = useMemo<BriefProviderIssue | null>(
+    () =>
+      briefResolution?.kind === 'unavailable'
+        ? { code: briefResolution.code, reason: briefResolution.reason }
+        : null,
+    [briefResolution],
+  );
 
   // One store per reader session; the runtime decides between SQLite and the
   // in-memory repository. Reopening a paper in the desktop build loads its
   // stored brief back after extraction.
   const briefStore = useMemo(() => createBriefStore(), []);
-
-  /**
-   * Provider metadata for the indicator and the first-generate privacy gate.
-   * Generation still uses the document mock above; a configured network
-   * provider only supplies its label and model here. The mock stays the default
-   * when settings say mock, and in browser mode with no key stored.
-   */
-  const [briefProviderInfo, setBriefProviderInfo] = useState<BriefProviderInfo | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadConfiguredProvider(): Promise<void> {
-      try {
-        const settings = await getLlmSettings();
-        if (settings.provider === 'mock') return;
-
-        if (!isTauriRuntime()) {
-          const key = await getKeyStatus(settings.provider);
-          if (!key.present) return;
-        }
-
-        const configured = activeProvider({
-          provider: settings.provider,
-          baseUrl: settings.baseUrl,
-          model: settings.model,
-        });
-        if (cancelled) return;
-
-        setBriefProviderInfo({
-          id: configured.id,
-          label: configured.label,
-          model: effectiveModelLabel(settings.provider, settings.model),
-        });
-      } catch {
-        // Keep the offline document mock when settings or the registry fail.
-      }
-    }
-
-    void loadConfiguredProvider();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const [paneWidths, setPaneWidths] = useState(readPaneWidths);
   const [briefOpen, setBriefOpen] = useState(false);
@@ -735,10 +782,22 @@ export default function ReaderPage() {
   const activeEntry = entries.find((entry) => entry.claim.id === activeId) ?? null;
   const grounded = entries.filter((entry) => entry.resolved !== null).length;
 
+  // The first claim is active on mount; scrolling to it would push the
+  // document title under the pane's top edge before the reader has looked at
+  // it. Only a later pick moves the document.
+  const claimScrollReady = useRef(false);
+
   useEffect(() => {
     if (pdfState.status !== 'idle') return;
+    if (!claimScrollReady.current) {
+      claimScrollReady.current = true;
+      return;
+    }
     const target = document.querySelector<HTMLElement>('[data-claim-highlight="true"]');
-    target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    target?.scrollIntoView({
+      block: 'nearest',
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
   }, [activeId, pdfState.status]);
 
   const activeResolved = activeEntry?.resolved ?? null;
@@ -773,6 +832,7 @@ export default function ReaderPage() {
       setBriefState({ status: 'empty' });
       setActiveClaimId(null);
       setRegeneratingSectionId(null);
+      setRegenerateFailure(null);
       setPulseKey(0);
       setAnnouncement('');
 
@@ -964,18 +1024,18 @@ export default function ReaderPage() {
   }, [pdfState]);
 
   const statusText = useMemo(() => {
-    if (pdfState.status === 'idle') return 'Stub document · no PDF loaded';
+    if (pdfState.status === 'idle') return 'Stub document — no PDF loaded';
     if (pdfState.status === 'loading') {
       return pdfState.phase === 'opening' ? 'Opening PDF…' : 'Extracting text…';
     }
-    if (pdfState.status === 'error') return `PDF error · ${pdfState.code}`;
+    if (pdfState.status === 'error') return `PDF error — ${pdfState.code}`;
 
     const pages = pdfState.extraction?.layout.pageCount ?? pdfState.doc.numPages;
     if (pdfState.extraction === null) {
-      return `${pages} pages · text extraction failed`;
+      return `${pages} pages — text extraction failed`;
     }
     const items = pdfState.extraction.layout.items.length;
-    return `${pages} pages · ${items} items · ${pdfState.sections.length} sections detected`;
+    return `${pages} pages — ${items} items — ${pdfState.sections.length} sections detected`;
   }, [pdfState]);
 
   /**
@@ -1033,6 +1093,26 @@ export default function ReaderPage() {
     briefRunRef.current = run;
     savedJumpRef.current = null;
     setActiveClaimId(null);
+    setRegenerateFailure(null);
+    setBriefState({ status: 'loading' });
+
+    const resolution = await resolveProviderNow();
+    if (briefRunRef.current !== run) return;
+    setBriefResolution(resolution);
+
+    if (resolution.kind === 'unavailable') {
+      // Never fall back to the mock: a missing key must be visible.
+      setBriefState({
+        status: 'failed',
+        error: { code: resolution.code, message: resolution.reason, issues: [] },
+        hint: resolution.reason,
+      });
+      return;
+    }
+
+    const provider = resolution.kind === 'mock' ? mockBriefProvider() : resolution.provider;
+    const model = resolution.kind === 'mock' ? 'mock' : resolution.model;
+
     setBriefState({ status: 'generating', phase: 'prompt' });
 
     const result = await generateGroundedBrief({
@@ -1040,7 +1120,8 @@ export default function ReaderPage() {
       source: { title: fileName },
       docIndex,
       sections: briefSections,
-      provider: briefProvider,
+      provider,
+      model,
       onPhase: (phase) => {
         if (briefRunRef.current === run) setBriefState({ status: 'generating', phase });
       },
@@ -1060,7 +1141,7 @@ export default function ReaderPage() {
 
     setBriefState({ status: 'ready', result });
     setActiveClaimId(result.brief.sections[0]?.claims[0]?.id ?? null);
-  }, [briefProvider, pdfState, sourceId]);
+  }, [mockBriefProvider, pdfState, resolveProviderNow, sourceId]);
 
   const handleRegenerateSection = useCallback(
     async (sectionId: string) => {
@@ -1074,12 +1155,38 @@ export default function ReaderPage() {
       const run = briefRunRef.current + 1;
       briefRunRef.current = run;
       setRegeneratingSectionId(sectionId);
+      setRegenerateFailure(null);
+
+      const resolution = await resolveProviderNow();
+      if (briefRunRef.current !== run) return;
+      setBriefResolution(resolution);
+
+      if (resolution.kind === 'unavailable') {
+        // Keep the ready brief: one section must not be replaced by a mock.
+        setRegeneratingSectionId(null);
+        setRegenerateFailure({ code: resolution.code, reason: resolution.reason });
+        return;
+      }
+
+      const provider = resolution.kind === 'mock' ? mockBriefProvider() : resolution.provider;
+      const model = resolution.kind === 'mock' ? 'mock' : resolution.model;
+
+      // Regeneration keeps the brief's cache identity, so a different model
+      // would mix two providers inside one brief.
+      if (existing.model.length > 0 && existing.model !== model) {
+        setRegeneratingSectionId(null);
+        setRegenerateFailure({
+          code: 'E_LLM_PROVIDER',
+          reason: `This brief was generated with ${existing.model}; finish or regenerate it before switching models.`,
+        });
+        return;
+      }
 
       const result = await regenerateBriefSection({
         existing,
         section,
         docIndex,
-        provider: briefProvider,
+        provider,
         sourceId: sourceId ?? fileName,
         source: { title: fileName },
       });
@@ -1108,7 +1215,7 @@ export default function ReaderPage() {
           : (result.brief.sections[0]?.claims[0]?.id ?? null),
       );
     },
-    [briefProvider, briefState, pdfState, sourceId],
+    [briefState, mockBriefProvider, pdfState, resolveProviderNow, sourceId],
   );
 
   /**
@@ -1548,9 +1655,12 @@ export default function ReaderPage() {
             <>
               <div className="brief__head">
                 <div className="brief__head-row">
-                  <span className="eyebrow">Brief</span>
+                  <h2 className="pane-title">Brief</h2>
                   <span className="brief__count">
-                    {entries.length} claims · {grounded} grounded
+                    <span className="meta-line">
+                      <span>{entries.length} claims</span>
+                      <span>{grounded} grounded</span>
+                    </span>
                   </span>
                 </div>
                 <p className="tldr">
@@ -1599,8 +1709,8 @@ export default function ReaderPage() {
 
                 <div className="brief__grounding">
                   <div className="brief__head-row">
-                    <span className="eyebrow">Grounding</span>
-                    <span className="brief__count mono">
+                    <h2 className="pane-title">Grounding</h2>
+                    <span className="brief__count">
                       {grounded}/{entries.length}
                     </span>
                   </div>
@@ -1616,7 +1726,7 @@ export default function ReaderPage() {
                   ) : (
                     <>
                       <div className="grounding__label">
-                        Claim [{activeEntry.number}] · {activeEntry.claim.kind}
+                        Claim [{activeEntry.number}], {activeEntry.claim.kind}
                       </div>
                       {activeResolved === null ? (
                         <p className="grounding__hint">
@@ -1644,7 +1754,7 @@ export default function ReaderPage() {
                               className="mono"
                               style={{ fontSize: 10, color: 'var(--muted-2)' }}
                             >
-                              chars {activeResolved.charStart}–{activeResolved.charEnd}
+                              chars {activeResolved.charStart} to {activeResolved.charEnd}
                             </span>
                           </p>
                           <p className="grounding__hint" style={{ marginTop: 8, fontSize: 11 }}>
@@ -1665,8 +1775,11 @@ export default function ReaderPage() {
                         </p>
                         <p className="annotation__comment">{annotation.bodyMd ?? ''}</p>
                         <p className="annotation__meta">
-                          p. {annotation.page} · {annotation.anchor?.method ?? 'orphan'} ·{' '}
-                          {Math.round((annotation.anchor?.confidence ?? 0) * 100)}%
+                          <span className="meta-line">
+                            <span>p. {annotation.page}</span>
+                            <span>{annotation.anchor?.method ?? 'orphan'}</span>
+                            <span>{Math.round((annotation.anchor?.confidence ?? 0) * 100)}%</span>
+                          </span>
                         </p>
                       </div>
                     ))}
@@ -1697,7 +1810,7 @@ export default function ReaderPage() {
                 <div className="brief-status__row">
                   <ReadingStatusChip status={readingStatus} onChange={handleManualStatus} />
                   <span className="brief__count">
-                    {pdfState.extraction?.layout.pageCount ?? pdfState.doc.numPages} pages ·{' '}
+                    {pdfState.extraction?.layout.pageCount ?? pdfState.doc.numPages} pages,{' '}
                     {pdfState.sections.length} sections
                   </span>
                 </div>
@@ -1708,7 +1821,7 @@ export default function ReaderPage() {
                 ) : null}
                 {density !== null && isLikelyScanned(density) ? (
                   <p className="field__hint brief-status__error" role="status">
-                    <strong>E_PDF_NO_TEXT</strong> · Likely scanned: this PDF has{' '}
+                    <strong>E_PDF_NO_TEXT</strong>, Likely scanned: this PDF has{' '}
                     {density.totalChars} characters over {density.pages} pages, under the{' '}
                     {density.threshold} characters per page this build needs. Search, anchors and
                     briefs need a text layer, and OCR is not supported yet.
@@ -1718,10 +1831,13 @@ export default function ReaderPage() {
 
               <BriefPane
                 state={briefPaneState}
-                modelLabel="mock · document mode"
+                modelLabel={providerChipLabel(briefResolution)}
                 activeClaimId={activeClaimId}
                 regeneratingSectionId={regeneratingSectionId}
+                providerResolving={briefResolution === null}
                 {...(briefProviderInfo === null ? {} : { provider: briefProviderInfo })}
+                {...(briefProviderIssue === null ? {} : { providerIssue: briefProviderIssue })}
+                {...(regenerateFailure === null ? {} : { regenerateFailure })}
                 onGenerate={() => void handleGenerateBrief()}
                 onClaimActivate={handleClaimActivate}
                 onRegenerateSection={(sectionId) => void handleRegenerateSection(sectionId)}
@@ -1731,7 +1847,7 @@ export default function ReaderPage() {
             <>
               <div className="brief__head">
                 <div className="brief__head-row">
-                  <span className="eyebrow">Brief</span>
+                  <h2 className="pane-title">Brief</h2>
                 </div>
                 <p className="tldr">This paper is not in the library.</p>
               </div>
@@ -1746,7 +1862,7 @@ export default function ReaderPage() {
             <>
               <div className="brief__head">
                 <div className="brief__head-row">
-                  <span className="eyebrow">Brief</span>
+                  <h2 className="pane-title">Brief</h2>
                 </div>
                 <p className="tldr">Paper unavailable.</p>
               </div>
@@ -1761,7 +1877,7 @@ export default function ReaderPage() {
             <>
               <div className="brief__head">
                 <div className="brief__head-row">
-                  <span className="eyebrow">Brief</span>
+                  <h2 className="pane-title">Brief</h2>
                   <ReadingStatusChip status={readingStatus} onChange={handleManualStatus} />
                 </div>
                 <p className="tldr">
@@ -1870,11 +1986,16 @@ export default function ReaderPage() {
                   onKeyDown={handleDocumentKeyDown}
                 >
                   <article className="doc__page">
-                    <p className="doc__kicker">Stub page · mock extraction</p>
                     <h1 className="doc__title">{sampleArticle.title}</h1>
-                    <p className="doc__byline">{sampleArticle.authors.join(' · ')}</p>
+                    <p className="doc__byline">
+                      <span className="meta-line">
+                        {sampleArticle.authors.map((author) => (
+                          <span key={author}>{author}</span>
+                        ))}
+                      </span>
+                    </p>
                     <p className="doc__venue">
-                      {sampleArticle.venue} · {sampleArticle.year}
+                      {sampleArticle.venue}, {sampleArticle.year}
                     </p>
                     <div className="doc__rule" />
 
@@ -1982,7 +2103,7 @@ export default function ReaderPage() {
             fontSize: 12,
           }}
         >
-          <span>Annotation deleted · {Math.max(1, Math.ceil(undoRemaining / 1000))}s to undo</span>
+          <span>Annotation deleted, {Math.max(1, Math.ceil(undoRemaining / 1000))}s to undo</span>
           <button type="button" className="btn btn--ghost btn--sm" onClick={handleUndoDelete}>
             Undo
           </button>

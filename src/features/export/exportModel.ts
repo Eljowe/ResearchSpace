@@ -18,9 +18,10 @@ import type { Note, Source } from '../../lib/db/types';
 import { renderBibliography, type StyleId } from '../../lib/export/bibliography';
 import { renderBibTeX, type ExportItem } from '../../lib/export/bibtex';
 import { renderRIS } from '../../lib/export/ris';
+import type { SourceListRow } from '../../services/contracts';
 import { knownKeys } from '../notes/citationPickerModel';
 
-/** What an export covers. `collection` is populated once M1-05 lands. */
+/** What an export covers. `collection` comes from the library's selected collection. */
 export type ExportScope =
   | { kind: 'library' }
   | { kind: 'selection'; ids: string[] }
@@ -81,6 +82,37 @@ export function exportFileName(format: ExportFormat, now: Date = new Date()): st
   const date = now.toISOString().slice(0, 10);
   const extension = FORMAT_OPTIONS.find((option) => option.id === format)?.extension ?? 'txt';
   return `library-${date}.${extension}`;
+}
+
+/**
+ * One desktop list row in the repository's `Source` shape, so the export model
+ * reads the real library instead of the browser seed. `sources_list` carries
+ * display columns only: a field the row type does not have (DOI) stays empty
+ * rather than being invented, and export never renders it.
+ */
+export function sourceFromRow(row: SourceListRow): Source {
+  const authors = row.authors
+    .split('; ')
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0);
+
+  return {
+    id: row.id,
+    title: row.title,
+    authors,
+    year: row.year,
+    venue: row.container ?? '',
+    status:
+      row.readingStatus === 'read'
+        ? 'read'
+        : row.readingStatus === 'skimming'
+          ? 'reading'
+          : 'queued',
+    tags: [...row.tags],
+    kind: 'pdf',
+    addedAt: row.addedAt,
+    doi: null,
+  };
 }
 
 /**

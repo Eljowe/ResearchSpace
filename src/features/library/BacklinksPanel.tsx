@@ -103,7 +103,7 @@ export function BacklinksPanel({ sourceId }: BacklinksPanelProps) {
                 </span>
                 <span className="mono" style={{ color: 'var(--accent-strong)', fontSize: 10.5 }}>
                   {row.refCount} {row.refCount === 1 ? 'ref' : 'refs'}
-                  {row.hasPassage ? ' · passage' : ''}
+                  {row.hasPassage ? ' — passage' : ''}
                 </span>
               </button>
             </li>

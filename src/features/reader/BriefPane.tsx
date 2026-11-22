@@ -36,6 +36,8 @@ import { CoverageBadge } from './CoverageBadge';
 
 export type BriefPaneState =
   | { status: 'empty'; disabledReason: string | null }
+  /** The click resolved the provider and its key; nothing has been sent yet. */
+  | { status: 'loading' }
   | { status: 'generating'; phase: BriefGenerationPhase }
   | { status: 'ready'; result: GroundedBriefReady }
   | {
@@ -45,6 +47,8 @@ export type BriefPaneState =
       model?: string;
       usage?: BriefUsage;
       attempts?: number;
+      /** App-authored next step, e.g. where a missing key is added. */
+      hint?: string;
     };
 
 /** The provider a generate action will call; carried by the reader. */
@@ -54,9 +58,21 @@ export interface BriefProviderInfo {
   model: string;
 }
 
+/** Why a configured provider cannot run; shown instead of a provider claim. */
+export interface BriefProviderIssue {
+  code: string;
+  reason: string;
+}
+
+/** A section regeneration that stopped before calling the provider. */
+export interface BriefRegenerateFailure {
+  code: string;
+  reason: string;
+}
+
 export interface BriefPaneProps {
   state: BriefPaneState;
-  /** Small model line in the header, e.g. `mock · document mode`. */
+  /** Small model line in the header, e.g. `mock, document mode`. */
   modelLabel: string;
   activeClaimId: string | null;
   regeneratingSectionId: string | null;
@@ -66,6 +82,12 @@ export interface BriefPaneProps {
    * asks for the privacy acknowledgement.
    */
   provider?: BriefProviderInfo;
+  /** Set when the stored settings name a provider that has no usable key. */
+  providerIssue?: BriefProviderIssue;
+  /** True while the provider and its key are being read for the chip. */
+  providerResolving?: boolean;
+  /** Shown above a ready brief whose section could not be regenerated. */
+  regenerateFailure?: BriefRegenerateFailure;
   onGenerate: () => void;
   onClaimActivate: (claimId: string) => void;
   onRegenerateSection: (sectionId: string) => void;
@@ -115,6 +137,9 @@ export function BriefPane({
   activeClaimId,
   regeneratingSectionId,
   provider = DEFAULT_PROVIDER,
+  providerIssue,
+  providerResolving = false,
+  regenerateFailure,
   onGenerate,
   onClaimActivate,
   onRegenerateSection,
@@ -130,6 +155,7 @@ export function BriefPane({
   let claimNumber = 0;
 
   function requestGenerate(): void {
+    if (providerResolving) return;
     if (providerNeedsAck) {
       setAckOpen(true);
       return;
@@ -158,19 +184,19 @@ export function BriefPane({
       ? ''
       : recordProviderLabel === record.model
         ? record.model
-        : `${recordProviderLabel} · ${record.model}`;
+        : `${recordProviderLabel}, ${record.model}`;
   const recordMeta =
     record === null
       ? ''
       : record.failed || record.attempts > 1
-        ? `${formatTokenUsage(record.usage)} · ${attemptsLabel(record.attempts)}`
+        ? `${formatTokenUsage(record.usage)}, ${attemptsLabel(record.attempts)}`
         : formatTokenUsage(record.usage);
 
   return (
     <div className="brief-pane">
       <div className="brief__head">
         <div className="brief__head-row">
-          <span className="eyebrow">Brief</span>
+          <h2 className="pane-title">Brief</h2>
           <span className="brief-pane__model">{modelLabel}</span>
         </div>
 
@@ -188,19 +214,27 @@ export function BriefPane({
               borderRadius: 'var(--radius-md)',
               background: 'var(--panel-2)',
               color: 'var(--muted-2)',
-              fontFamily: 'var(--font-mono)',
-              fontSize: 10,
+              fontFamily: 'var(--font-sans)',
+              fontSize: 12,
               lineHeight: 1.45,
+              fontVariantNumeric: 'tabular-nums',
             }}
           >
             <span
               aria-hidden="true"
-              style={{ color: record.failed ? 'var(--danger)' : 'var(--accent)' }}
-            >
-              ●
+              style={{
+                width: 6,
+                height: 6,
+                flex: '0 0 6px',
+                borderRadius: 1,
+                alignSelf: 'center',
+                background: record.failed ? 'var(--danger)' : 'var(--accent)',
+              }}
+            />
+            <span className="meta-line">
+              <span>{recordProviderLine}</span>
+              <span>{recordMeta}</span>
             </span>
-            <span>{recordProviderLine}</span>
-            <span>{recordMeta}</span>
           </div>
         ) : null}
 
@@ -218,6 +252,10 @@ export function BriefPane({
 
         {state.status === 'generating' ? (
           <p className="tldr">Generating a grounded brief…</p>
+        ) : null}
+
+        {state.status === 'loading' ? (
+          <p className="tldr">Resolving the configured provider…</p>
         ) : null}
 
         {state.status === 'empty' ? (
@@ -250,6 +288,13 @@ export function BriefPane({
           </div>
         ) : null}
 
+        {regenerateFailure === undefined ? null : (
+          <div className="brief-failed" role="alert">
+            <p className="reader-pane-state__code mono">{regenerateFailure.code}</p>
+            <p>{regenerateFailure.reason}</p>
+          </div>
+        )}
+
         {state.status === 'empty' ? (
           <div className="brief-empty">
             <h2 className="reader-empty-brief__title">No brief yet</h2>
@@ -260,18 +305,33 @@ export function BriefPane({
             <button
               type="button"
               className="btn btn--primary"
-              disabled={state.disabledReason !== null}
-              title={state.disabledReason ?? undefined}
+              disabled={state.disabledReason !== null || providerResolving}
+              title={
+                providerResolving
+                  ? 'Resolving the configured provider and its key.'
+                  : (state.disabledReason ?? undefined)
+              }
               onClick={requestGenerate}
             >
               Generate brief
             </button>
             {state.disabledReason === null ? (
-              <p className="field__hint">
-                {provider.id === 'mock'
-                  ? 'Nothing is sent off this machine; the mock provider runs locally, so no cost is incurred.'
-                  : `Source text is sent to ${provider.label} only after you confirm.`}
-              </p>
+              providerIssue !== undefined ? (
+                <p className="field__hint" role="status">
+                  <span className="meta-line">
+                    <span>
+                      <strong>{providerIssue.code}</strong>
+                    </span>
+                    <span>{providerIssue.reason}</span>
+                  </span>
+                </p>
+              ) : (
+                <p className="field__hint">
+                  {provider.id === 'mock'
+                    ? 'Nothing is sent off this machine; the mock provider runs locally, so no cost is incurred.'
+                    : `Source text is sent to ${provider.label} only after you confirm.`}
+                </p>
+              )
             ) : (
               <p className="field__hint">{state.disabledReason}</p>
             )}
@@ -296,6 +356,13 @@ export function BriefPane({
           </ol>
         ) : null}
 
+        {state.status === 'loading' ? (
+          <p className="grounding__hint" role="status">
+            Reading the configured provider and its stored key. Nothing is sent until both are
+            ready.
+          </p>
+        ) : null}
+
         {/*
           UX section 16 lists "Error code, retry, switch model, regenerate
           section" for a failed brief. The failed strip carries the code, Retry
@@ -307,6 +374,7 @@ export function BriefPane({
           <div className="brief-failed" role="alert">
             <p className="reader-pane-state__code mono">{state.error.code}</p>
             <p>{errorMessage(state.error)}</p>
+            {state.hint === undefined ? null : <p className="field__hint">{state.hint}</p>}
             <div className="form-row">
               <button type="button" className="btn btn--primary" onClick={requestGenerate}>
                 Retry

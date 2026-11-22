@@ -184,7 +184,7 @@ export function ClaimRow({ claim, number, anchors, active, onActivate }: ClaimRo
                   key={quote.index}
                   className="claim-row__quote"
                   title={`Quote ${quote.index + 1}${
-                    quote.page === null ? ' · not found' : ` · p. ${quote.page}`
+                    quote.page === null ? ', not found' : `, p. ${quote.page}`
                   }`}
                 >
                   [{quote.index + 1}]

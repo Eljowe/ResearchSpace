@@ -155,3 +155,31 @@ export function filterByMembership<T extends { id: string }>(
 export function uniqueMemberCount(members: ReadonlyMap<string, readonly string[]>): number {
   return membersOfSubtree([...members.keys()], members).size;
 }
+
+/** The write a membership toggle needs for one paper. */
+export type MembershipIntent = 'add' | 'remove';
+
+/** What clicking a membership control must do: remove a member, add a stranger. */
+export function membershipIntent(
+  memberIds: ReadonlySet<string>,
+  sourceId: string,
+): MembershipIntent {
+  return memberIds.has(sourceId) ? 'remove' : 'add';
+}
+
+/**
+ * The honest line after a membership write. The service dedupes a repeated add,
+ * so an add that leaves the count unchanged was already there and says so
+ * instead of claiming a second copy.
+ */
+export function membershipNotice(
+  intent: MembershipIntent,
+  collectionName: string,
+  before: number,
+  after: number,
+): string {
+  if (intent === 'add') {
+    return after > before ? `Added to "${collectionName}".` : `Already in "${collectionName}".`;
+  }
+  return `Removed from "${collectionName}".`;
+}

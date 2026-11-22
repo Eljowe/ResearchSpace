@@ -12,6 +12,7 @@ import {
   resetProjectsStore,
   setActiveProject,
 } from '../../src/features/projects/projectStore';
+import { visibleProjects } from '../../src/features/projects/ProjectSwitcher';
 import { listCollections, resetBrowserCollections } from '../../src/services/collections';
 import { createCollection } from '../../src/services/collections';
 import { resetBrowserNotes } from '../../src/services/notes';
@@ -96,6 +97,28 @@ describe('project store and membership', () => {
     expect(getProjectsSnapshot().activeId).toBeNull();
     expect(getProjectsSnapshot().notice).toMatch(/no longer exists/);
     expect(readActiveProject()).toBeNull();
+  });
+
+  it('hides archived projects and falls back from an archived active project', async () => {
+    const thesis = await createProject('Thesis');
+    const grant = await createProject('Grant');
+    await refreshProjects();
+    await setActiveProject(thesis.id);
+
+    expect(
+      visibleProjects(getProjectsSnapshot())
+        .map((project) => project.id)
+        .sort(),
+    ).toEqual([grant.id, thesis.id].sort());
+
+    await archiveProject(thesis.id);
+    await refreshProjects();
+
+    const state = getProjectsSnapshot();
+    expect(state.activeId).toBeNull();
+    expect(state.notice).toMatch(/archived/);
+    expect(readActiveProject()).toBeNull();
+    expect(visibleProjects(state).map((project) => project.id)).toEqual([grant.id]);
   });
 });
 

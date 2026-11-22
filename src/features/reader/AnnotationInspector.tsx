@@ -66,8 +66,16 @@ export function AnnotationInspector({
         overflowY: 'auto',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-        <span className="eyebrow">Annotations</span>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'baseline',
+          justifyContent: 'space-between',
+          gap: 8,
+          minWidth: 0,
+        }}
+      >
+        <h2 className="pane-title">Annotations</h2>
         <span className="reader-rail__mark mono" style={{ display: 'inline', fontSize: 10 }}>
           {annotations.length}
         </span>
@@ -151,9 +159,18 @@ export function AnnotationInspector({
                   flexDirection: 'column',
                   gap: 2,
                   padding: '5px 7px',
+                  minWidth: 0,
                 }}
               >
-                <span style={{ display: 'flex', alignItems: 'center', gap: 5, width: '100%' }}>
+                <span
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    width: '100%',
+                    minWidth: 0,
+                  }}
+                >
                   <span
                     aria-hidden="true"
                     style={{
@@ -180,7 +197,15 @@ export function AnnotationInspector({
                   </span>
                 </span>
                 {excerpt(annotation.bodyMd, 12) === '' ? null : (
-                  <span className="field__hint" style={{ margin: 0, textAlign: 'left' }}>
+                  <span
+                    className="field__hint"
+                    style={{
+                      margin: 0,
+                      textAlign: 'left',
+                      minWidth: 0,
+                      overflowWrap: 'anywhere',
+                    }}
+                  >
                     {excerpt(annotation.bodyMd, 12)}
                   </span>
                 )}

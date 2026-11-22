@@ -1,0 +1,37 @@
+/* Hallmark · v2.0.0 · theme: studio (by request) · genre: editorial · scope: app · shape: app screen · date: 2026-11-22 */
+
+/*
+ * Search results as printed rows.
+ *
+ * `src/styles/base.css` frames each hit as a small card. Here a hit is a
+ * hairline-separated row instead: rules above every row and below the last,
+ * a flat panel hover, and an inset focus ring that is visible immediately.
+ */
+
+.search-result {
+  display: block;
+  margin: 0 -8px;
+  padding: 12px 8px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+
+.search-result + .search-result {
+  margin-top: 0;
+}
+
+.search-result:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.search-result:hover {
+  border-color: var(--line);
+  background: var(--panel-2);
+}
+
+.search-result:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}

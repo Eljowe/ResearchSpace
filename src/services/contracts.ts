@@ -9,6 +9,7 @@
 import { z } from 'zod';
 import { briefSchema } from '../lib/brief/schema';
 import { cslItemSchema } from '../lib/csl/schema';
+import { BOARD_EDGE_KINDS, BOARD_NODE_KINDS } from '../lib/db/types';
 import { isHttpsUrl } from './llm/openai-compatible';
 
 /**
@@ -270,6 +271,21 @@ export const lookupMetadataResultSchema = z.object({
 export type LookupMetadataResult = z.infer<typeof lookupMetadataResultSchema>;
 
 /**
+ * `import_metadata` payload; mirrors the `csl`/`doi`/`arxiv_id` arguments in
+ * `src-tauri/src/commands/metadata.rs`. Both identifiers are optional: the CSL
+ * record carries the DOI when the lookup supplied one, and Rust validates the
+ * shape of whichever is present before writing. The response is `import_pdf`'s
+ * shape, so `importResultSchema` covers it.
+ */
+export const importMetadataPayloadSchema = z.object({
+  csl: cslItemSchema,
+  doi: z.string().trim().min(1).max(2048).optional(),
+  arxivId: z.string().trim().min(1).max(2048).optional(),
+});
+
+export type ImportMetadataPayload = z.infer<typeof importMetadataPayloadSchema>;
+
+/**
  * `update_source_metadata` payload; mirrors the `source_id`/`csl` arguments in
  * `src-tauri/src/commands/sources.rs`. The CSL record is validated here and
  * again in Rust before the one write that updates `csl_json` and its derived
@@ -515,6 +531,31 @@ export const linkSourceFileResultSchema = z.object({
 });
 
 export type LinkSourceFileResult = z.infer<typeof linkSourceFileResultSchema>;
+
+/**
+ * `source_duplicates_scan` contracts; mirror `DuplicateScanRow` and
+ * `SourceDuplicatesScanResult` in `src-tauri/src/commands/duplicates.rs`.
+ *
+ * One row per live source. `doi` is the derived column with the CSL `DOI` as the
+ * fallback, in the stored spelling; `contentHash` is the preferred stored file's
+ * SHA-256, or null for a metadata-only source. Grouping is pure and lives in
+ * `src/services/duplicates.ts`.
+ */
+export const sourceDuplicateRowSchema = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  doi: z.string().nullable(),
+  contentHash: z.string().nullable(),
+});
+
+export type SourceDuplicateRow = z.infer<typeof sourceDuplicateRowSchema>;
+
+/** `source_duplicates_scan` response. */
+export const sourceDuplicatesScanResultSchema = z.object({
+  rows: z.array(sourceDuplicateRowSchema),
+});
+
+export type SourceDuplicatesScanResult = z.infer<typeof sourceDuplicatesScanResultSchema>;
 
 /** `duplicate_status` payload. */
 export type DuplicateCheck = DuplicateStatusPayload;
@@ -1278,6 +1319,168 @@ export const briefsListResultSchema = z.object({ briefs: z.array(briefRecordSche
 export type BriefsListResult = z.infer<typeof briefsListResultSchema>;
 
 /**
+ * Board persistence contracts; mirror `BoardNodeRow`, `BoardEdgeRow`,
+ * `BoardViewport` and the commands in `src-tauri/src/{db,commands}/board.rs`.
+ *
+ * The wire record is the full stored row: a nullable `refId`, `parent`, `title`,
+ * `body` and `projectId` are how SQLite reports a column with no value. The
+ * board service maps them to the optional fields of `BoardNode`.
+ *
+ * Ids are the renderer's own strings (a UUID or the browser fallback such as
+ * `edge-…`), so they share the safe-id character set and length with
+ * `src-tauri/src/commands/board.rs`.
+ */
+export const BOARD_ID_MAX_LENGTH = 128;
+export const BOARD_TITLE_MAX_LENGTH = 500;
+export const BOARD_BODY_MAX_LENGTH = 1_000_000;
+export const BOARD_LABEL_MAX_LENGTH = 500;
+export const BOARD_MIN_ZOOM = 0.25;
+export const BOARD_MAX_ZOOM = 2;
+
+export const boardIdSchema = z
+  .string()
+  .min(1)
+  .max(BOARD_ID_MAX_LENGTH)
+  .regex(/^[A-Za-z0-9_-]+$/);
+
+export const boardNodeKindSchema = z.enum(BOARD_NODE_KINDS);
+
+export type BoardNodeKindRecord = z.infer<typeof boardNodeKindSchema>;
+
+export const boardEdgeKindSchema = z.enum(BOARD_EDGE_KINDS);
+
+export type BoardEdgeKindRecord = z.infer<typeof boardEdgeKindSchema>;
+
+/** One stored node as it crosses the IPC boundary. */
+export const boardNodeRecordSchema = z.object({
+  id: boardIdSchema,
+  kind: boardNodeKindSchema,
+  refId: boardIdSchema.nullable(),
+  x: z.number().finite(),
+  y: z.number().finite(),
+  w: z.number().finite().min(120),
+  h: z.number().finite().min(60),
+  z: z.number().int(),
+  collapsed: z.boolean(),
+  parent: boardIdSchema.nullable(),
+  title: z.string().max(BOARD_TITLE_MAX_LENGTH).nullable(),
+  body: z.string().max(BOARD_BODY_MAX_LENGTH).nullable(),
+  projectId: boardIdSchema.nullable(),
+});
+
+export type BoardNodeRecord = z.infer<typeof boardNodeRecordSchema>;
+
+/** One node in an upsert payload; an absent frame size keeps the stored one. */
+export const boardNodeInputSchema = z.object({
+  id: boardIdSchema,
+  kind: boardNodeKindSchema,
+  refId: boardIdSchema.nullable().optional(),
+  x: z.number().finite(),
+  y: z.number().finite(),
+  w: z.number().finite().min(120).optional(),
+  h: z.number().finite().min(60).optional(),
+  z: z.number().int(),
+  collapsed: z.boolean(),
+  parent: boardIdSchema.nullable().optional(),
+  title: z.string().max(BOARD_TITLE_MAX_LENGTH).nullable().optional(),
+  body: z.string().max(BOARD_BODY_MAX_LENGTH).nullable().optional(),
+  projectId: boardIdSchema.nullable().optional(),
+});
+
+export type BoardNodeInputRecord = z.infer<typeof boardNodeInputSchema>;
+
+/** One stored edge as it crosses the IPC boundary. */
+export const boardEdgeRecordSchema = z.object({
+  id: boardIdSchema,
+  from: boardIdSchema,
+  to: boardIdSchema,
+  kind: boardEdgeKindSchema,
+  label: z.string().max(BOARD_LABEL_MAX_LENGTH).nullable(),
+});
+
+export type BoardEdgeRecord = z.infer<typeof boardEdgeRecordSchema>;
+
+/** One edge in an upsert payload. */
+export const boardEdgeInputSchema = z.object({
+  id: boardIdSchema,
+  from: boardIdSchema,
+  to: boardIdSchema,
+  kind: boardEdgeKindSchema,
+  label: z.string().max(BOARD_LABEL_MAX_LENGTH).nullable().optional(),
+});
+
+export type BoardEdgeInputRecord = z.infer<typeof boardEdgeInputSchema>;
+
+/** The single board's pan/zoom. */
+export const boardViewportSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  zoom: z.number().finite().min(BOARD_MIN_ZOOM).max(BOARD_MAX_ZOOM),
+});
+
+export type BoardViewportRecord = z.infer<typeof boardViewportSchema>;
+
+/** `board_state_get` response. */
+export const boardStateGetResultSchema = z.object({
+  nodes: z.array(boardNodeRecordSchema),
+  edges: z.array(boardEdgeRecordSchema),
+  viewport: boardViewportSchema.nullable(),
+});
+
+export type BoardStateGetResult = z.infer<typeof boardStateGetResultSchema>;
+
+/** `board_nodes_upsert` payload and response. */
+export const boardNodesUpsertPayloadSchema = z.object({
+  nodes: z.array(boardNodeInputSchema).max(5_000),
+});
+
+export type BoardNodesUpsertPayload = z.infer<typeof boardNodesUpsertPayloadSchema>;
+
+export const boardNodesUpsertResultSchema = z.object({
+  nodes: z.array(boardNodeRecordSchema),
+});
+
+export type BoardNodesUpsertResult = z.infer<typeof boardNodesUpsertResultSchema>;
+
+/** `board_node_delete` payload and response. */
+export const boardDeletePayloadSchema = z.object({ id: boardIdSchema });
+
+export type BoardDeletePayload = z.infer<typeof boardDeletePayloadSchema>;
+
+export const boardDeleteResultSchema = z.object({
+  id: boardIdSchema,
+  removed: z.boolean(),
+});
+
+export type BoardDeleteResult = z.infer<typeof boardDeleteResultSchema>;
+
+/** `board_edges_upsert` payload and response. */
+export const boardEdgesUpsertPayloadSchema = z.object({
+  edges: z.array(boardEdgeInputSchema).max(20_000),
+});
+
+export type BoardEdgesUpsertPayload = z.infer<typeof boardEdgesUpsertPayloadSchema>;
+
+export const boardEdgesUpsertResultSchema = z.object({
+  edges: z.array(boardEdgeRecordSchema),
+});
+
+export type BoardEdgesUpsertResult = z.infer<typeof boardEdgesUpsertResultSchema>;
+
+/** `board_viewport_write` payload and response. */
+export const boardViewportWritePayloadSchema = z.object({
+  viewport: boardViewportSchema,
+});
+
+export type BoardViewportWritePayload = z.infer<typeof boardViewportWritePayloadSchema>;
+
+export const boardViewportWriteResultSchema = z.object({
+  viewport: boardViewportSchema,
+});
+
+export type BoardViewportWriteResult = z.infer<typeof boardViewportWriteResultSchema>;
+
+/**
  * LLM provider ids accepted in settings; mirrors `PROVIDER_IDS` in
  * `src-tauri/src/db/settings.rs`.
  */
@@ -1376,12 +1579,23 @@ export const llmKeySetPayloadSchema = z.object({
 
 export type LlmKeySetPayload = z.infer<typeof llmKeySetPayloadSchema>;
 
-/** `llm_key_status` / `llm_key_delete` payload. */
+/** `llm_key_status` / `llm_key_get` / `llm_key_delete` payload. */
 export const llmKeyProviderPayloadSchema = z.object({
   provider: llmKeyProviderIdSchema,
 });
 
 export type LlmKeyProviderPayload = z.infer<typeof llmKeyProviderPayloadSchema>;
+
+/**
+ * `llm_key_get` result. The one response that carries the secret: the reader
+ * holds it only for the outgoing provider request, and never persists, renders,
+ * logs, or includes it in an error.
+ */
+export const llmKeyGetResultSchema = z.object({
+  key: z.string().min(1).max(LLM_KEY_MAX_LENGTH),
+});
+
+export type LlmKeyGetResult = z.infer<typeof llmKeyGetResultSchema>;
 
 /** Result schemas keyed by command name. Every registered command needs one. */
 export const commandResultSchemas = {
@@ -1393,6 +1607,7 @@ export const commandResultSchemas = {
   backup_restore: restoreResultSchema,
   backup_list: backupListResultSchema,
   lookup_metadata: lookupMetadataResultSchema,
+  import_metadata: importResultSchema,
   update_source_metadata: updateSourceMetadataResultSchema,
   sources_list: sourceListResultSchema,
   source_reading_status_set: sourceReadingStatusResultSchema,
@@ -1401,6 +1616,7 @@ export const commandResultSchemas = {
   merge_duplicate: mergeDuplicateResultSchema,
   link_source_file: linkSourceFileResultSchema,
   duplicate_status: duplicateStatusSchema,
+  source_duplicates_scan: sourceDuplicatesScanResultSchema,
   store_write: storeWriteResultSchema,
   store_read: storeReadResultSchema,
   store_delete: storeDeleteResultSchema,
@@ -1430,6 +1646,12 @@ export const commandResultSchemas = {
   brief_save: briefResultSchema,
   brief_get: briefGetResultSchema,
   briefs_list: briefsListResultSchema,
+  board_state_get: boardStateGetResultSchema,
+  board_nodes_upsert: boardNodesUpsertResultSchema,
+  board_node_delete: boardDeleteResultSchema,
+  board_edges_upsert: boardEdgesUpsertResultSchema,
+  board_edge_delete: boardDeleteResultSchema,
+  board_viewport_write: boardViewportWriteResultSchema,
   projects_list: projectsListResultSchema,
   projects_create: projectResultSchema,
   projects_rename: projectResultSchema,
@@ -1440,6 +1662,7 @@ export const commandResultSchemas = {
   project_sources_list: projectSourcesResultSchema,
   llm_key_set: llmKeyStatusSchema,
   llm_key_status: llmKeyStatusSchema,
+  llm_key_get: llmKeyGetResultSchema,
   llm_key_delete: llmKeyStatusSchema,
   llm_settings_get: llmSettingsSchema,
   llm_settings_set: llmSettingsSchema,

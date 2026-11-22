@@ -351,7 +351,7 @@ test('an import joins the selected project and appears in the scoped library', a
   // to Thesis, so exactly one row and one session source show.
   await expect(page.locator('tbody tr.library-row')).toHaveCount(1, { timeout: 15_000 });
   await expect(page.getByRole('link', { name: 'Imported PDF' })).toBeVisible();
-  await expect(page.getByText('1 shown · 1 in this session')).toBeVisible();
+  await expect(page.getByText('1 shown 1 in this session')).toBeVisible();
 
   expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
 });

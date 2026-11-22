@@ -194,7 +194,7 @@ fn apply_metadata(db: &Db, source_id: &str, csl: &CslItem) -> Result<(), Command
 }
 
 /// Finds a live source that already carries `doi`.
-fn existing_doi_source(db: &Db, doi: &str) -> Result<Option<String>, CommandError> {
+pub(crate) fn existing_doi_source(db: &Db, doi: &str) -> Result<Option<String>, CommandError> {
     let candidate = DuplicateCandidate {
         content_hash: None,
         doi: Some(doi),
@@ -213,8 +213,39 @@ fn existing_doi_source(db: &Db, doi: &str) -> Result<Option<String>, CommandErro
 /// and the cite key, so the row is inserted with a placeholder and immediately
 /// updated. A failed update deletes the placeholder, leaving no partial row.
 fn insert_metadata_only_source(db: &Db, csl: &CslItem) -> Result<String, CommandError> {
+    let value = serde_json::to_value(csl).map_err(|error| {
+        CommandError::internal(format!(
+            "The page metadata could not be serialised: {error}"
+        ))
+    })?;
+    insert_metadata_only_source_value(db, &value, None)
+}
+
+/// The same insert path for a CSL record the caller already holds as JSON.
+///
+/// `arxiv_id` is written on the placeholder insert: `update_source_metadata`
+/// derives the DOI but not the arXiv identifier, and the caller has validated
+/// the id before getting here.
+pub(crate) fn insert_metadata_only_source_value(
+    db: &Db,
+    csl: &Value,
+    arxiv_id: Option<&str>,
+) -> Result<String, CommandError> {
+    let Some(object) = csl.as_object() else {
+        return Err(
+            CommandError::validation("CSL metadata must be a JSON object.")
+                .with_details(serde_json::json!({ "field": "csl" })),
+        );
+    };
+
     let source_id = Uuid::now_v7().to_string();
-    let title = csl.title.clone().unwrap_or_else(|| "Untitled".to_string());
+    let title = object
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .unwrap_or("Untitled")
+        .to_string();
     let placeholder_csl = serde_json::json!({
         "id": &source_id,
         "type": "document",
@@ -226,30 +257,28 @@ fn insert_metadata_only_source(db: &Db, csl: &CslItem) -> Result<String, Command
 
     db.with_connection(|connection| {
         connection.execute(
-            "INSERT INTO sources (id, csl_json, cite_key, title, metadata_incomplete)
-             VALUES (:id, :csl_json, :cite_key, :title, 1)",
+            "INSERT INTO sources (id, csl_json, cite_key, title, metadata_incomplete, arxiv_id)
+             VALUES (:id, :csl_json, :cite_key, :title, 1, :arxiv_id)",
             rusqlite::named_params! {
                 ":id": &source_id,
                 ":csl_json": &placeholder_csl,
                 ":cite_key": &cite_key,
                 ":title": &title,
+                ":arxiv_id": arxiv_id,
             },
         )?;
         Ok(())
     })
     .map_err(database_error)?;
 
-    let mut csl = csl.clone();
-    csl.id = source_id.clone();
-    let value = serde_json::to_value(&csl).map_err(|error| {
-        CommandError::internal(format!(
-            "The page metadata could not be serialised: {error}"
-        ))
-    })?;
+    let mut stored = csl.clone();
+    if let Some(object) = stored.as_object_mut() {
+        object.insert("id".to_string(), Value::String(source_id.clone()));
+    }
 
     match db.with_connection(|connection| {
         Ok(sources::update_source_metadata(
-            connection, &source_id, &value,
+            connection, &source_id, &stored,
         ))
     }) {
         Ok(Ok(_)) => Ok(source_id),

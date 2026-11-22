@@ -74,7 +74,7 @@ export function CoverageBadge({
               return (
                 <li className="coverage__warning-item" key={section.sectionId}>
                   <span>
-                    {section.sectionId} · {section.resolvedClaims}/{section.totalClaims} grounded
+                    {section.sectionId}, {section.resolvedClaims}/{section.totalClaims} grounded
                   </span>
                   <button
                     type="button"

@@ -56,6 +56,14 @@ describe('mock provider', () => {
     expect(buildMockBrief(request)).toEqual(buildMockBrief(request));
   });
 
+  it('labels fixture claims by their meaning, not their position', () => {
+    const brief = buildMockBrief(request);
+    const kinds = brief.sections.flatMap((section) => section.claims).map((claim) => claim.kind);
+
+    // Two assertions, two reported outcomes, one procedure sentence.
+    expect(kinds).toEqual(['claim', 'result', 'method', 'result', 'claim']);
+  });
+
   it('answers chat without a network', async () => {
     const provider = createMockProvider();
     const reply = await provider.chat({ messages: [{ role: 'user', content: 'summarise this' }] });

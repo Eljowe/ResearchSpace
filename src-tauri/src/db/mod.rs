@@ -7,6 +7,7 @@
 pub mod anchors;
 pub mod annotations;
 pub mod backlinks;
+pub mod board;
 pub mod briefs;
 pub mod collections;
 pub mod connection;
@@ -182,6 +183,7 @@ mod tests {
         "collection_items",
         "board_nodes",
         "board_edges",
+        "board_view",
         "jobs",
         "settings",
         "projects",
@@ -253,12 +255,16 @@ mod tests {
 
         assert_eq!(
             rows,
-            vec![(1, "init".to_string()), (2, "projects".to_string())]
+            vec![
+                (1, "init".to_string()),
+                (2, "projects".to_string()),
+                (3, "board".to_string())
+            ]
         );
         assert_eq!(
             db.schema_version()
                 .expect("user_version should be readable"),
-            2
+            3
         );
     }
 
@@ -296,9 +302,9 @@ mod tests {
             })
             .expect("schema_migrations should be readable");
 
-        assert_eq!(count, 2);
+        assert_eq!(count, 3);
         assert_eq!(applied_at, applied_at_after);
-        assert_eq!(second.schema_version().expect("user_version"), 2);
+        assert_eq!(second.schema_version().expect("user_version"), 3);
     }
 
     #[test]

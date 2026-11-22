@@ -102,29 +102,13 @@ export function DuplicateDialog({
 
   const groupIds = entry.kind === 'group' ? entry.ids : [];
   const pendingTargets =
-    entry.kind === 'group'
-      ? groupIds.filter((id) => id !== keepId && !mergedIds.includes(id))
-      : entry.kind === 'same-hash'
-        ? [entry.sourceId]
-        : [];
+    entry.kind === 'group' ? groupIds.filter((id) => id !== keepId && !mergedIds.includes(id)) : [];
 
   const runMerge = async (): Promise<void> => {
-    if (entry.kind === 'same-doi') return;
+    if (entry.kind !== 'group') return;
 
     setPhase({ status: 'working' });
     try {
-      if (entry.kind === 'same-hash') {
-        // Nothing was inserted for the duplicate import; merging into the
-        // existing paper is an idempotent confirmation.
-        await mergeDuplicate(entry.sourceId, entry.sourceId);
-        onMerged(entry.sourceId, entry.sourceId);
-        setPhase({
-          status: 'done',
-          message: 'The file is already this paper’s stored copy; nothing else was merged.',
-        });
-        return;
-      }
-
       if (pendingTargets.length === 0) {
         setPhase({ status: 'done', message: 'Nothing is left to merge.' });
         return;
@@ -173,10 +157,10 @@ export function DuplicateDialog({
 
   const intro =
     entry.kind === 'same-hash'
-      ? 'These file bytes already belong to a paper in the library.'
+      ? 'This PDF is already in your library.'
       : entry.kind === 'same-doi'
-        ? 'This file describes a paper the library already holds. Link it as a second file instead of adding a duplicate.'
-        : 'These papers share one DOI. Choose the row to keep; the others are merged into it.';
+        ? 'This paper is already in the library. Open it, or link a second PDF to it instead of adding a duplicate.'
+        : 'These papers look like the same work: identical file bytes or one shared DOI. Choose the row to keep; the others are merged into it.';
 
   return (
     <div style={backdropStyle}>
@@ -191,7 +175,6 @@ export function DuplicateDialog({
       >
         <div className="page__head" style={{ gap: 12, alignItems: 'flex-start' }}>
           <div>
-            <p className="eyebrow">Duplicates</p>
             <h2 style={{ marginTop: 2, fontSize: 16, fontWeight: 640 }} id={titleId}>
               {entry.kind === 'same-hash'
                 ? 'Already in library'
@@ -211,7 +194,8 @@ export function DuplicateDialog({
 
         {entry.kind === 'same-hash' ? (
           <p className="library-notice" role="status">
-            <strong>{titleFor(entry.sourceId)}</strong> is already in the library.
+            <strong>{titleFor(entry.sourceId)}</strong> is already in the library. Open it to read
+            or annotate; no second copy was added.
           </p>
         ) : null}
 
@@ -273,7 +257,7 @@ export function DuplicateDialog({
                     <span style={{ display: 'block', fontWeight: 550 }}>{titleFor(id)}</span>
                     <span className="field__hint" style={{ display: 'block' }}>
                       {id}
-                      {mergedIds.includes(id) ? ' · merged' : ''}
+                      {mergedIds.includes(id) ? ', merged' : ''}
                     </span>
                   </span>
                 </label>
@@ -296,7 +280,7 @@ export function DuplicateDialog({
         {phase.status === 'failed' ? (
           <div className="library-notice" role="alert" style={{ borderColor: 'var(--danger)' }}>
             <span>
-              <code>{phase.code}</code> · {phase.message}
+              <code>{phase.code}</code>, {phase.message}
             </span>
             <button type="button" className="btn btn--sm" onClick={retry} disabled={working}>
               Retry
@@ -307,7 +291,7 @@ export function DuplicateDialog({
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
           <button
             type="button"
-            className="btn"
+            className={entry.kind === 'same-hash' ? 'btn btn--primary' : 'btn'}
             onClick={() => onOpen(entry.kind === 'group' ? keepId : entry.sourceId)}
             disabled={working}
           >
@@ -322,7 +306,8 @@ export function DuplicateDialog({
             >
               {working ? 'Linking…' : 'Link file'}
             </button>
-          ) : (
+          ) : null}
+          {entry.kind === 'group' ? (
             <button
               type="button"
               className="btn btn--primary"
@@ -331,7 +316,7 @@ export function DuplicateDialog({
             >
               {working ? 'Merging…' : 'Merge'}
             </button>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

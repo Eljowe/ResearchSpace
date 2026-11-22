@@ -34,6 +34,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "projects",
         sql: include_str!("../../migrations/0002_projects.sql"),
     },
+    Migration {
+        version: 3,
+        name: "board",
+        sql: include_str!("../../migrations/0003_board.sql"),
+    },
 ];
 
 /// What a migration run did.
@@ -194,8 +199,9 @@ mod tests {
     const UPGRADE_MIGRATIONS: &[Migration] = &[
         MIGRATIONS[0],
         MIGRATIONS[1],
+        MIGRATIONS[2],
         Migration {
-            version: 3,
+            version: 4,
             name: "add_note_pins",
             sql: "CREATE TABLE note_pins (id TEXT PRIMARY KEY);",
         },
@@ -256,7 +262,7 @@ mod tests {
             Err(error) => error,
         };
         match error {
-            DbError::FutureSchema(message) => assert!(message.contains('3')),
+            DbError::FutureSchema(message) => assert!(message.contains('4')),
             other => panic!("unexpected error: {other}"),
         }
     }
@@ -273,9 +279,9 @@ mod tests {
             UPGRADE_MIGRATIONS,
         )
         .expect("the upgrade should work");
-        assert_eq!(report.applied, vec![3]);
+        assert_eq!(report.applied, vec![4]);
 
-        let backup = temp.join("backups").join("pre-migration-0003.db");
+        let backup = temp.join("backups").join("pre-migration-0004.db");
         assert!(backup.is_file(), "an upgrade should back up the database");
     }
 

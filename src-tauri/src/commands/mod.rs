@@ -6,9 +6,11 @@
 pub mod annotations;
 pub mod app;
 pub mod backup;
+pub mod board;
 pub mod briefs;
 pub mod collections;
 pub mod diagnostics;
+pub mod duplicates;
 pub mod import;
 pub mod import_queue;
 pub mod merge;
@@ -28,6 +30,10 @@ pub use annotations::{
 };
 pub use app::{app_info, AppInfo};
 pub use backup::{backup_create, backup_list, backup_restore};
+pub use board::{
+    board_edge_delete, board_edges_upsert, board_node_delete, board_nodes_upsert, board_state_get,
+    board_viewport_write,
+};
 pub use briefs::{
     brief_get, brief_save, briefs_list, BriefGetResult, BriefResult, BriefsListResult,
 };
@@ -36,12 +42,13 @@ pub use collections::{
     collections_delete, collections_list, collections_move, collections_rename,
 };
 pub use diagnostics::pdf_density_check;
+pub use duplicates::{source_duplicates_scan, DuplicateScanRow, SourceDuplicatesScanResult};
 pub use import::{import_pdf, ImportResult};
 pub use import_queue::{import_url, UrlImportResult, UrlPdfStatus};
 pub use merge::{
     duplicate_status, link_source_file, merge_duplicate, LinkSourceFileResult, MergeDuplicateResult,
 };
-pub use metadata::lookup_metadata;
+pub use metadata::{import_metadata, lookup_metadata};
 pub use note_refs::{
     backlinks_for_source, note_refs_get, note_refs_list, note_refs_sync, passage_ref_save,
     BacklinksResult, NoteRefResult, NoteRefsListResult,
@@ -54,7 +61,8 @@ pub use projects::{
 };
 pub use search::{search_all, SearchResult};
 pub use secrets::{
-    llm_key_delete, llm_key_set, llm_key_status, llm_settings_get, llm_settings_set,
+    llm_key_delete, llm_key_get, llm_key_set, llm_key_status, llm_settings_get, llm_settings_set,
+    LlmKeyRead,
 };
 pub use sources::{
     source_pdf_read, source_reading_status_set, sources_list, update_source_metadata,

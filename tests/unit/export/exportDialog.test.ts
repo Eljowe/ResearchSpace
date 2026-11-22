@@ -15,10 +15,12 @@ import {
   FORMAT_OPTIONS,
   formatLabel,
   resolveItems,
+  sourceFromRow,
   sourceToExportItem,
   type ExportFormat,
   type ExportScope,
 } from '../../../src/features/export/exportModel';
+import type { SourceListRow } from '../../../src/services/contracts';
 import { ExportError, runExport } from '../../../src/services/export';
 
 function source(
@@ -152,6 +154,66 @@ describe('scope resolution', () => {
 
     expect(built.count).toBe(5);
     expect(built.text.match(/\{okafor2024sparse,/g)).toHaveLength(2);
+  });
+
+  it('counts a collection once per paper and ignores unknown ids', () => {
+    const scope: ExportScope = { kind: 'collection', ids: ['s1', 's1', 'missing', 's4'] };
+
+    expect(countFor(scope, sources, notes)).toBe(2);
+    expect(resolveItems(scope, sources, notes).map((item) => item.id)).toEqual(['s1', 's4']);
+  });
+
+  it('builds the same count it showed for the collection scope', () => {
+    const scope: ExportScope = { kind: 'collection', ids: ['s2', 's3'] };
+
+    expect(countFor(scope, sources, notes)).toBe(2);
+    expect(buildExport(scope, sources, notes, 'apa').count).toBe(2);
+  });
+});
+
+describe('sourceFromRow', () => {
+  const row: SourceListRow = {
+    id: 'src-9',
+    title: 'A Paper',
+    authors: 'Okafor, Mira; Vaswani, Ashish',
+    year: 2024,
+    container: 'Transactions on Testing',
+    readingStatus: 'skimming',
+    citeKey: 'okafor2024paper',
+    tags: ['ml'],
+    metadataIncomplete: false,
+    addedAt: '2026-01-02T03:04:05.000Z',
+  };
+
+  it('maps a desktop list row onto the export source shape', () => {
+    expect(sourceFromRow(row)).toEqual({
+      id: 'src-9',
+      title: 'A Paper',
+      authors: ['Okafor, Mira', 'Vaswani, Ashish'],
+      year: 2024,
+      venue: 'Transactions on Testing',
+      status: 'reading',
+      tags: ['ml'],
+      kind: 'pdf',
+      addedAt: '2026-01-02T03:04:05.000Z',
+      doi: null,
+    });
+  });
+
+  it('leaves a missing container as an empty venue and the DOI empty', () => {
+    const mapped = sourceFromRow({ ...row, container: null, authors: '' });
+
+    expect(mapped.venue).toBe('');
+    expect(mapped.authors).toEqual([]);
+    expect(mapped.doi).toBeNull();
+  });
+
+  it.each<{ status: SourceListRow['readingStatus']; expected: Source['status'] }>([
+    { status: 'unread', expected: 'queued' },
+    { status: 'skimming', expected: 'reading' },
+    { status: 'read', expected: 'read' },
+  ])('maps the $status reading status to $expected', ({ status, expected }) => {
+    expect(sourceFromRow({ ...row, readingStatus: status }).status).toBe(expected);
   });
 });
 

@@ -91,8 +91,24 @@ export interface BriefRecord {
 
 export type BoardNodeKind = 'paper' | 'note' | 'text' | 'group';
 
+/** The four node kinds a board card may carry (UX section 11). */
+export const BOARD_NODE_KINDS = [
+  'paper',
+  'note',
+  'text',
+  'group',
+] as const satisfies readonly BoardNodeKind[];
+
 /** The five relation kinds a board edge may carry (UX section 11). */
 export type BoardEdgeKind = 'cites' | 'extends' | 'supports' | 'contradicts' | 'related';
+
+export const BOARD_EDGE_KINDS = [
+  'cites',
+  'extends',
+  'supports',
+  'contradicts',
+  'related',
+] as const satisfies readonly BoardEdgeKind[];
 
 /** One node of the board layout. Coordinates are board units, not screen pixels. */
 export interface BoardNode {

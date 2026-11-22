@@ -21,7 +21,6 @@ import type {
  */
 
 const PICKS = [0, 2, 4, 6, 8];
-const KINDS: readonly ClaimKind[] = ['claim', 'method', 'result', 'claim', 'limitation'];
 
 const FALLBACK_SENTENCE =
   'No source text was supplied, so the mock provider has nothing to ground against.';
@@ -34,6 +33,65 @@ function uppercaseTerms(text: string): string[] {
     if (seen.size >= 4) break;
   }
   return [...seen];
+}
+
+/**
+ * Section-heading cues. The mock only receives rendered section bodies, but
+ * exported callers (and tests) can pass a heading or id such as `methods` or
+ * `limitations`.
+ */
+const INTRO_HINT = /\b(introduction|background|motivation|related work|preliminar\w*)\b/;
+const LIMITATION_HINT = /\b(limitations?|future work|threats? to validity|open problems?)\b/;
+const METHOD_HINT = /\b(methods?|methodology|approach|design|experimental setup|procedure)\b/;
+
+/** A requirement, expectation, or desideratum is a claim even when it has numbers. */
+const NORMATIVE_MARKER =
+  /\b(must|should|needs? to|ha(?:ve|s) to|required to|requires?|is expected to|are expected to|ought to)\b/i;
+
+/** Text that acknowledges what the work does not establish or leaves untested. */
+const LIMITATION_MARKER =
+  /\b(limitations?|future work|do(?:es)? not establish|cannot|can not|leaves? untested|remains? untested|not tested|out of scope)\b/i;
+
+/** Explicit reported-outcome phrasing; beats method wording when both appear. */
+const OUTCOME_PHRASE =
+  /\b(?:we|authors)\s+(?:find|found|show|showed|observe|observed|report|reported|demonstrate|demonstrated)\b|\b(?:results?|ablations?|experiments?|evaluations?|analyses?|findings?)\s+(?:show|showed|indicate|indicated|find|found|reveal|revealed)\b|\bfound that\b/i;
+
+/** Procedure wording: how the work was done rather than what it found. */
+const METHOD_VERB =
+  /\bwe\s+(?:train|trained|use|used|run|ran|evaluate|evaluated|implement|implemented|design|designed|build|built|propose|proposed|apply|applied|collect|collected|measure|measured|compute|computed|sample|sampled|split|initialize|initialise|initialized|initialised)\b/i;
+const METHOD_PHRASE =
+  /\b(?:our|the)\s+(?:[\w-]+\s+){0,3}(?:models?|systems?|approach|method|framework|pipeline|implementation|dataset|corpus|baselines?)\s+(?:[\w-]+\s+){0,3}(?:use|uses|employ|employs|train|trained|runs?|consists?|matches?|combines?|processes?|assigns?|selects?|sends?|merges?|varies?)\b/i;
+
+/** A figure or unit usually means the section is reporting an outcome. */
+const FIGURE =
+  /\b\d+(?:[.,]\d+)?\s*(?:%|percent|percentage points?|x|×|times|billion|million|thousand)\b|\b\d{2,}\b/i;
+const COMPARISON =
+  /\b(?:compared (?:with|to)|higher than|lower than|more than|fewer than|less than|better than|worse than|outperforms?|outperformed)\b/i;
+
+/**
+ * brief@2 claim-kind classifier for the deterministic providers. It is a
+ * conservative approximation of `prompts/brief.v2.md`: requirements are never
+ * results, explicit outcome phrasing wins over method wording, and anything
+ * ambiguous falls back to `claim`. The real providers are unaffected; this only
+ * keeps offline fixtures from teaching the opposite taxonomy.
+ */
+export function classifyMockKind(sentence: string, sectionHint?: string): ClaimKind {
+  const hint = sectionHint?.toLowerCase() ?? '';
+
+  if (hint.length > 0) {
+    // Introduction, background and motivation never promote a sentence to result.
+    if (INTRO_HINT.test(hint)) return 'claim';
+    if (LIMITATION_HINT.test(hint)) return 'limitation';
+  }
+
+  if (NORMATIVE_MARKER.test(sentence)) return 'claim';
+  if (LIMITATION_MARKER.test(sentence)) return 'limitation';
+  if (hint.length > 0 && METHOD_HINT.test(hint)) return 'method';
+  if (OUTCOME_PHRASE.test(sentence)) return 'result';
+  if (METHOD_VERB.test(sentence) || METHOD_PHRASE.test(sentence)) return 'method';
+  if (FIGURE.test(sentence) || COMPARISON.test(sentence)) return 'result';
+
+  return 'claim';
 }
 
 export function buildMockBrief(request: SummariseRequest): Brief {
@@ -51,7 +109,7 @@ export function buildMockBrief(request: SummariseRequest): Brief {
   const claims: Claim[] = quotes.map((quote, index) => ({
     id: `c${index + 1}`,
     text: quote.replace(/[.!?]+$/, ''),
-    kind: KINDS[index % KINDS.length] ?? 'claim',
+    kind: classifyMockKind(quote),
     quotes: [{ text: quote, page: 1 }],
   }));
 
@@ -338,7 +396,7 @@ function driftQuote(
  * A document-mode brief: claims quote real sentences from the supplied
  * sections, with three deliberate stress cases - a planted quote that resolves
  * nowhere, fuzzy-only drifted quotes, and rotation so regeneration changes the
- * picks.
+ * picks. Claim kinds are classified from the quoted sentence, not its position.
  */
 export function buildDocumentBrief(prompt: string, call: number): Brief {
   const rotation = (call - 1) * DOCUMENT_ROTATION_STRIDE;
@@ -372,7 +430,7 @@ export function buildDocumentBrief(prompt: string, call: number): Brief {
         claim: {
           id: `c${drafts.length + 1}`,
           text: stripTerminalPunctuation(quote),
-          kind: KINDS[drafts.length % KINDS.length] ?? 'claim',
+          kind: classifyMockKind(quote, section.sectionId),
           quotes: [{ text: quote }],
         },
       });
@@ -383,6 +441,9 @@ export function buildDocumentBrief(prompt: string, call: number): Brief {
   if (second !== undefined) {
     second.claim = {
       ...second.claim,
+      // The planted quote exists only to exercise the "not found" path; it is
+      // not an assertion about the paper, so it is always a claim.
+      kind: 'claim',
       text: PLANTED_QUOTE,
       quotes: [{ text: PLANTED_QUOTE }],
     };

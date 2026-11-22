@@ -5,13 +5,18 @@
  * A tiny module store keeps the shell and the screens in step without a
  * provider: `useSyncExternalStore` subscribes, and every switch writes the id
  * through the settings service so a restart restores it. Archived projects are
- * invisible in the default list; one that is already active stays visible and
- * dimmed instead of silently falling back.
+ * never selectable; if the stored active project was archived, the store falls
+ * back to "All projects" on the next load or archive.
  */
 
 import { useEffect, useSyncExternalStore } from 'react';
 import type { ProjectRecord } from '../../services/contracts';
-import { listProjectSources, listProjects } from '../../services/projects';
+import {
+  archiveProject as archiveProjectRequest,
+  listProjectSources,
+  listProjects,
+  renameProject as renameProjectRequest,
+} from '../../services/projects';
 import { readActiveProject, writeActiveProject } from '../../services/settings';
 
 export type ProjectsStatus = 'loading' | 'ready' | 'failed';
@@ -68,10 +73,17 @@ async function readAll(activeId: string | null): Promise<ProjectsSnapshot> {
   let resolvedId = activeId;
   let notice: string | null = null;
 
-  if (resolvedId !== null && !projects.some((project) => project.id === resolvedId)) {
-    resolvedId = null;
-    notice = 'That project no longer exists; showing all projects.';
-    writeActiveProject(null);
+  if (resolvedId !== null) {
+    const active = projects.find((project) => project.id === resolvedId);
+    if (active === undefined) {
+      resolvedId = null;
+      notice = 'That project no longer exists; showing all projects.';
+      writeActiveProject(null);
+    } else if (active.archivedAt !== null) {
+      resolvedId = null;
+      notice = 'That project was archived; showing all projects.';
+      writeActiveProject(null);
+    }
   }
 
   const activeMembers = resolvedId === null ? null : new Set(await listProjectSources(resolvedId));
@@ -150,6 +162,29 @@ export async function setActiveProject(id: string | null): Promise<void> {
       error: caught instanceof Error ? caught.message : 'The project could not be opened.',
     });
   }
+}
+
+/**
+ * Renames one project and refreshes the snapshot so both switchers show the
+ * new name. Errors (a blank or duplicate name) propagate to the caller.
+ */
+export async function renameProject(id: string, name: string): Promise<ProjectRecord> {
+  const renamed = await renameProjectRequest(id, name);
+  await refreshProjects();
+  return renamed;
+}
+
+/**
+ * Archives one project. The row and its papers stay; when the archived project
+ * was active, the switchers fall back to "All projects".
+ */
+export async function archiveProject(id: string): Promise<ProjectRecord> {
+  const archived = await archiveProjectRequest(id);
+  if (snapshot.activeId === id) {
+    await setActiveProject(null);
+  }
+  await refreshProjects();
+  return archived;
 }
 
 /** React binding; mounts the one-time load and re-renders on every change. */

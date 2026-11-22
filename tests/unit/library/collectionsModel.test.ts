@@ -5,6 +5,8 @@ import {
   filterByMembership,
   isDescendant,
   membersOfSubtree,
+  membershipIntent,
+  membershipNotice,
   moveTargets,
   uniqueMemberCount,
 } from '../../../src/features/library/collectionsModel';
@@ -179,5 +181,49 @@ describe('uniqueMemberCount', () => {
 
     expect(uniqueMemberCount(members)).toBe(3);
     expect(uniqueMemberCount(new Map())).toBe(0);
+  });
+});
+
+describe('membershipIntent', () => {
+  it.each([
+    { label: 'a member', memberIds: new Set(['paper-1']), sourceId: 'paper-1', expected: 'remove' },
+    { label: 'a stranger', memberIds: new Set(['paper-1']), sourceId: 'paper-2', expected: 'add' },
+    {
+      label: 'an empty collection',
+      memberIds: new Set<string>(),
+      sourceId: 'paper-1',
+      expected: 'add',
+    },
+  ] as const)('toggles $label', ({ memberIds, sourceId, expected }) => {
+    expect(membershipIntent(memberIds, sourceId)).toBe(expected);
+  });
+});
+
+describe('membershipNotice', () => {
+  it.each([
+    {
+      label: 'a first add',
+      intent: 'add' as const,
+      before: 1,
+      after: 2,
+      expected: 'Added to "Chapter 2".',
+    },
+    {
+      // The service dedupes a repeated add, so the count stays put.
+      label: 'an add already in the collection',
+      intent: 'add' as const,
+      before: 2,
+      after: 2,
+      expected: 'Already in "Chapter 2".',
+    },
+    {
+      label: 'a remove',
+      intent: 'remove' as const,
+      before: 2,
+      after: 1,
+      expected: 'Removed from "Chapter 2".',
+    },
+  ])('describes $label', ({ intent, before, after, expected }) => {
+    expect(membershipNotice(intent, 'Chapter 2', before, after)).toBe(expected);
   });
 });

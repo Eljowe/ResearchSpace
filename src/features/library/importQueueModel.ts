@@ -302,7 +302,7 @@ export function queueSummary(jobs: readonly ImportJob[]): QueueSummary {
   return summary;
 }
 
-/** "3 imported · 1 duplicate · 1 failed", skipping empty counts. */
+/** "3 imported, 1 duplicate, 1 failed", skipping empty counts. */
 export function summaryText(summary: QueueSummary): string {
   const parts: string[] = [];
   if (summary.imported > 0) parts.push(`${summary.imported} imported`);
@@ -313,7 +313,7 @@ export function summaryText(summary: QueueSummary): string {
   if (summary.failed > 0) parts.push(`${summary.failed} failed`);
   if (summary.working > 0) parts.push(`${summary.working} importing`);
   if (summary.queued > 0) parts.push(`${summary.queued} queued`);
-  return parts.join(' · ');
+  return parts.join(', ');
 }
 
 /** One line for the queue header; empty when nothing has been added. */

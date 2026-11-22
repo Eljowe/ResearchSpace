@@ -166,7 +166,7 @@ function QueueRow({ job, onRetry, onReview, onOpen }: QueueRowProps) {
           style={{ margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
         >
           {job.pathOrUrl}
-          {job.bytes === undefined ? '' : ` · ${formatBytes(job.bytes)}`}
+          {job.bytes === undefined ? '' : ` — ${formatBytes(job.bytes)}`}
         </p>
         {job.status === 'failed' ? (
           <p className="field__hint" style={{ margin: 0, color: 'var(--danger)' }}>
@@ -487,7 +487,6 @@ export default function ImportDialog({
       >
         <div className="import-dialog__head">
           <div>
-            <p className="eyebrow">Import</p>
             <h2 className="import-dialog__title" id={titleId}>
               Import papers
             </h2>

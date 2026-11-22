@@ -37,7 +37,7 @@ export function SectionRail({
   return (
     <aside className="reader-rail" aria-label="Sections">
       <div className="reader-rail__head">
-        <span className="eyebrow">Sections</span>
+        <h2 className="reader-rail__title">Sections</h2>
         <span className="reader-rail__mark" aria-hidden="true">
           §
         </span>
@@ -70,24 +70,20 @@ export function SectionRail({
                   <span className="section-item__label">{section.title}</span>
                   {count > 0 ? (
                     <span
-                      className="section-item__badge mono"
+                      className="section-item__badge"
                       aria-hidden="true"
-                      style={{
-                        flex: '0 0 auto',
-                        minWidth: 14,
-                        padding: '0 4px',
-                        borderRadius: 7,
-                        background: 'var(--accent-soft)',
-                        color: 'var(--accent-strong)',
-                        fontSize: 9,
-                        lineHeight: '14px',
-                        textAlign: 'center',
-                      }}
+                      title={`${count} annotations`}
+                      style={{ fontVariantNumeric: 'tabular-nums' }}
                     >
                       {count}
                     </span>
                   ) : null}
-                  <span className="section-item__page mono">{section.page}</span>
+                  <span
+                    className="section-item__page"
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                  >
+                    {section.page}
+                  </span>
                 </button>
               );
             })}
@@ -98,33 +94,35 @@ export function SectionRail({
       {annotationPanel ?? null}
 
       <div className="reader-rail__footer">
-        <span>{pageCount} pages</span>
-        <span aria-hidden="true">·</span>
-        <span>{annotationCount} annotations</span>
-        <span aria-hidden="true">·</span>
-        <span className="reader-rail__reading">Reading: {readingStatus}</span>
-        <span aria-hidden="true">·</span>
-        {backlinkCount > 0 ? (
-          <button
-            type="button"
-            className="reader-rail__reading"
-            style={{
-              border: 0,
-              padding: 0,
-              background: 'none',
-              color: 'var(--accent-strong)',
-              font: 'inherit',
-              cursor: 'pointer',
-              textAlign: 'left',
-            }}
-            onClick={onOpenBacklinks}
-            title="Open the notes that reference this paper"
-          >
-            {backlinkCount} {backlinkCount === 1 ? 'note references' : 'notes reference'} this paper
-          </button>
-        ) : (
-          <span>No note references</span>
-        )}
+        <span className="meta-line">
+          <span>{pageCount} pages</span>
+          <span>{annotationCount} annotations</span>
+          <span className="reader-rail__reading">Reading: {readingStatus}</span>
+          {backlinkCount > 0 ? (
+            <span>
+              <button
+                type="button"
+                className="reader-rail__reading"
+                style={{
+                  border: 0,
+                  padding: 0,
+                  background: 'none',
+                  color: 'var(--accent-strong)',
+                  font: 'inherit',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                }}
+                onClick={onOpenBacklinks}
+                title="Open the notes that reference this paper"
+              >
+                {backlinkCount} {backlinkCount === 1 ? 'note references' : 'notes reference'} this
+                paper
+              </button>
+            </span>
+          ) : (
+            <span>No note references</span>
+          )}
+        </span>
       </div>
     </aside>
   );

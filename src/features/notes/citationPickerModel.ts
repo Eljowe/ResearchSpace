@@ -10,12 +10,15 @@
 /** One library paper as the picker and note editor see it. */
 export interface CitationSource {
   id: string;
-  /** Stable `citeKey()` value, e.g. `okafor2024sparse`. */
+  /** Stored `sources.cite_key` on desktop, or the canonical derivation in a browser. */
   citeKey: string;
   title: string;
   authors: readonly string[];
   year: number | null;
 }
+
+/** Whether the library source list behind the picker is usable. */
+export type CitationSourcesStatus = 'loading' | 'ready' | 'failed';
 
 export interface InsertCitationResult {
   body: string;

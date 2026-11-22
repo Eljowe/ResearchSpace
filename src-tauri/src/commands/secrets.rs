@@ -1,18 +1,39 @@
 //! LLM keychain and settings commands.
 //!
-//! `llm_key_set` / `llm_key_status` / `llm_key_delete` are thin adapters over
-//! `src/secrets.rs`; the key argument is passed straight to the keychain and is
-//! never returned, logged, or attached to an error. `llm_settings_get` and
-//! `llm_settings_set` read and write the four preference rows in `settings`.
+//! `llm_key_set` / `llm_key_status` / `llm_key_get` / `llm_key_delete` are thin
+//! adapters over `src/secrets.rs`. Only `llm_key_get` returns the key, and only
+//! for the renderer's outgoing provider request; it is never logged or attached
+//! to an error or its details. `llm_settings_get` and `llm_settings_set` read
+//! and write the four preference rows in `settings`.
 //!
 //! Payloads and results mirror `src/services/contracts.ts`.
 
+use serde::Serialize;
 use tauri::State;
 
 use crate::db::settings::{self, LlmSettings, LlmSettingsUpdate, SettingsError};
 use crate::db::Db;
 use crate::error::CommandError;
 use crate::secrets::{self, KeyStatus, SecretsError};
+
+/// `llm_key_get` result. Serialises as `{ "key": "..." }`; its `Debug` form is
+/// redacted so an accidental log line can never contain the secret.
+#[derive(Serialize)]
+pub struct LlmKeyRead {
+    key: String,
+}
+
+impl LlmKeyRead {
+    fn new(key: String) -> Self {
+        Self { key }
+    }
+}
+
+impl std::fmt::Debug for LlmKeyRead {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("LlmKeyRead { key: <redacted> }")
+    }
+}
 
 #[tauri::command]
 pub fn llm_key_set(provider: String, key: String) -> Result<KeyStatus, CommandError> {
@@ -22,6 +43,13 @@ pub fn llm_key_set(provider: String, key: String) -> Result<KeyStatus, CommandEr
 #[tauri::command]
 pub fn llm_key_status(provider: String) -> Result<KeyStatus, CommandError> {
     secrets::key_status(&provider).map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub fn llm_key_get(provider: String) -> Result<LlmKeyRead, CommandError> {
+    secrets::read_key(&provider)
+        .map(LlmKeyRead::new)
+        .map_err(CommandError::from)
 }
 
 #[tauri::command]
@@ -69,6 +97,9 @@ impl From<SecretsError> for CommandError {
                 CommandError::validation(format!("Unknown provider \"{provider}\"."))
                     .with_details(serde_json::json!({ "field": "provider" }))
             }
+            SecretsError::KeyMissing => CommandError::not_found(
+                "No API key is stored for this provider. Add one in Settings → Providers.",
+            ),
             SecretsError::Keychain(reason) => {
                 CommandError::io("The system keychain could not be accessed.")
                     .with_details(serde_json::json!({ "reason": reason }))
@@ -114,6 +145,40 @@ mod tests {
 
         assert_eq!(error.code, ErrorCode::Io);
         assert_eq!(error.message, "The system keychain could not be accessed.");
+    }
+
+    #[test]
+    fn maps_a_missing_key_to_not_found_with_settings_guidance() {
+        let error = CommandError::from(SecretsError::KeyMissing);
+
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(
+            error.message,
+            "No API key is stored for this provider. Add one in Settings → Providers."
+        );
+        assert!(error.details.is_none());
+    }
+
+    #[test]
+    fn a_missing_key_error_serialises_without_secret_material() {
+        let serialised = serde_json::to_string(&CommandError::from(SecretsError::KeyMissing))
+            .expect("CommandError should serialise");
+
+        assert!(!serialised.contains("sk-"));
+        assert!(!serialised.contains("secret"));
+    }
+
+    #[test]
+    fn the_read_result_redacts_the_key_in_debug() {
+        let read = LlmKeyRead {
+            key: "sk-ant-test-1234".to_string(),
+        };
+
+        assert_eq!(format!("{read:?}"), "LlmKeyRead { key: <redacted> }");
+        assert_eq!(
+            serde_json::to_value(&read).expect("LlmKeyRead should serialise")["key"],
+            "sk-ant-test-1234"
+        );
     }
 
     #[test]

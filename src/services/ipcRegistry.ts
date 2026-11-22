@@ -30,6 +30,15 @@ const DEFAULT_HANDLERS: Readonly<Record<string, CommandHandler>> = {
     const { sourcePdfReadFallback } = await import('./sources');
     return sourcePdfReadFallback(payload);
   },
+  /**
+   * Browser-mode `llm_key_get`. Answers from the session key map, so a direct
+   * invoke and `settings.getKey` agree, including the typed `E_NOT_FOUND` when
+   * no key was saved in this session.
+   */
+  llm_key_get: async (payload) => {
+    const { getKeyFallback } = await import('./settings');
+    return getKeyFallback(payload);
+  },
 };
 
 const handlers = new Map<string, CommandHandler>(Object.entries(DEFAULT_HANDLERS));

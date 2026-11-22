@@ -7,7 +7,6 @@ export default function Settings() {
     <div className="page">
       <div className="page__head">
         <div className="page__head-main">
-          <p className="eyebrow">Settings</p>
           <h1 className="page__title">Providers and privacy</h1>
           <p className="page__sub">
             Choose the provider that drafts briefs. Grounding is always checked locally.

@@ -6,22 +6,17 @@
  */
 
 import { z } from 'zod';
-import type {
-  BoardEdge,
-  BoardEdgeKind,
-  BoardNode,
-  BoardNodeKind,
-  BoardViewport,
+import {
+  BOARD_EDGE_KINDS,
+  BOARD_NODE_KINDS,
+  type BoardEdge,
+  type BoardEdgeKind,
+  type BoardNode,
+  type BoardNodeKind,
+  type BoardViewport,
 } from '../../lib/db/types';
 
-/** The five relation kinds (UX section 11). */
-export const BOARD_EDGE_KINDS = [
-  'cites',
-  'extends',
-  'supports',
-  'contradicts',
-  'related',
-] as const satisfies readonly BoardEdgeKind[];
+export { BOARD_EDGE_KINDS, BOARD_NODE_KINDS };
 
 export const BOARD_EDGE_LABELS: Readonly<Record<BoardEdgeKind, string>> = {
   cites: 'Cites',
@@ -43,7 +38,7 @@ export function isBoardEdgeKind(value: unknown): value is BoardEdgeKind {
 }
 
 export function isBoardNodeKind(value: unknown): value is BoardNodeKind {
-  return value === 'paper' || value === 'note' || value === 'text' || value === 'group';
+  return BOARD_NODE_KINDS.some((kind) => kind === value);
 }
 
 /* ------------------------------------------------------------------ nudge */

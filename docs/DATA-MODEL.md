@@ -5,7 +5,7 @@ SQLite 3 (bundled via rusqlite, FTS5 enabled), WAL mode, `foreign_keys = ON`. Al
 ```
 sources 1--n source_files, sections (self-tree), anchors, annotations, briefs, note_refs
 sources 1--n note_refs n--1 notes; collections 1--n collection_items n--1 sources
-board_nodes n--1 sources/notes; board_edges n--1 board_nodes; jobs n--1 sources
+board_nodes n--1 sources/notes; board_nodes n--1 board_nodes (parent); board_edges n--1 board_nodes; board_view 1--1 implicit board; jobs n--1 sources
 source_fts 1--1 sources; note_fts 1--1 notes
 ```
 
@@ -248,7 +248,14 @@ CREATE INDEX ix_collection_items_source ON collection_items(source_id);
 
 Uniqueness uses `COALESCE(parent_id,'')` because SQLite treats NULLs as distinct in unique indexes.
 
-### board_nodes and board_edges
+### board_nodes, board_edges and board_view
+
+`0003_board.sql` rebuilds the v1 board tables around the renderer's node and
+edge shapes. A paper/note node may keep a display snapshot after its library row
+is purged, so `source_id`/`note_id` are nullable; when one is present it remains
+a foreign key with `ON DELETE CASCADE`. `parent_id` is the group frame a card
+belongs to, and `ON DELETE SET NULL` keeps the card when the group is removed.
+
 ```sql
 CREATE TABLE board_nodes (
   id         TEXT PRIMARY KEY,
@@ -265,29 +272,51 @@ CREATE TABLE board_nodes (
   collapsed  INTEGER NOT NULL DEFAULT 0 CHECK (collapsed IN (0,1)),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+  parent_id  TEXT REFERENCES board_nodes(id) ON DELETE SET NULL,
+  title      TEXT,
+  body       TEXT,
   CHECK (
-    (kind = 'paper' AND source_id IS NOT NULL) OR
-    (kind = 'note'  AND note_id IS NOT NULL) OR
-    (kind IN ('group','text'))
+    (kind = 'paper' AND note_id IS NULL) OR
+    (kind = 'note'  AND source_id IS NULL) OR
+    (kind IN ('group','text') AND source_id IS NULL AND note_id IS NULL)
   )
 );
 CREATE INDEX ix_board_nodes_source ON board_nodes(source_id);
 CREATE INDEX ix_board_nodes_note ON board_nodes(note_id);
+CREATE INDEX ix_board_nodes_project
+  ON board_nodes(project_id) WHERE project_id IS NOT NULL;
+CREATE INDEX ix_board_nodes_parent
+  ON board_nodes(parent_id) WHERE parent_id IS NOT NULL;
 CREATE TABLE board_edges (
   id             TEXT PRIMARY KEY,
   source_node_id TEXT NOT NULL REFERENCES board_nodes(id) ON DELETE CASCADE,
   target_node_id TEXT NOT NULL REFERENCES board_nodes(id) ON DELETE CASCADE,
   kind           TEXT NOT NULL DEFAULT 'related'
-                   CHECK (kind IN ('related','cites','supports','contradicts','custom')),
+                   CHECK (kind IN ('related','cites','extends','supports','contradicts')),
   label          TEXT,
   created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   UNIQUE (source_node_id, target_node_id, kind),
   CHECK (source_node_id <> target_node_id)
 );
 CREATE INDEX ix_board_edges_target ON board_edges(target_node_id);
+CREATE TABLE board_view (
+  id         INTEGER PRIMARY KEY CHECK (id = 1),
+  x          REAL NOT NULL,
+  y          REAL NOT NULL,
+  zoom       REAL NOT NULL CHECK (zoom > 0),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
 ```
 
-v1 has one implicit board; a `boards` table is deliberately omitted until multiple boards are a real requirement. Deleting a paper cascades its node and that node's edges; notes referenced by a node cascade too, so the UI warns before deleting a note that is on the board.
+`title` is the display snapshot shown when a referenced paper or note is gone;
+`body` is a free-text card's Markdown. `board_edges.kind` matches the five
+relation kinds the UI offers, including `extends`; the v1 `custom` value had no
+writer and is migrated to `related`. `board_view` is the single implicit
+board's pan/zoom row (`id = 1`), so v1's one-board assumption needs no `boards`
+table yet.
+
+v1 has one implicit board; a `boards` table is deliberately omitted until multiple boards are a real requirement. Deleting a paper cascades its node and that node's edges; notes referenced by a node cascade too, so the UI warns before deleting a note that is on the board. A purged paper or note leaves the card behind as a snapshot: the writer drops the dead reference instead of failing the foreign key.
 
 ### jobs
 ```sql

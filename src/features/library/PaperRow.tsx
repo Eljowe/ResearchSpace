@@ -66,26 +66,40 @@ export function ReadingStatusControl({ status, onChange, disabled }: ReadingStat
   );
 }
 
+/** The row's collection toggle, built by the library for the active collection. */
+export interface RowCollectionControl {
+  id: string;
+  name: string;
+  /** True when the paper is a member of this collection. */
+  member: boolean;
+  busy: boolean;
+  onToggle: (sourceId: string) => void;
+}
+
 export interface PaperRowProps {
   row: LibraryRow;
   selected: boolean;
   onSelect: (id: string) => void;
+  /** Null when the library shows All papers and there is nothing to file into. */
+  collection?: RowCollectionControl | null;
 }
 
 /** One fixed-height library row; the table renders only the visible window. */
-export default function PaperRow({ row, selected, onSelect }: PaperRowProps) {
+export default function PaperRow({ row, selected, onSelect, collection = null }: PaperRowProps) {
   return (
     <tr
       className="library-row"
       aria-current={selected ? 'true' : undefined}
       style={{
         height: LIBRARY_ROW_HEIGHT,
-        background: selected ? 'var(--panel-2)' : undefined,
         cursor: 'pointer',
       }}
       onClick={() => onSelect(row.id)}
     >
-      <td className="table__title-cell" style={{ paddingTop: 8, paddingBottom: 8 }}>
+      <td
+        className="table__title-cell library-table__cell--title"
+        style={{ paddingTop: 8, paddingBottom: 8 }}
+      >
         <Link
           className="source-title truncate"
           to={`/reader/${row.id}`}
@@ -94,35 +108,84 @@ export default function PaperRow({ row, selected, onSelect }: PaperRowProps) {
         >
           {row.title.length > 0 ? row.title : 'Untitled paper'}
         </Link>
-        <span className="source-kind">{row.citeKey}</span>
+        <span className="source-kind">
+          {row.citeKey}
+          <span className="library-row__venue" title={row.container ?? 'Unknown venue'}>
+            {', '}
+            {row.container ?? 'Unknown venue'}
+          </span>
+        </span>
+        {collection === null ? null : (
+          <button
+            type="button"
+            className={collection.member ? 'chip chip--static chip--active' : 'chip chip--static'}
+            style={{
+              marginLeft: 6,
+              cursor: collection.busy ? 'progress' : 'pointer',
+            }}
+            aria-pressed={collection.member}
+            aria-label={
+              collection.member
+                ? `Remove ${row.title.length > 0 ? row.title : 'this paper'} from ${collection.name}`
+                : `Add ${row.title.length > 0 ? row.title : 'this paper'} to ${collection.name}`
+            }
+            title={
+              collection.member
+                ? `In ${collection.name}; click to remove`
+                : `Add to ${collection.name}`
+            }
+            disabled={collection.busy}
+            onClick={(event) => {
+              event.stopPropagation();
+              collection.onToggle(row.id);
+            }}
+          >
+            <span className="truncate" style={{ maxWidth: 160 }}>
+              {collection.member ? `In ${collection.name}` : `Add to ${collection.name}`}
+            </span>
+          </button>
+        )}
       </td>
-      <td style={{ paddingTop: 8, paddingBottom: 8 }}>
+      <td className="library-table__cell--authors" style={{ paddingTop: 8, paddingBottom: 8 }}>
         <div className="source-authors truncate" title={row.authors}>
           {authorLine(row.authors)}
         </div>
       </td>
-      <td className="cell-num" style={{ paddingTop: 8, paddingBottom: 8 }}>
+      <td
+        className="cell-num library-table__cell--year"
+        style={{ paddingTop: 8, paddingBottom: 8 }}
+      >
         {row.year ?? '—'}
       </td>
-      <td style={{ paddingTop: 8, paddingBottom: 8 }}>
+      <td className="library-table__cell--venue" style={{ paddingTop: 8, paddingBottom: 8 }}>
         <div className="truncate" title={row.container ?? 'Unknown venue'}>
           {row.container ?? '—'}
         </div>
       </td>
-      <td style={{ paddingTop: 8, paddingBottom: 8 }}>
+      <td className="library-table__cell--status" style={{ paddingTop: 8, paddingBottom: 8 }}>
         <ReadingStatusChip status={row.readingStatus} />
       </td>
-      <td style={{ paddingTop: 8, paddingBottom: 8 }}>
-        <div className="tag-row">
-          {row.tags.slice(0, 3).map((tag) => (
-            <span className="tag" key={tag}>
-              {tag}
-            </span>
-          ))}
+      <td className="library-table__cell--tags" style={{ paddingTop: 8, paddingBottom: 8 }}>
+        <div
+          className="tag-row library-row__tags"
+          title={row.tags.length > 0 ? row.tags.join(', ') : 'No tags'}
+        >
+          {row.tags.length === 0 ? (
+            <span className="library-row__tag-more">—</span>
+          ) : (
+            <>
+              <span className="tag">
+                <span className="truncate">{row.tags[0]}</span>
+              </span>
+              {row.tags.length > 1 ? (
+                <span className="library-row__tag-more">+{row.tags.length - 1}</span>
+              ) : null}
+            </>
+          )}
         </div>
       </td>
-      <td style={{ paddingTop: 8, paddingBottom: 8 }}>
-        <div className="form-row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+      <td className="library-table__cell--metadata" style={{ paddingTop: 8, paddingBottom: 8 }}>
+        <div className="form-row library-row__actions" style={{ gap: 4, flexWrap: 'nowrap' }}>
           <button
             type="button"
             className="btn btn--sm"
