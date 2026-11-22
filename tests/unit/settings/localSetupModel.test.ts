@@ -16,7 +16,11 @@ import {
   type LocalServiceStatus,
 } from '../../../src/services/contracts';
 import {
+  RUNTIME_ARCHIVE_FALLBACK_BYTES,
   approxModelDownloadBytes,
+  approxSetupDiskGb,
+  archiveBytesFor,
+  formatBytes,
   localSetupStage,
   progressPercent,
   setupErrorMessage,
@@ -24,30 +28,44 @@ import {
   type LocalSetupStageInput,
 } from '../../../src/features/settings/localSetupModel';
 
-const runtimeIdle: LocalRuntimeState = { phase: 'idle', completed: 0, total: 0 };
+const runtimeIdle: LocalRuntimeState = {
+  phase: 'idle',
+  completed: 0,
+  total: 0,
+  archiveBytes: 0,
+};
 const runtimeDownloading: LocalRuntimeState = {
   phase: 'downloading',
   completed: 512,
   total: 1_618_522_644,
+  archiveBytes: 1_618_522_644,
 };
 const runtimeExtracting: LocalRuntimeState = {
   phase: 'extracting',
   completed: 0,
   total: 0,
+  archiveBytes: 1_618_522_644,
 };
 const runtimeReady: LocalRuntimeState = {
   phase: 'ready',
   completed: 0,
   total: 0,
+  archiveBytes: 187_626_746,
   version: '0.40.17',
 };
 const runtimeFailed: LocalRuntimeState = {
   phase: 'failed',
   completed: 0,
   total: 0,
+  archiveBytes: 0,
   message: 'The local model runtime could not be downloaded.',
 };
-const runtimeCancelled: LocalRuntimeState = { phase: 'cancelled', completed: 0, total: 0 };
+const runtimeCancelled: LocalRuntimeState = {
+  phase: 'cancelled',
+  completed: 0,
+  total: 0,
+  archiveBytes: 0,
+};
 
 const serviceNotInstalled: LocalServiceStatus = {
   mode: 'notInstalled',
@@ -320,5 +338,70 @@ describe('approxModelDownloadBytes', () => {
   it('returns null for an empty or blank tag', () => {
     expect(approxModelDownloadBytes('')).toBeNull();
     expect(approxModelDownloadBytes('   ')).toBeNull();
+  });
+});
+
+describe('RUNTIME_ARCHIVE_FALLBACK_BYTES', () => {
+  it('is the Windows x64 archive size used when the platform size is unknown', () => {
+    expect(RUNTIME_ARCHIVE_FALLBACK_BYTES).toBe(1_618_522_644);
+  });
+});
+
+describe('formatBytes', () => {
+  it.each([
+    { name: 'zero is 0 MB', bytes: 0, expected: '0 MB' },
+    { name: 'a negative count is 0 MB', bytes: -1, expected: '0 MB' },
+    { name: 'NaN is 0 MB', bytes: Number.NaN, expected: '0 MB' },
+    { name: 'under a gigabyte is whole MB', bytes: 480_000_000, expected: '480 MB' },
+    { name: 'one gigabyte keeps one decimal', bytes: 1_000_000_000, expected: '1.0 GB' },
+    { name: '1.62e9 rounds to one decimal', bytes: 1_620_000_000, expected: '1.6 GB' },
+  ])('$name', ({ bytes, expected }) => {
+    expect(formatBytes(bytes)).toBe(expected);
+  });
+});
+
+describe('archiveBytesFor', () => {
+  it('uses the size the shell reports for this platform', () => {
+    expect(archiveBytesFor(runtimeReady)).toBe(187_626_746);
+  });
+
+  it('falls back to the Windows archive when the shell reports 0', () => {
+    expect(archiveBytesFor(runtimeIdle)).toBe(RUNTIME_ARCHIVE_FALLBACK_BYTES);
+  });
+
+  it('falls back to the Windows archive before the runtime read answers', () => {
+    expect(archiveBytesFor(null)).toBe(RUNTIME_ARCHIVE_FALLBACK_BYTES);
+  });
+});
+
+describe('approxSetupDiskGb', () => {
+  it.each([
+    { model: 'qwen3:4b', archiveBytes: 1_618_522_644, expected: 7 },
+    { model: 'qwen3:8b', archiveBytes: 1_618_522_644, expected: 9 },
+    { model: 'gemma3:4b', archiveBytes: 1_618_522_644, expected: 7 },
+    { model: 'llama3.2:3b', archiveBytes: 1_618_522_644, expected: 6 },
+    { model: '  qwen3:4b  ', archiveBytes: 1_618_522_644, expected: 7 },
+  ])(
+    '$model on a $archiveBytes-byte archive recommends $expected GB',
+    ({ model, archiveBytes, expected }) => {
+      expect(approxSetupDiskGb(model, archiveBytes)).toBe(expected);
+    },
+  );
+
+  it('estimates less room for the smaller macOS archive', () => {
+    expect(approxSetupDiskGb('qwen3:4b', 187_626_746)).toBe(5);
+  });
+
+  it('falls back to the Windows archive when the shell reports 0', () => {
+    expect(approxSetupDiskGb('qwen3:4b', 0)).toBe(7);
+  });
+
+  it('returns null for an unknown tag', () => {
+    expect(approxSetupDiskGb('custom:70b', 1_618_522_644)).toBeNull();
+  });
+
+  it('returns null for an empty or blank tag', () => {
+    expect(approxSetupDiskGb('', 1_618_522_644)).toBeNull();
+    expect(approxSetupDiskGb('   ', 1_618_522_644)).toBeNull();
   });
 });

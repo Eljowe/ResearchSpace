@@ -44,6 +44,7 @@ describe('localRuntimeStateSchema', () => {
       phase,
       completed: 0,
       total: 0,
+      archiveBytes: 187_626_746,
     }));
 
     for (const state of states) {
@@ -57,53 +58,92 @@ describe('localRuntimeStateSchema', () => {
       phase: 'downloading',
       completed: 512,
       total: 1_618_522_644,
+      archiveBytes: 1_618_522_644,
     });
     expect(downloading).toEqual({
       phase: 'downloading',
       completed: 512,
       total: 1_618_522_644,
+      archiveBytes: 1_618_522_644,
     });
 
     const ready = localRuntimeStateSchema.parse({
       phase: 'ready',
       completed: 0,
       total: 0,
+      archiveBytes: 187_626_746,
       version: '0.40.17',
     });
+    expect(ready.archiveBytes).toBe(187_626_746);
     expect(ready.version).toBe('0.40.17');
 
     const failed = localRuntimeStateSchema.parse({
       phase: 'failed',
       completed: 0,
       total: 0,
+      archiveBytes: 0,
       message: 'The local model runtime could not be downloaded.',
     });
     expect(failed.message).toBe('The local model runtime could not be downloaded.');
   });
 
   it('leaves message and version undefined when the worker omits them', () => {
-    const parsed = localRuntimeStateSchema.parse({ phase: 'cancelled', completed: 0, total: 0 });
+    const parsed = localRuntimeStateSchema.parse({
+      phase: 'cancelled',
+      completed: 0,
+      total: 0,
+      archiveBytes: 0,
+    });
 
     expect(parsed.message).toBeUndefined();
     expect(parsed.version).toBeUndefined();
   });
 
+  it('requires the pinned archive size', () => {
+    expect(
+      localRuntimeStateSchema.safeParse({ phase: 'idle', completed: 0, total: 0 }).success,
+    ).toBe(false);
+    expect(
+      localRuntimeStateSchema.safeParse({ phase: 'idle', completed: 0, total: 0, archiveBytes: -1 })
+        .success,
+    ).toBe(false);
+  });
+
   it('rejects a negative byte count and a non-integer byte count', () => {
     expect(
-      localRuntimeStateSchema.safeParse({ phase: 'downloading', completed: -1, total: 10 }).success,
+      localRuntimeStateSchema.safeParse({
+        phase: 'downloading',
+        completed: -1,
+        total: 10,
+        archiveBytes: 0,
+      }).success,
     ).toBe(false);
     expect(
-      localRuntimeStateSchema.safeParse({ phase: 'downloading', completed: 0, total: -1 }).success,
+      localRuntimeStateSchema.safeParse({
+        phase: 'downloading',
+        completed: 0,
+        total: -1,
+        archiveBytes: 0,
+      }).success,
     ).toBe(false);
     expect(
-      localRuntimeStateSchema.safeParse({ phase: 'downloading', completed: 0.5, total: 10 })
-        .success,
+      localRuntimeStateSchema.safeParse({
+        phase: 'downloading',
+        completed: 0.5,
+        total: 10,
+        archiveBytes: 0,
+      }).success,
     ).toBe(false);
   });
 
   it('rejects an unknown phase', () => {
     expect(
-      localRuntimeStateSchema.safeParse({ phase: 'installing', completed: 0, total: 0 }).success,
+      localRuntimeStateSchema.safeParse({
+        phase: 'installing',
+        completed: 0,
+        total: 0,
+        archiveBytes: 0,
+      }).success,
     ).toBe(false);
   });
 });
@@ -114,11 +154,13 @@ describe('localRuntime service in browser mode', () => {
       phase: 'idle',
       completed: 0,
       total: 0,
+      archiveBytes: 0,
     });
     await expect(cancelLocalRuntime()).resolves.toEqual({
       phase: 'idle',
       completed: 0,
       total: 0,
+      archiveBytes: 0,
     });
   });
 
@@ -127,6 +169,7 @@ describe('localRuntime service in browser mode', () => {
 
     expect(state.phase).toBe('failed');
     expect(state.message).toBe('Local models need the desktop app.');
+    expect(state.archiveBytes).toBe(0);
     expect(state.version).toBeUndefined();
     expectTypeOf(state).toEqualTypeOf<LocalRuntimeState>();
   });

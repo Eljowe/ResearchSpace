@@ -84,8 +84,8 @@ const DEFAULT_HANDLERS: Readonly<Record<string, CommandHandler>> = {
    * Browser-mode `local_runtime_state` / `local_runtime_cancel`: no worker runs
    * in the browser, so the honest answer is the initial idle state.
    */
-  local_runtime_state: () => ({ phase: 'idle', completed: 0, total: 0 }),
-  local_runtime_cancel: () => ({ phase: 'idle', completed: 0, total: 0 }),
+  local_runtime_state: () => ({ phase: 'idle', completed: 0, total: 0, archiveBytes: 0 }),
+  local_runtime_cancel: () => ({ phase: 'idle', completed: 0, total: 0, archiveBytes: 0 }),
   /**
    * Browser-mode `local_runtime_install`: the renderer cannot download or run
    * the runtime, so it reports the reason instead of pretending to install.
@@ -94,6 +94,7 @@ const DEFAULT_HANDLERS: Readonly<Record<string, CommandHandler>> = {
     phase: 'failed',
     completed: 0,
     total: 0,
+    archiveBytes: 0,
     message: 'Local models need the desktop app.',
   }),
   /**

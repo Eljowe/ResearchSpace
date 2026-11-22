@@ -1877,8 +1877,11 @@ export type LocalLlmOutcome = z.infer<typeof localLlmOutcomeSchema>;
  *
  * `local_runtime_install` starts a background worker and returns at once, so
  * the caller polls `local_runtime_state`. `completed`/`total` are byte counts of
- * the active phase and may be stale or zero once it settles. `message` is a
- * user-facing sentence present only on `failed`; `version` is present on `ready`.
+ * the active phase and may be stale or zero once it settles. `archiveBytes` is
+ * the pinned archive size for this platform, so the confirmation dialog can
+ * quote the real download; it is 0 when the platform has no pinned archive.
+ * `message` is a user-facing sentence present only on `failed`; `version` is
+ * present on `ready`.
  */
 
 /** Every phase the download worker reports. */
@@ -1905,6 +1908,8 @@ export const localRuntimeStateSchema = z.object({
   phase: localRuntimePhaseSchema,
   completed: z.number().int().min(0),
   total: z.number().int().min(0),
+  /** Pinned archive size for this platform; 0 when the platform is unsupported. */
+  archiveBytes: z.number().int().nonnegative(),
   message: z.string().min(1).max(LOCAL_RUNTIME_MESSAGE_MAX_LENGTH).optional(),
   version: z.string().min(1).max(LOCAL_RUNTIME_VERSION_MAX_LENGTH).optional(),
 });

@@ -82,6 +82,42 @@ export function approxModelDownloadBytes(model: string): number | null {
   return MODEL_DOWNLOAD_BYTES[tag] ?? null;
 }
 
+/**
+ * Windows x64 archive size, used only when the shell reports 0/unknown for the
+ * current platform, so the confirmation copy never says "0 MB".
+ */
+export const RUNTIME_ARCHIVE_FALLBACK_BYTES = 1_618_522_644;
+
+/** The runtime archive to quote for `runtime`, falling back when it is unknown. */
+export function archiveBytesFor(runtime: LocalRuntimeState | null): number {
+  const archiveBytes = runtime?.archiveBytes ?? 0;
+  return archiveBytes > 0 ? archiveBytes : RUNTIME_ARCHIVE_FALLBACK_BYTES;
+}
+
+/** Working room while unpacking the runtime and pulling a model. */
+export const SETUP_SPARE_BYTES = 2_000_000_000;
+
+/** `1.6 GB` / `480 MB`, decimal units to match the download sizes Rust reports. */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  const gigabytes = bytes / 1_000_000_000;
+  if (gigabytes >= 1) return `${gigabytes.toFixed(1)} GB`;
+  return `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
+}
+
+/**
+ * A whole-GB disk recommendation for setting up a local model: the pinned
+ * runtime archive for this platform (or the Windows fallback when it is
+ * unknown), the model download and some working room, rounded up. This is
+ * advice for the copy, not a measurement of free space.
+ */
+export function approxSetupDiskGb(model: string, archiveBytes: number): number | null {
+  const modelBytes = approxModelDownloadBytes(model);
+  if (modelBytes === null) return null;
+  const runtimeBytes = archiveBytes > 0 ? archiveBytes : RUNTIME_ARCHIVE_FALLBACK_BYTES;
+  return Math.ceil((runtimeBytes + modelBytes + SETUP_SPARE_BYTES) / 1_000_000_000);
+}
+
 /** The ready stage, carrying a service that is known to exist. */
 function readyStage(
   mode: RunningServiceMode,

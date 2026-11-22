@@ -5,7 +5,8 @@
  * selected model. Every step is asynchronous in Rust, so this card polls the
  * three reads once a second only while work is in flight, and stops otherwise.
  * Nothing is bundled with the installer: the first setup downloads the runtime
- * (about 1.6 GB) and the model (about 2.5 GB) once.
+ * archive for this platform (about 180 MB on macOS, 1.5-1.6 GB on Windows and
+ * Linux) and the model (about 2.5 GB) once.
  *
  * `localSetupModel.ts` owns the ordering rules; this file only renders the
  * resulting stage and starts actions. A browser shows that local models need
@@ -31,22 +32,22 @@ import {
 } from '../../services/localRuntime';
 import {
   approxModelDownloadBytes,
+  archiveBytesFor,
+  formatBytes,
   localSetupStage,
   progressPercent,
   setupErrorMessage,
 } from './localSetupModel';
+import LocalSetupDialog from './LocalSetupDialog';
 
 interface LocalModelCardProps {
   /** The model tag the next run would call; the field value or the default. */
   model: string;
-}
-
-/** `1.6 GB` / `480 MB`, decimal units to match the download sizes Rust reports. */
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
-  const gigabytes = bytes / 1_000_000_000;
-  if (gigabytes >= 1) return `${gigabytes.toFixed(1)} GB`;
-  return `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
+  /**
+   * Reports the tags the local service lists after each successful read, so the
+   * model selector above updates after a pull. Pass a stable callback.
+   */
+  onInstalledModels?: (models: readonly string[]) => void;
 }
 
 interface ProgressBarProps {
@@ -92,7 +93,10 @@ function ProgressBar({ label, completed, total }: ProgressBarProps): JSX.Element
   );
 }
 
-export default function LocalModelCard({ model }: LocalModelCardProps): JSX.Element {
+export default function LocalModelCard({
+  model,
+  onInstalledModels,
+}: LocalModelCardProps): JSX.Element {
   const browser = !isTauriRuntime();
 
   const [runtime, setRuntime] = useState<LocalRuntimeState | null>(null);
@@ -100,6 +104,7 @@ export default function LocalModelCard({ model }: LocalModelCardProps): JSX.Elem
   const [modelState, setModelState] = useState<LocalModelState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [confirming, setConfirming] = useState<null | 'setup' | 'pull'>(null);
 
   const startInFlight = useRef(false);
   const autoStartedVersion = useRef<string | null>(null);
@@ -124,10 +129,11 @@ export default function LocalModelCard({ model }: LocalModelCardProps): JSX.Elem
     if (modelResult.status === 'fulfilled') setModelState(modelResult.value);
     if (serviceResult.status === 'fulfilled') {
       setService(serviceResult.value);
+      onInstalledModels?.(serviceResult.value.models);
     } else {
       setError(setupErrorMessage(serviceResult.reason));
     }
-  }, []);
+  }, [onInstalledModels]);
 
   const install = useCallback(async () => {
     setError(null);
@@ -265,6 +271,14 @@ export default function LocalModelCard({ model }: LocalModelCardProps): JSX.Elem
     void start();
   }
 
+  /** Close the dialog, then start the download it was confirming. */
+  function confirmStart(): void {
+    const action = confirming;
+    setConfirming(null);
+    if (action === 'setup') startSetup();
+    else if (action === 'pull') void pull();
+  }
+
   const modeText =
     stage.stage === 'ready'
       ? stage.mode === 'external'
@@ -296,16 +310,11 @@ export default function LocalModelCard({ model }: LocalModelCardProps): JSX.Elem
       {stage.stage === 'install-runtime' ? (
         <div style={{ marginTop: 12 }}>
           <p className="field__hint">
-            One action sets it up: the Ollama runtime (about 1.6 GB) is downloaded and started on
-            this machine, then <span className="mono">{model}</span>
-            {modelSizeText === null
-              ? ' (its size depends on the variant; a 4B model is about 2.5 GB)'
-              : ` (about ${modelSizeText})`}
-            . Keep at least 7 GB free; more for a larger model. The runtime is not bundled with the
-            installer and there is no separate Ollama install or key.
+            One action downloads the runtime and the model, then starts a private server. Nothing is
+            bundled with the installer and there is no separate Ollama install or key.
           </p>
           <div className="form-row" style={{ marginTop: 12 }}>
-            <button type="button" className="btn btn--sm" onClick={startSetup}>
+            <button type="button" className="btn btn--sm" onClick={() => setConfirming('setup')}>
               Set up local model
             </button>
           </div>
@@ -362,7 +371,7 @@ export default function LocalModelCard({ model }: LocalModelCardProps): JSX.Elem
             If it stops, retrying the download is the only way to resume it.
           </p>
           <div className="form-row" style={{ marginTop: 12 }}>
-            <button type="button" className="btn btn--sm" onClick={() => void pull()}>
+            <button type="button" className="btn btn--sm" onClick={() => setConfirming('pull')}>
               {modelSizeText === null
                 ? `Download ${stage.model}`
                 : `Download ${stage.model} (about ${modelSizeText})`}
@@ -432,7 +441,7 @@ export default function LocalModelCard({ model }: LocalModelCardProps): JSX.Elem
             Setup stopped. Start it again when you are ready.
           </p>
           <div className="form-row" style={{ marginTop: 10 }}>
-            <button type="button" className="btn btn--sm" onClick={startSetup}>
+            <button type="button" className="btn btn--sm" onClick={() => setConfirming('setup')}>
               Start over
             </button>
           </div>
@@ -452,6 +461,16 @@ export default function LocalModelCard({ model }: LocalModelCardProps): JSX.Elem
             Check again
           </button>
         </div>
+      ) : null}
+
+      {confirming !== null ? (
+        <LocalSetupDialog
+          model={model}
+          includesRuntime={confirming === 'setup'}
+          runtimeArchiveBytes={archiveBytesFor(runtime)}
+          onConfirm={confirmStart}
+          onClose={() => setConfirming(null)}
+        />
       ) : null}
     </section>
   );
