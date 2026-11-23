@@ -8,7 +8,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { PlusIcon } from '../../components/Icons';
 import { repository } from '../../db/memory';
 import { metadataComplete } from '../../lib/csl/derive';
@@ -37,17 +37,21 @@ import {
   listSources,
   readBrowserReadingStatus,
   setReadingStatus,
+  SOURCE_DELETE_NEEDS_DESKTOP_MESSAGE,
   type ListSourcesQuery,
 } from '../../services/sources';
+import { setSourceTags } from '../../services/tags';
 import { ExportDialog, type ExportNotesStatus } from '../export/ExportDialog';
 import { sourceFromRow } from '../export/exportModel';
 import { AddToProjectButton } from '../projects/AddToProject';
 import { ProjectSelect, visibleProjects } from '../projects/ProjectSwitcher';
 import { activeProjectOf, refreshProjects, useProjects } from '../projects/projectStore';
 import { BacklinksPanel } from './BacklinksPanel';
+import { BulkActionBar, type BulkOutcome } from './BulkActionBar';
 import { DuplicateDialog } from './DuplicateDialog';
 import ImportButton from './ImportButton';
 import ImportDialog from './ImportDialog';
+import { LibrarySkeletonRows } from './LibrarySkeleton';
 import MetadataForm from './MetadataForm';
 import PaperRow, { ReadingStatusControl } from './PaperRow';
 import TagEditor from './TagEditor';
@@ -59,11 +63,20 @@ import {
   LIBRARY_OVERSCAN,
   LIBRARY_ROW_HEIGHT,
   nextRowIndex,
+  skeletonRowCount,
   sortLibraryRows,
   visibleRowRange,
   type LibrarySort,
   type LibrarySortOrder,
 } from './libraryModel';
+import { readLibraryView, withLibraryView, type LibraryStatusFilter } from './libraryView';
+import {
+  bulkSummaryText,
+  checkedIdsInOrder,
+  setCheckedIds,
+  toggleCheckedId,
+  type BulkAction,
+} from './bulkModel';
 import { type DuplicateEntry } from './mergeModel';
 import {
   failureLabel,
@@ -73,10 +86,10 @@ import {
   type ImportJob,
 } from './importQueueModel';
 import { listenForPdfDrops } from './pdfDrop';
-import { distinctTags, normalizeTags } from './tagModel';
+import { addTag, distinctTags, normalizeTags } from './tagModel';
 import './library.css';
 
-type FilterId = 'all' | ReadingStatus;
+type FilterId = LibraryStatusFilter;
 type ListState = 'idle' | 'loading' | 'ready' | 'failed';
 
 const FILTERS: Array<{ id: FilterId; label: string }> = [
@@ -91,6 +104,16 @@ const STATUS_LABELS: Record<ReadingStatus, string> = {
   skimming: 'skimming',
   read: 'read',
 };
+
+/**
+ * How long the view waits before it reaches the URL. Long enough to collapse a
+ * held `j` into one history-replacing write, short enough that a reload straight
+ * after a click still restores it.
+ */
+const LIBRARY_URL_SETTLE_MS = 150;
+
+/** Progress announcements are throttled, so a 2,000-paper run is not 2,000 renders. */
+const BULK_PROGRESS_EVERY = 25;
 
 function authorLine(authors: string[]): string {
   if (authors.length === 0) return 'Unknown authors';
@@ -199,12 +222,16 @@ function addProblemFor(caught: unknown, identifier: BibliographicIdentifier): Ad
 
 export default function Library() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  // The query is read once on mount; from then on the controls own the view and
+  // write it back, so reloading or reopening a linked URL restores it exactly.
+  const [initialView] = useState(() => readLibraryView(searchParams));
   const isDesktop = isTauriRuntime();
   const projects = useProjects();
   const activeProject = activeProjectOf(projects);
   const activeProjectId = projects.activeId;
   const [sources, setSources] = useState<Source[]>(() => repository.listSources());
-  const [statusFilter, setStatusFilter] = useState<FilterId>('all');
+  const [statusFilter, setStatusFilter] = useState<FilterId>(initialView.status);
   const [doi, setDoi] = useState('');
   const [doiBusy, setDoiBusy] = useState(false);
   const [doiProblem, setDoiProblem] = useState<AddProblem | null>(null);
@@ -214,7 +241,7 @@ export default function Library() {
   const [doiTarget, setDoiTarget] = useState<string>(activeProjectId ?? 'none');
   const [duplicateBusy, setDuplicateBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialView.selectedId);
   const [exportOpen, setExportOpen] = useState(false);
   const [duplicate, setDuplicate] = useState<DuplicateEntry | null>(null);
   // The project the duplicate dialog may file the existing paper into; only the
@@ -236,7 +263,7 @@ export default function Library() {
   // Tags are saved through `services/tags`; the overlay keeps the rows in step
   // with the last save without rewriting the shared in-memory repository.
   const [tagOverlay, setTagOverlay] = useState<Record<string, string[]>>({});
-  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [tagFilter, setTagFilter] = useState<string | null>(initialView.tag);
 
   // Notes feed the export's cited-only scope from the notes service, not the
   // browser seed, so a desktop export matches what the Notes screen holds.
@@ -255,8 +282,8 @@ export default function Library() {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const [sort, setSort] = useState<LibrarySort>('added');
-  const [order, setOrder] = useState<LibrarySortOrder>('desc');
+  const [sort, setSort] = useState<LibrarySort>(initialView.sort);
+  const [order, setOrder] = useState<LibrarySortOrder>(initialView.order);
 
   const [desktopRows, setDesktopRows] = useState<SourceListRow[] | null>(null);
   const [listState, setListState] = useState<ListState>('idle');
@@ -266,6 +293,30 @@ export default function Library() {
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(600);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Bulk selection: the ids checked in the list plus the state of the last run.
+  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkOutcome, setBulkOutcome] = useState<BulkOutcome>({ status: 'idle' });
+
+  // The view is written to the URL once it settles: one replace per interaction
+  // instead of a history entry per keystroke, and nothing at all when the query
+  // already matches, so an incoming link or a back/forward move is left alone.
+  const view = useMemo(
+    () => ({ sort, order, status: statusFilter, tag: tagFilter, selectedId }),
+    [sort, order, statusFilter, tagFilter, selectedId],
+  );
+
+  useEffect(() => {
+    const current = searchParams.toString();
+    const next = withLibraryView(searchParams, view);
+    if (next.toString() === current) return undefined;
+
+    const timer = window.setTimeout(() => {
+      setSearchParams(next, { replace: true });
+    }, LIBRARY_URL_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [view, searchParams, setSearchParams]);
 
   const openImport = useCallback(
     (paths: readonly string[] = [], files: readonly File[] = []): void => {
@@ -419,6 +470,8 @@ export default function Library() {
   }, [selectedId]);
 
   const displayRows = isDesktop ? (desktopRows ?? []) : browserRows;
+  /** The first paint of the desktop table: the skeleton stands in for every row. */
+  const loadingFirstPaint = listState === 'loading' && displayRows.length === 0;
 
   const rowWindow = visibleRowRange({
     scrollTop,
@@ -431,6 +484,17 @@ export default function Library() {
   const topSpacer = rowWindow.offset;
   const bottomSpacer = rowWindow.totalHeight - rowWindow.end * LIBRARY_ROW_HEIGHT;
 
+  // Bulk selection works on the rows the list is showing; a checked id that a
+  // filter hides stays checked but is not acted on until it is shown again.
+  const checkedRows = displayRows.filter((row) => checked.has(row.id));
+  const allChecked = displayRows.length > 0 && displayRows.every((row) => checked.has(row.id));
+  const selectAllRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (selectAllRef.current === null) return;
+    selectAllRef.current.indeterminate = checkedRows.length > 0 && !allChecked;
+  }, [checkedRows.length, allChecked]);
+
   const availableTags = useMemo(() => distinctTags(displayRows, (row) => row.tags), [displayRows]);
   const doiProjectOptions = visibleProjects(projects);
 
@@ -440,6 +504,14 @@ export default function Library() {
     if (tagFilter === null || availableTags.includes(tagFilter)) return availableTags;
     return [...availableTags, tagFilter];
   }, [availableTags, tagFilter]);
+
+  // No rows, no project and nothing narrowing the list is a library that has
+  // never been used, not a filter that matched nothing.
+  const firstRun =
+    displayRows.length === 0 &&
+    activeProject === undefined &&
+    statusFilter === 'all' &&
+    tagFilter === null;
 
   const handleTagsSaved = useCallback((sourceId: string, tags: string[]): void => {
     setTagOverlay((previous) => ({ ...previous, [sourceId]: tags }));
@@ -523,6 +595,13 @@ export default function Library() {
     setSources(repository.listSources());
     setReloadToken((token) => token + 1);
     setNotice(message);
+  };
+
+  // A bulk run reports through the bar's single live region, so the list
+  // reloads without also writing a page notice.
+  const silentRefresh = (): void => {
+    setSources(repository.listSources());
+    setReloadToken((token) => token + 1);
   };
 
   const handleImported = (result: ImportResult): void => {
@@ -858,6 +937,141 @@ export default function Library() {
     }
   };
 
+  const toggleChecked = useCallback((id: string): void => {
+    setChecked((previous) => toggleCheckedId(previous, id));
+  }, []);
+
+  const toggleAllChecked = (): void => {
+    setChecked((previous) => {
+      const every = displayRows.length > 0 && displayRows.every((row) => previous.has(row.id));
+      return setCheckedIds(
+        previous,
+        displayRows.map((row) => row.id),
+        !every,
+      );
+    });
+  };
+
+  const clearChecked = (): void => {
+    setChecked(new Set());
+    setBulkOutcome({ status: 'idle' });
+  };
+
+  /**
+   * Runs one action over the checked papers, one service call at a time.
+   *
+   * There is no bulk command: `source_tags_set`, `source_reading_status_set` and
+   * `source_delete` each take a single id. Sequential awaits keep the window
+   * responsive (no frozen loop), progress is announced every
+   * `BULK_PROGRESS_EVERY` items, and only counts reach the summary — a command
+   * error can carry a path, so the message is never shown.
+   */
+  const runBulk = async (
+    action: BulkAction,
+    ids: readonly string[],
+    apply: (id: string) => Promise<'ok' | 'skipped'>,
+  ): Promise<void> => {
+    if (ids.length === 0 || bulkBusy) return;
+
+    setBulkBusy(true);
+    setBulkOutcome({ status: 'running', action, done: 0, total: ids.length });
+
+    let succeeded = 0;
+    let skipped = 0;
+    let failed = 0;
+
+    for (const [index, id] of ids.entries()) {
+      try {
+        const result = await apply(id);
+        if (result === 'ok') succeeded += 1;
+        else skipped += 1;
+      } catch {
+        failed += 1;
+      }
+
+      if (index % BULK_PROGRESS_EVERY === 0) {
+        setBulkOutcome({ status: 'running', action, done: index, total: ids.length });
+      }
+    }
+
+    setBulkOutcome({
+      status: 'done',
+      message: bulkSummaryText({ action, succeeded, skipped, failed }),
+    });
+    setBulkBusy(false);
+  };
+
+  const handleBulkAddTag = (raw: string): void => {
+    const tag = raw.trim();
+    if (tag.length === 0) return;
+
+    const ids = checkedIdsInOrder(checked, displayRows);
+    const saved = new Map<string, string[]>();
+
+    void runBulk('tag', ids, async (id) => {
+      const row = displayRows.find((candidate) => candidate.id === id);
+      if (row === undefined) return 'skipped';
+
+      const next = addTag(row.tags, tag);
+      if (next.outcome !== 'added') return 'skipped';
+
+      const stored = await setSourceTags(id, next.tags);
+      saved.set(id, stored.tags);
+      return 'ok';
+    }).then(() => {
+      if (saved.size === 0) return;
+      // One overlay update for the whole run, then one list reload.
+      setTagOverlay((previous) => {
+        const next = { ...previous };
+        for (const [sourceId, tags] of saved) next[sourceId] = tags;
+        return next;
+      });
+      silentRefresh();
+    });
+  };
+
+  const handleBulkStatus = (status: ReadingStatus): void => {
+    const ids = checkedIdsInOrder(checked, displayRows);
+    const saved = new Map<string, ReadingStatus>();
+
+    void runBulk('status', ids, async (id) => {
+      const stored = await setReadingStatus(id, status, { manual: true });
+      saved.set(id, stored.readingStatus);
+      return 'ok';
+    }).then(() => {
+      if (saved.size === 0) return;
+      setReadingOverlay((previous) => {
+        const next = { ...previous };
+        for (const [sourceId, stored] of saved) next[sourceId] = stored;
+        return next;
+      });
+      silentRefresh();
+    });
+  };
+
+  const handleBulkDelete = (): void => {
+    const ids = checkedIdsInOrder(checked, displayRows);
+    const deleted = new Set(ids);
+
+    void runBulk('delete', ids, async (id) => {
+      await deleteSource(id);
+      return 'ok';
+    }).then(() => {
+      setChecked((previous) => setCheckedIds(previous, ids, false));
+      setReadingOverlay((previous) => {
+        const next = { ...previous };
+        for (const id of ids) delete next[id];
+        return next;
+      });
+      // The checked set is empty, so the bar unmounts: hand the keyboard back
+      // to the first paper that survived, still in the list region.
+      const nextRow = displayRows.find((row) => !deleted.has(row.id));
+      setSelectedId(nextRow?.id ?? null);
+      silentRefresh();
+      scrollRef.current?.focus();
+    });
+  };
+
   // The table's rows are the real list on desktop; the in-memory count only
   // describes the browser session, so the wording follows the data source.
   const scopeCount = isDesktop ? displayRows.length : scopedSources.length;
@@ -882,6 +1096,14 @@ export default function Library() {
       return;
     }
 
+    // `x` checks the focused row for a bulk action without touching the
+    // inspector selection, so j/k then x can build a set from the keyboard.
+    if (event.key === 'x' && selectedId !== null) {
+      event.preventDefault();
+      toggleChecked(selectedId);
+      return;
+    }
+
     if ((event.key === 'Enter' || event.key === 'o') && selectedId !== null) {
       event.preventDefault();
       navigate(`/reader/${selectedId}`);
@@ -892,7 +1114,7 @@ export default function Library() {
     <div className="page" {...pageDropProps}>
       <div className="page__head">
         <div className="page__head-main">
-          <h1 className="page__title">Sources</h1>
+          <h1 className="page__title">Library</h1>
           <p className="page__sub">
             <span className="meta-line">
               <span>{displayRows.length} shown</span>{' '}
@@ -922,7 +1144,11 @@ export default function Library() {
       </div>
 
       <div className="page__body">
-        {notice !== null ? <div className="library-notice">{notice}</div> : null}
+        {notice !== null ? (
+          <div className="library-notice" role="status" aria-live="polite">
+            {notice}
+          </div>
+        ) : null}
         {listError !== null ? (
           <div className="library-notice" role="alert">
             {listError}{' '}
@@ -1059,12 +1285,24 @@ export default function Library() {
           </div>
 
           <div className="library-main">
+            {checkedRows.length > 0 ? (
+              <BulkActionBar
+                count={checkedRows.length}
+                busy={bulkBusy}
+                deleteDisabledReason={isDesktop ? null : SOURCE_DELETE_NEEDS_DESKTOP_MESSAGE}
+                outcome={bulkOutcome}
+                onAddTag={handleBulkAddTag}
+                onSetStatus={handleBulkStatus}
+                onDelete={handleBulkDelete}
+                onClear={clearChecked}
+              />
+            ) : null}
             <div className="table-wrap">
               <div
                 ref={scrollRef}
                 className="library-table__scroll"
                 role="region"
-                aria-label="Paper list. Use j and k to move, Enter to open."
+                aria-label="Paper list. Use j and k to move, Enter to open, x to check a row for bulk actions."
                 tabIndex={0}
                 onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
                 onKeyDown={handleListKeyDown}
@@ -1072,6 +1310,17 @@ export default function Library() {
                 <table className="table library-table">
                   <thead>
                     <tr>
+                      <th scope="col" className="library-table__col--select">
+                        <input
+                          ref={selectAllRef}
+                          type="checkbox"
+                          className="library-table__check"
+                          aria-label={`Select all ${displayRows.length} papers in the list`}
+                          checked={allChecked}
+                          disabled={displayRows.length === 0}
+                          onChange={toggleAllChecked}
+                        />
+                      </th>
                       <th scope="col" className="library-table__col--title">
                         Title
                       </th>
@@ -1096,38 +1345,62 @@ export default function Library() {
                     </tr>
                   </thead>
                   <tbody>
-                    {topSpacer > 0 ? (
-                      <tr aria-hidden="true" style={{ height: topSpacer }}>
-                        <td colSpan={7} style={{ padding: 0, border: 0 }} />
-                      </tr>
-                    ) : null}
-                    {windowRows.map((row) => (
-                      <PaperRow
-                        key={row.id}
-                        row={row}
-                        selected={selectedId === row.id}
-                        onSelect={setSelectedId}
-                        projectScoped={activeProjectId !== null}
-                      />
-                    ))}
-                    {bottomSpacer > 0 ? (
-                      <tr aria-hidden="true" style={{ height: bottomSpacer }}>
-                        <td colSpan={7} style={{ padding: 0, border: 0 }} />
-                      </tr>
-                    ) : null}
+                    {loadingFirstPaint ? (
+                      <LibrarySkeletonRows count={skeletonRowCount(viewportHeight)} />
+                    ) : (
+                      <>
+                        {topSpacer > 0 ? (
+                          <tr aria-hidden="true" style={{ height: topSpacer }}>
+                            <td colSpan={8} style={{ padding: 0, border: 0 }} />
+                          </tr>
+                        ) : null}
+                        {windowRows.map((row) => (
+                          <PaperRow
+                            key={row.id}
+                            row={row}
+                            selected={selectedId === row.id}
+                            checked={checked.has(row.id)}
+                            onSelect={setSelectedId}
+                            onToggleChecked={toggleChecked}
+                            projectScoped={activeProjectId !== null}
+                          />
+                        ))}
+                        {bottomSpacer > 0 ? (
+                          <tr aria-hidden="true" style={{ height: bottomSpacer }}>
+                            <td colSpan={8} style={{ padding: 0, border: 0 }} />
+                          </tr>
+                        ) : null}
+                      </>
+                    )}
                   </tbody>
                 </table>
               </div>
-              {listState === 'loading' && displayRows.length === 0 ? (
-                <div className="empty">Loading papers…</div>
+              {loadingFirstPaint ? (
+                <p className="sr-only" role="status" aria-live="polite">
+                  Loading papers…
+                </p>
               ) : null}
-              {listState !== 'loading' && displayRows.length === 0 ? (
+              {listState !== 'loading' && listState !== 'failed' && displayRows.length === 0 ? (
                 activeProject !== undefined && activeProject.sourceCount === 0 ? (
                   <div className="empty" role="status">
                     <p>No papers in “{activeProject.name}” yet.</p>
                     <p className="field__hint">
                       Import a PDF, or switch to All projects and use Add to another project on an
                       existing paper.
+                    </p>
+                    <div
+                      className="form-row"
+                      style={{ justifyContent: 'center', gap: 8, marginTop: 8 }}
+                    >
+                      <ImportButton onOpen={() => openImport()} />
+                    </div>
+                  </div>
+                ) : firstRun ? (
+                  <div className="empty" role="status">
+                    <p>No papers yet.</p>
+                    <p className="field__hint">
+                      Importing a PDF starts the library: its text is extracted on this machine,
+                      then you can read, annotate, cite and file it into a project.
                     </p>
                     <div
                       className="form-row"

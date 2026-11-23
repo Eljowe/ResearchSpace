@@ -66,7 +66,10 @@ export function ReadingStatusControl({ status, onChange, disabled }: ReadingStat
 export interface PaperRowProps {
   row: LibraryRow;
   selected: boolean;
+  /** Checked for a bulk action; independent of the inspector selection. */
+  checked: boolean;
   onSelect: (id: string) => void;
+  onToggleChecked: (id: string) => void;
   /**
    * True when the table is scoped to an active project: the paper is already in
    * that project, so its row action offers another one.
@@ -78,9 +81,13 @@ export interface PaperRowProps {
 export default function PaperRow({
   row,
   selected,
+  checked,
   onSelect,
+  onToggleChecked,
   projectScoped = false,
 }: PaperRowProps) {
+  const title = row.title.length > 0 ? row.title : 'untitled paper';
+
   return (
     <tr
       className="library-row"
@@ -91,6 +98,16 @@ export default function PaperRow({
       }}
       onClick={() => onSelect(row.id)}
     >
+      <td className="library-table__cell--select" style={{ paddingTop: 8, paddingBottom: 8 }}>
+        <input
+          type="checkbox"
+          className="library-table__check"
+          checked={checked}
+          aria-label={`Select ${title}`}
+          onChange={() => onToggleChecked(row.id)}
+          onClick={(event) => event.stopPropagation()}
+        />
+      </td>
       <td
         className="table__title-cell library-table__cell--title"
         style={{ paddingTop: 8, paddingBottom: 8 }}

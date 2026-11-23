@@ -45,7 +45,6 @@ import {
 } from './contracts';
 import { invoke, isTauriRuntime } from './ipc';
 import { repository } from '../db/memory';
-import { listCollectionMembers } from './collections';
 import { listProjectSources } from './projects';
 import { createBrowserByteStore } from './store';
 import { readBrowserTags } from './tags';
@@ -91,7 +90,6 @@ export interface ListSourcesQuery {
   sort?: LibrarySort;
   order?: LibrarySortOrder;
   readingStatus?: ReadingStatus;
-  collectionId?: string;
   tag?: string;
   /** Project scope: member papers only. Absent means every paper. */
   projectId?: string;
@@ -104,7 +102,6 @@ function parseListQuery(query: ListSourcesQuery): SourcesListPayload {
   if (query.sort !== undefined) input.sort = query.sort;
   if (query.order !== undefined) input.order = query.order;
   if (query.readingStatus !== undefined) input.readingStatus = query.readingStatus;
-  if (query.collectionId !== undefined) input.collectionId = query.collectionId;
   if (query.tag !== undefined) input.tag = query.tag;
   if (query.projectId !== undefined) input.projectId = query.projectId;
 
@@ -137,11 +134,6 @@ async function listSourcesInBrowser(
     .filter((source) => hiddenIds === undefined || !hiddenIds.has(source.id))
     .filter((source) => projectMembers === null || projectMembers.has(source.id));
 
-  const memberIds =
-    payload.collectionId === undefined
-      ? null
-      : new Set(await listCollectionMembers(payload.collectionId));
-
   const rows = buildLibraryRows(sources, {
     readTags: (source) => readBrowserTags(source.id) ?? source.tags,
     readReadingStatus: (source) =>
@@ -152,7 +144,6 @@ async function listSourcesInBrowser(
     filterLibraryRows(rows, {
       readingStatus: payload.readingStatus ?? null,
       tag: payload.tag ?? null,
-      memberIds,
     }),
     payload.sort,
     payload.order,

@@ -19,6 +19,7 @@ import {
 } from '../../src/services/contracts';
 import {
   deleteSource,
+  listSources,
   resetBrowserReadingStatus,
   setReadingStatus,
   updateSourceMetadata,
@@ -234,6 +235,24 @@ describe('browser metadata fallback', () => {
     });
 
     await expect(promise).rejects.toMatchObject({ code: 'E_VALIDATION' });
+  });
+});
+
+describe('sources_list rows', () => {
+  it('carries a seeded paper’s stored abstract and url and nulls a row without them', async () => {
+    const rows = await listSources();
+
+    const detailed = rows.find((row) => row.id === 'src-001');
+    expect(detailed).toBeDefined();
+    expect(detailed?.abstract).toBe(
+      'Sparse routing reaches dense-model quality with far fewer floating point operations per token, and a small load-balancing loss keeps expert utilisation stable.',
+    );
+    expect(detailed?.url).toBe('https://example.org/tmlr/sparse-routing');
+
+    const plain = rows.find((row) => row.id === 'src-004');
+    expect(plain).toBeDefined();
+    expect(plain?.abstract).toBeNull();
+    expect(plain?.url).toBeNull();
   });
 });
 

@@ -6,6 +6,7 @@ import {
   LIBRARY_ROW_HEIGHT,
   nextRowIndex,
   rowFromSource,
+  skeletonRowCount,
   sortLibraryRows,
   visibleRowRange,
   type LibraryRow,
@@ -34,6 +35,8 @@ function row(overrides: Partial<LibraryRow> = {}): LibraryRow {
     authors: 'Doe, Jane',
     year: 2020,
     container: 'Journal',
+    abstract: null,
+    url: null,
     readingStatus: 'unread',
     citeKey: 'doe2020paper',
     tags: ['ml'],
@@ -51,6 +54,8 @@ describe('rowFromSource', () => {
       authors: 'Ashish Vaswani; Noam Shazeer',
       year: 2017,
       container: 'NeurIPS',
+      abstract: null,
+      url: null,
       readingStatus: 'read',
       citeKey: 'src-1',
       tags: ['nlp', 'transformers'],
@@ -83,25 +88,20 @@ describe('filterLibraryRows', () => {
     row({ id: 'c', readingStatus: 'read', tags: ['methods'] }),
   ];
 
-  it('composes status, membership, and case-insensitive tag filters', () => {
+  it('composes status and case-insensitive tag filters', () => {
     expect(filterLibraryRows(rows, { readingStatus: 'read' }).map((entry) => entry.id)).toEqual([
       'b',
       'c',
     ]);
     expect(filterLibraryRows(rows, { tag: 'ml' }).map((entry) => entry.id)).toEqual(['a', 'b']);
 
-    const members = new Set(['a', 'b']);
     expect(
-      filterLibraryRows(rows, { readingStatus: 'read', tag: 'ml', memberIds: members }).map(
-        (entry) => entry.id,
-      ),
+      filterLibraryRows(rows, { readingStatus: 'read', tag: 'ml' }).map((entry) => entry.id),
     ).toEqual(['b']);
   });
 
   it('treats null filters as no filter', () => {
-    expect(
-      filterLibraryRows(rows, { readingStatus: null, tag: null, memberIds: null }),
-    ).toHaveLength(3);
+    expect(filterLibraryRows(rows, { readingStatus: null, tag: null })).toHaveLength(3);
   });
 });
 
@@ -233,5 +233,20 @@ describe('nextRowIndex', () => {
     expect(nextRowIndex(0, -1, 3)).toBe(0);
     expect(nextRowIndex(1, -1, 3)).toBe(0);
     expect(nextRowIndex(0, 1, 0)).toBe(-1);
+  });
+});
+
+describe('skeletonRowCount', () => {
+  it('fills the viewport in whole rows', () => {
+    // 640px of scrollport at 64px a row is ten rows.
+    expect(skeletonRowCount(640)).toBe(10);
+    expect(skeletonRowCount(1)).toBe(3);
+  });
+
+  it('bounds a huge and a degenerate viewport', () => {
+    expect(skeletonRowCount(10_000)).toBe(12);
+    expect(skeletonRowCount(0)).toBe(10);
+    expect(skeletonRowCount(Number.NaN)).toBe(10);
+    expect(skeletonRowCount(-80)).toBe(10);
   });
 });

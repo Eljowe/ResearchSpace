@@ -25,6 +25,11 @@
   padding: 12px;
 }
 
+/* The sidebar's sections stack on the house 16px, not on each block's own gap. */
+.library-sidebar__block {
+  margin-bottom: 16px;
+}
+
 .library-main {
   min-width: 0;
 }
@@ -234,6 +239,30 @@
   min-width: 0;
 }
 
+/* The bulk checkbox column is fixed; it never takes the title's slack. */
+.library-table__col--select {
+  width: 34px;
+}
+
+.library-table__cell--select {
+  width: 34px;
+  padding-inline: 8px 0;
+  text-align: center;
+}
+
+.library-table__check {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.library-table__check:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
 .library-table__col--authors {
   width: 15%;
 }
@@ -281,9 +310,8 @@
 }
 
 /*
- * The cite key and venue share the title's second line. The collection chip
- * flows after them with a gutter and wraps to its own line when the cell is
- * tight, so it can never sit over the venue text.
+ * The cite key and venue share the title's second line with a gutter, and
+ * wrap when the cell is tight so neither sits over the other.
  */
 .library-row__secondary {
   display: flex;
@@ -401,4 +429,123 @@
   .library-row__venue {
     display: none;
   }
+}
+
+/* ------------------------------------------------- visit while loading */
+
+/*
+ * Placeholder rows sit in the real table's body: same cells, same classes, the
+ * same 64px height, so the header, the column widths and the scrollport do not
+ * move when the first page arrives. A slow opacity pulse reads as work without
+ * the shimmer gradient; reduced-motion turns it off and leaves the bars.
+ */
+.library-skeleton {
+  pointer-events: none;
+}
+
+.library-skeleton__bar,
+.library-skeleton__box,
+.library-skeleton__pill {
+  display: block;
+  height: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--line);
+  animation: library-skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+.library-skeleton__bar--short {
+  height: 8px;
+  width: 38%;
+  margin-top: 6px;
+}
+
+.library-skeleton__box {
+  width: 15px;
+  height: 15px;
+  margin-inline: auto;
+}
+
+.library-skeleton__pill {
+  width: 64px;
+  height: 18px;
+  margin-left: auto;
+  border-radius: 999px;
+}
+
+@keyframes library-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-skeleton__bar,
+  .library-skeleton__box,
+  .library-skeleton__pill {
+    animation: none;
+  }
+}
+
+/* -------------------------------------------------------- bulk actions */
+
+.library-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel-2);
+}
+
+.library-bulk:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.library-bulk__count {
+  margin: 0;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.library-bulk__count strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.library-bulk__group {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.library-bulk__input {
+  width: 160px;
+}
+
+.library-bulk__status {
+  margin: 0;
+  flex-basis: 100%;
+}
+
+.library-bulk__status:empty {
+  display: none;
+}
+
+.library-bulk__danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.library-bulk__danger:focus-visible {
+  outline: 2px solid var(--danger);
+  outline-offset: 2px;
 }

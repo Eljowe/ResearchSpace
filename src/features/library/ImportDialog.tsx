@@ -44,6 +44,7 @@ import { addProjectSource } from '../../services/projects';
 import { visibleProjects } from '../projects/ProjectSwitcher';
 import { refreshProjects, useProjects } from '../projects/projectStore';
 import { listenForPdfDrops } from './pdfDrop';
+import { useEscapeToClose } from './modalStack';
 import './import.css';
 
 export interface ImportDialogProps {
@@ -111,9 +112,9 @@ function skippedDropText(skipped: number): string {
 function statusColor(status: ImportJob['status']): string {
   switch (status) {
     case 'imported':
-      return 'var(--ok)';
+      return 'var(--success)';
     case 'duplicate':
-      return 'var(--warn)';
+      return 'var(--warning)';
     case 'failed':
       return 'var(--danger)';
     case 'linked':
@@ -121,7 +122,7 @@ function statusColor(status: ImportJob['status']): string {
     case 'working':
       return 'var(--accent)';
     case 'queued':
-      return 'var(--fg-muted)';
+      return 'var(--muted)';
   }
 }
 
@@ -404,13 +405,11 @@ export default function ImportDialog({
     onClose();
   }, [queue, onClose]);
 
+  // One Escape closes only this dialog while it is the topmost surface; the
+  // shared stack leaves an import dialog open beneath a duplicate dialog.
+  useEscapeToClose(close);
+
   const handleDialogKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-      return;
-    }
     if (event.key !== 'Tab') return;
 
     const root = dialogRef.current;

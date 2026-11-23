@@ -350,6 +350,28 @@ export function projectFilingProblem(
   return `${jobName} imported, but it could not be added to ${projectName} (${errorCode}). Add it to the project from the library.`;
 }
 
+/**
+ * The project an import should file into. `'none'` is the form's explicit "No
+ * project"; a blank value is the initial state and falls back to the active
+ * project, which is also the form's default. The value is trimmed and is never
+ * turned into an id that was not supplied.
+ */
+export function filingTargetId(activeProjectId: string | null, chosen: string): string | null {
+  const value = chosen.trim();
+  if (value === 'none') return null;
+  if (value.length > 0) return value;
+
+  const active = activeProjectId?.trim() ?? '';
+  return active.length > 0 && active !== 'none' ? active : null;
+}
+
+/** The page notice after an import, naming the project when one received it. */
+export function importFiledNotice(title: string, projectName: string | null): string {
+  return projectName === null
+    ? `Imported “${title}”.`
+    : `Imported “${title}” into “${projectName}”.`;
+}
+
 /** True when a successful job carries the scanned-PDF warning chip. */
 export function isWarned(job: ImportJob): boolean {
   return job.warning !== undefined;

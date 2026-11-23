@@ -5,21 +5,31 @@
  * library's "Find duplicates" scan. The user can open the existing paper, merge
  * one row into another with an explicit keep choice, or link a second PDF to
  * the paper that already carries the DOI. Every action has idle, working, and
- * failed-with-Retry states; focus moves into the dialog and Esc closes it.
+ * failed-with-Retry states; focus moves into the dialog, Tab stays inside it,
+ * Esc closes it, and focus returns to the control that opened it.
  */
 
-import { useEffect, useId, useRef, useState } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import type { Source } from '../../lib/db/types';
 import { errorLike, errorMessage } from '../../lib/errors';
 import type { DuplicateEntry } from './mergeModel';
 import { isTauriRuntime } from '../../services/ipc';
 import { linkSourceFile, mergeDuplicate } from '../../services/merge';
+import { addProjectSource } from '../../services/projects';
+import { useEscapeToClose } from './modalStack';
+import { refreshProjects } from '../projects/projectStore';
 
 type Phase =
   | { status: 'idle' }
   | { status: 'working' }
   | { status: 'done'; message: string }
-  | { status: 'failed'; code: string; message: string; action: 'merge' | 'link' };
+  | { status: 'failed'; code: string; message: string; action: 'merge' | 'link' | 'project' };
 
 export interface DuplicateDialogProps {
   entry: DuplicateEntry;
@@ -30,6 +40,14 @@ export interface DuplicateDialogProps {
   /** Called after each successful merge, so the library can hide the loser. */
   onMerged: (keepId: string, absorbId: string) => void;
   onLinked?: (sourceId: string) => void;
+  /**
+   * The project an import was aimed at. When set, a same-hash or same-DOI
+   * duplicate can join it in one step instead of being only opened or linked.
+   * The scan path passes nothing, so it shows no project action.
+   */
+  project?: { id: string; name: string } | null;
+  /** Called after the existing paper joined the project, so the list reloads. */
+  onAdded?: () => void;
 }
 
 function describeFailure(caught: unknown): { code: string; message: string } {
@@ -69,6 +87,8 @@ export function DuplicateDialog({
   onOpen,
   onMerged,
   onLinked,
+  project = null,
+  onAdded,
 }: DuplicateDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const baseId = useId();
@@ -81,22 +101,45 @@ export function DuplicateDialog({
   const [mergedIds, setMergedIds] = useState<string[]>([]);
   const [path, setPath] = useState(entry.kind === 'same-doi' ? (entry.path ?? '') : '');
 
+  // Focus moves in on open and returns to the trigger on close, like ExportDialog.
   useEffect(() => {
+    const previous = document.activeElement;
     dialogRef.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
+  const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Tab') return;
+
+    const root = dialogRef.current;
+    if (root === null) return;
+
+    const focusable = Array.from(
+      root.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((element) => element.offsetParent !== null || element === document.activeElement);
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (first === undefined || last === undefined) return;
+
+    if (event.shiftKey && document.activeElement === first) {
       event.preventDefault();
-      onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  // Escape closes only the topmost dialog; the import dialog beneath an open
+  // duplicate dialog keeps its position in the stack and regains focus.
+  useEscapeToClose(onClose);
 
   const working = phase.status === 'working';
-
   const titleFor = (sourceId: string): string =>
     sources.find((source) => source.id === sourceId)?.title ?? sourceId;
 
@@ -149,9 +192,28 @@ export function DuplicateDialog({
     }
   };
 
+  const runProject = async (): Promise<void> => {
+    if (project === null) return;
+    if (entry.kind !== 'same-doi' && entry.kind !== 'same-hash') return;
+
+    setPhase({ status: 'working' });
+    try {
+      const membership = await addProjectSource(project.id, entry.sourceId);
+      await refreshProjects();
+      onAdded?.();
+      setPhase({
+        status: 'done',
+        message: membership.added ? `Added to ${project.name}.` : `Already in ${project.name}.`,
+      });
+    } catch (caught) {
+      setPhase({ status: 'failed', ...describeFailure(caught), action: 'project' });
+    }
+  };
+
   const retry = (): void => {
     if (phase.status !== 'failed') return;
     if (phase.action === 'link') void runLink();
+    else if (phase.action === 'project') void runProject();
     else void runMerge();
   };
 
@@ -172,6 +234,7 @@ export function DuplicateDialog({
         aria-labelledby={titleId}
         aria-describedby={bodyId}
         tabIndex={-1}
+        onKeyDown={handleDialogKeyDown}
       >
         <div className="page__head" style={{ gap: 12, alignItems: 'flex-start' }}>
           <div>
@@ -265,8 +328,7 @@ export function DuplicateDialog({
             </div>
             <p className="field__hint" style={{ marginTop: 6 }}>
               The other {groupIds.length - 1} {groupIds.length === 2 ? 'row is' : 'rows are'} merged
-              into the keeper; annotations, anchors, board nodes, notes, and collection membership
-              move with it.
+              into the keeper; annotations, anchors, board nodes and notes move with it.
             </p>
           </fieldset>
         ) : null}
@@ -291,12 +353,23 @@ export function DuplicateDialog({
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
           <button
             type="button"
-            className={entry.kind === 'same-hash' ? 'btn btn--primary' : 'btn'}
+            className={entry.kind === 'same-hash' && project === null ? 'btn btn--primary' : 'btn'}
             onClick={() => onOpen(entry.kind === 'group' ? keepId : entry.sourceId)}
             disabled={working}
           >
             Open
           </button>
+          {project !== null && (entry.kind === 'same-doi' || entry.kind === 'same-hash') ? (
+            <button
+              type="button"
+              className={entry.kind === 'same-hash' ? 'btn btn--primary' : 'btn'}
+              onClick={() => void runProject()}
+              disabled={working}
+              aria-label={`Add ${titleFor(entry.sourceId)} to ${project.name}`}
+            >
+              Add to {project.name}
+            </button>
+          ) : null}
           {entry.kind === 'same-doi' ? (
             <button
               type="button"

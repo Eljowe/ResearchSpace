@@ -3,7 +3,9 @@ import {
   canRetry,
   displayName,
   failureLabel,
+  filingTargetId,
   hasPending,
+  importFiledNotice,
   isUrl,
   isWarned,
   nextJob,
@@ -344,6 +346,30 @@ describe('queue helpers', () => {
     expect(projectFilingProblem('attention.pdf', 'Thesis', 'E_VALIDATION')).toBe(
       'attention.pdf imported, but it could not be added to Thesis (E_VALIDATION). Add it to the project from the library.',
     );
+  });
+
+  it.each([
+    ['an explicit No project', 'proj-a', 'none', null],
+    ['No project with no active project', null, 'none', null],
+    ['the active project when the choice is blank', 'proj-a', '', 'proj-a'],
+    ['no project when both are blank', null, '', null],
+    ['a padded project id', 'proj-a', '  proj-b  ', 'proj-b'],
+    ['a chosen id with no active project', null, 'proj-b', 'proj-b'],
+    ['no project from a blank active id', '   ', 'none', null],
+  ])('resolves %s', (_label, activeProjectId, chosen, expected) => {
+    expect(filingTargetId(activeProjectId, chosen)).toBe(expected);
+  });
+
+  it.each([
+    [
+      'a named project',
+      'Attention Is All You Need',
+      'Thesis',
+      'Imported “Attention Is All You Need” into “Thesis”.',
+    ],
+    ['no project', 'Attention Is All You Need', null, 'Imported “Attention Is All You Need”.'],
+  ])('writes the import notice for %s', (_label, title, projectName, expected) => {
+    expect(importFiledNotice(title, projectName)).toBe(expected);
   });
 
   it('recognises only https URLs as URL jobs', () => {

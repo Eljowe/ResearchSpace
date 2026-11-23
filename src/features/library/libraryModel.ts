@@ -31,6 +31,10 @@ export interface LibraryRow {
   authors: string;
   year: number | null;
   container: string | null;
+  /** Stored `abstract`, for the board card's summary; never searched. */
+  abstract: string | null;
+  /** Stored `url`, for the board card's origin line; never searched. */
+  url: string | null;
   readingStatus: ReadingStatus;
   citeKey: string;
   tags: string[];
@@ -69,6 +73,8 @@ export function rowFromSource(
     authors: source.authors.join('; '),
     year: source.year,
     container: container.length > 0 ? container : null,
+    abstract: source.abstract ?? null,
+    url: source.url ?? null,
     readingStatus,
     citeKey: source.id,
     tags: [...tags],
@@ -93,22 +99,18 @@ export interface LibraryRowFilter {
   readingStatus?: ReadingStatus | null;
   /** Case-insensitive exact tag; null or blank means "any tag". */
   tag?: string | null;
-  /** Collection membership; null means "every paper". */
-  memberIds?: ReadonlySet<string> | null;
 }
 
-/** Filters by status, membership, and tag; the three compose with AND. */
+/** Filters by status and tag; the two compose with AND. */
 export function filterLibraryRows(
   rows: readonly LibraryRow[],
   filter: LibraryRowFilter = {},
 ): LibraryRow[] {
   const status = filter.readingStatus ?? null;
   const tag = (filter.tag ?? '').trim().toLowerCase();
-  const memberIds = filter.memberIds ?? null;
 
   return rows.filter((row) => {
     if (status !== null && row.readingStatus !== status) return false;
-    if (memberIds !== null && !memberIds.has(row.id)) return false;
     if (tag.length > 0 && !row.tags.some((candidate) => candidate.trim().toLowerCase() === tag)) {
       return false;
     }
@@ -211,6 +213,16 @@ export function visibleRowRange(input: RowWindowInput): RowWindow {
     offset: start * rowHeight,
     totalHeight: total * rowHeight,
   };
+}
+
+/**
+ * Placeholder rows that fill the table while the first desktop page loads, so
+ * the skeleton ends where the real rows begin. Bounded both ways: a huge window
+ * never draws more than 12 empty rows and a tiny one still shows 3.
+ */
+export function skeletonRowCount(viewportHeight: number): number {
+  const height = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 600;
+  return Math.min(12, Math.max(3, Math.ceil(height / LIBRARY_ROW_HEIGHT)));
 }
 
 /** Next selection index for `j`/`k`; -1 when the list is empty. */

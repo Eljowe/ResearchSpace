@@ -30,7 +30,7 @@ test('the main window keeps the splash until the route has painted', async ({ pa
   const content = page.locator('.content');
   await expect(content).toBeVisible();
   await expect(content).not.toBeEmpty();
-  await expect(content.locator('.page .page__title')).toHaveText('Sources');
+  await expect(content.locator('.page .page__title')).toHaveText('Library');
 
   expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
 });

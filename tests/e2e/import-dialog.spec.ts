@@ -333,7 +333,7 @@ test('an import joins the selected project and appears in the scoped library', a
 
   await page.goto('/#/library');
   await createProject(page, 'Thesis');
-  await expect(page.getByText('This project has no papers yet')).toBeVisible();
+  await expect(page.getByText('No papers in “Thesis” yet.')).toBeVisible();
 
   await page.locator('.page__actions').getByRole('button', { name: 'Import', exact: true }).click();
   await expect(dialog(page)).toBeVisible();
@@ -369,7 +369,7 @@ test('rows queued for a project keep it when the picker changes before they fini
   await createProject(page, 'Thesis');
   await createProject(page, 'Grant');
   await chooseProject(page, 'Thesis');
-  await expect(page.getByText('This project has no papers yet')).toBeVisible();
+  await expect(page.getByText('No papers in “Thesis” yet.')).toBeVisible();
 
   await page.locator('.page__actions').getByRole('button', { name: 'Import', exact: true }).click();
   await expect(dialog(page)).toBeVisible();
