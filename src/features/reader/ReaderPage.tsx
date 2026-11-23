@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -148,6 +149,12 @@ import ReaderSelect from './ReaderSelect';
 import { autoReadingStatus, isReadingStatus, type ReadingStatus } from './readingStatus';
 import { ResizeHandle } from './ResizeHandle';
 import { SectionRail } from './SectionRail';
+import {
+  annotationsHeightRange,
+  clampAnnotationsHeight,
+  readRailSplit,
+  writeRailSplit,
+} from './railSplit';
 import { ReaderNotesPanel } from './ReaderNotesPanel';
 import { ShortcutSheet } from './ShortcutSheet';
 import { claimStep, shouldIgnoreShortcut } from './shortcuts';
@@ -1336,6 +1343,14 @@ function ReaderArticle() {
    */
   const [bodyWidth, setBodyWidth] = useState(() => window.innerWidth);
   const bodyRef = useRef<HTMLDivElement>(null);
+  /**
+   * The user's annotation height and the rail height it is clamped against.
+   * Only the stored height persists; a shrinking window reduces the effective
+   * height on render and leaves the stored choice for the window growing back.
+   */
+  const [railSplitHeight, setRailSplitHeight] = useState(readRailSplit);
+  const [railInnerHeight, setRailInnerHeight] = useState(0);
+  const railRef = useRef<HTMLElement>(null);
   const shellMode = shellModeFor(viewportWidth);
   /** `?` sheet; non-modal, so the panes behind it keep working. */
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -1362,6 +1377,22 @@ function ReaderArticle() {
       const entry = entries[0];
       setBodyWidth(entry === undefined ? window.innerWidth : entry.contentRect.width);
     });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // The rail's own height, so the split can clamp the annotation panel to the
+  // room the window leaves. A layout effect measures before the first paint, so
+  // a stored tall split does not overflow for one frame on reload; the observer
+  // then follows window resizes and the rail being shown or hidden.
+  useLayoutEffect(() => {
+    const element = railRef.current;
+    if (element === null) return undefined;
+
+    const measure = (): void => setRailInnerHeight(element.clientHeight);
+    measure();
+
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -2574,6 +2605,20 @@ function ReaderArticle() {
     });
   }, []);
 
+  /**
+   * The rail split's handles. Dragging and the keyboard update the transient
+   * height on every step, like the pane widths; only release and keyboard
+   * commits write storage.
+   */
+  const handleRailSplitChange = useCallback((value: number) => {
+    setRailSplitHeight(value);
+  }, []);
+
+  const handleRailSplitCommit = useCallback((value: number) => {
+    setRailSplitHeight(value);
+    writeRailSplit(value);
+  }, []);
+
   /* -------------------------------------------------------------- keyboard */
 
   useEffect(() => {
@@ -2777,6 +2822,14 @@ function ReaderArticle() {
     '--reader-doc-min': `${documentMinWidth(shellMode)}px`,
   } as CSSProperties;
 
+  /*
+   * The rail split. The stored height is the user's choice; the clamped height
+   * is what this rail can afford, recomputed on every render so a shrinking
+   * window never pushes the section list under its floor.
+   */
+  const annotationsRange = annotationsHeightRange(railInnerHeight);
+  const annotationsHeight = clampAnnotationsHeight(railSplitHeight, railInnerHeight);
+
   const annotationInspector = (
     <AnnotationInspector
       annotations={annotations}
@@ -2786,6 +2839,7 @@ function ReaderArticle() {
       loading={annotationsLoading}
       error={annotationError}
       variant={annotationsFlyoutOpen ? 'flyout' : 'inline'}
+      inlineHeight={annotationsHeight}
       onFilterColor={setAnnotationFilter}
       onSelect={handleAnnotationSelect}
       onUpdate={handleUpdateAnnotation}
@@ -2887,6 +2941,18 @@ function ReaderArticle() {
           annotationCount={annotations.length}
           annotationCounts={annotationCounts}
           annotationPanel={shellMode === 'full' ? annotationInspector : undefined}
+          annotationSplit={
+            shellMode === 'full'
+              ? {
+                  height: annotationsHeight,
+                  min: annotationsRange.min,
+                  max: annotationsRange.max,
+                  onChange: handleRailSplitChange,
+                  onCommit: handleRailSplitCommit,
+                }
+              : undefined
+          }
+          railRef={railRef}
           glyph={shellMode !== 'full'}
           collapsed={paneState.railCollapsed}
           readingStatus={readingStatus}

@@ -137,6 +137,7 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 ### 5.1 Rail
 
 - The rail resizes between 180 and 420 px (220 px by default) with a drag handle, and its head carries a collapse toggle that persists across reloads; below 1100 px it shows as a 48 px glyph strip.
+- The section list and the annotation inspector share the rail through a horizontal drag handle; the split is remembered under `researchSpace.reader.railSplit.v1`, moves in 16 px Arrow Up/Down steps, and clamps so neither pane falls under its floor when the window shrinks.
 - Sections tree from detection, indented by level; current section highlighted from scroll position.
 - Toggle between Sections and Annotations; annotations listed by page with colour dot and first words.
 - Clicking a section scrolls the PDF to its start; clicking an annotation jumps to its rects.

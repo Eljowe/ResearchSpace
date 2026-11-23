@@ -10,6 +10,7 @@ import {
   filterByColor,
   isOrphanedAnnotation,
 } from './annotationModel';
+import { ANNOTATIONS_FLOOR_HEIGHT } from './railSplit';
 
 export interface AnnotationInspectorProps {
   annotations: readonly AnnotationRecord[];
@@ -21,6 +22,12 @@ export interface AnnotationInspectorProps {
   error?: ReaderErrorView | null;
   /** Inline in the rail, or the glyph-mode flyout that fills its own frame. */
   variant?: 'inline' | 'flyout';
+  /**
+   * Height of the inline inspector in px, owned by the rail split. Ignored for
+   * the flyout, which fills its own frame. The panel is its own scroll area, so
+   * a short split keeps the list reachable without growing the rail.
+   */
+  inlineHeight?: number;
   onFilterColor: (color: AnnotationColor | 'all') => void;
   onSelect: (annotation: AnnotationRecord) => void;
   onUpdate: (id: string, patch: { color?: AnnotationColor; body?: string }) => void;
@@ -47,6 +54,7 @@ export function AnnotationInspector({
   loading = false,
   error = null,
   variant = 'inline',
+  inlineHeight,
   onFilterColor,
   onSelect,
   onUpdate,
@@ -88,9 +96,15 @@ export function AnnotationInspector({
       style={{
         borderTop: '1px solid var(--line)',
         display: 'grid',
+        // Rows keep their content height in a tall panel; stretching them would
+        // spread the filters and rows over hundreds of empty pixels.
+        alignContent: 'start',
         gap: 8,
         padding: '8px 10px 10px',
-        maxHeight: variant === 'flyout' ? undefined : 340,
+        // The rail split owns the inline height; the flyout fills its frame.
+        height: variant === 'flyout' ? undefined : inlineHeight,
+        flex: variant === 'flyout' ? undefined : '0 0 auto',
+        minHeight: variant === 'flyout' ? undefined : ANNOTATIONS_FLOOR_HEIGHT,
         overflowY: 'auto',
       }}
     >

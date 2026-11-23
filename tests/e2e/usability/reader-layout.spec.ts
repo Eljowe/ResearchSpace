@@ -27,6 +27,7 @@ const SHOT_DIR = '.hallmark/reader';
 /** The two localStorage keys the persistence tests deliberately change. */
 const PANE_STORAGE_KEY = 'researchSpace.reader.panes.v1';
 const NOTES_OPEN_KEY = 'researchSpace.reader.notesOpen';
+const RAIL_SPLIT_KEY = 'researchSpace.reader.railSplit.v1';
 
 /**
  * Widths the document must keep, by shell mode:
@@ -219,13 +220,227 @@ async function expectTogglesWork(page: Page, where: string): Promise<void> {
 
 async function clearReaderStorage(page: Page): Promise<void> {
   await page.evaluate(
-    ([panes, notes]) => {
+    ([panes, notes, split]) => {
       window.localStorage.removeItem(panes);
       window.localStorage.removeItem(notes);
+      window.localStorage.removeItem(split);
     },
-    [PANE_STORAGE_KEY, NOTES_OPEN_KEY] as const,
+    [PANE_STORAGE_KEY, NOTES_OPEN_KEY, RAIL_SPLIT_KEY] as const,
   );
 }
+
+/* ------------------------------------------------------ rail split (M6-14) */
+
+interface RailSplitMetrics {
+  rail: number;
+  sections: number;
+  annotations: number;
+  footerBottom: number;
+  railBottom: number;
+  sectionsOverflow: string;
+  annotationsOverflow: string;
+}
+
+/** The section list, the annotation panel and the footer, in one round trip. */
+async function readRailSplitMetrics(page: Page): Promise<RailSplitMetrics> {
+  return page.evaluate(() => {
+    const rail = document.querySelector<HTMLElement>('#reader-rail');
+    const sections = document.querySelector<HTMLElement>('#reader-rail .reader-rail__scroll');
+    const annotations = document.querySelector<HTMLElement>('#reader-rail .annotation-inspector');
+    const footer = document.querySelector<HTMLElement>('#reader-rail .reader-rail__footer');
+    if (rail === null || sections === null || annotations === null || footer === null) {
+      throw new Error('the rail split is not rendered');
+    }
+
+    const railBox = rail.getBoundingClientRect();
+    const footerBox = footer.getBoundingClientRect();
+    return {
+      rail: railBox.height,
+      sections: sections.getBoundingClientRect().height,
+      annotations: annotations.getBoundingClientRect().height,
+      footerBottom: footerBox.bottom,
+      railBottom: railBox.bottom,
+      sectionsOverflow: getComputedStyle(sections).overflowY,
+      annotationsOverflow: getComputedStyle(annotations).overflowY,
+    };
+  });
+}
+
+/** Drag the horizontal split handle by `deltaY` px with the mouse. */
+async function dragAnnotations(page: Page, deltaY: number): Promise<void> {
+  const handle = page.getByRole('separator', { name: 'Resize annotations' });
+  const box = await handle.boundingBox();
+  expect(box, 'the annotations split handle has no box').not.toBeNull();
+  if (box === null) return;
+
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + deltaY, { steps: 5 });
+  await page.mouse.up();
+  await settleLayout(page);
+}
+
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 1100, height: 700 },
+] as const) {
+  test(`the rail split drags, steps and persists at ${viewport.width}x${viewport.height}`, async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await openReader(page, viewport.width, viewport.height);
+
+    const handle = page.getByRole('separator', { name: 'Resize annotations' });
+    await expect(handle).toBeVisible();
+    await expect(handle).toHaveAttribute('aria-orientation', 'horizontal');
+    await expect(handle).toHaveAttribute('aria-valuenow', /\d+/);
+
+    const before = await readRailSplitMetrics(page);
+    expect(
+      before.annotations,
+      'the annotation panel starts under its floor',
+    ).toBeGreaterThanOrEqual(160);
+
+    // 24 px keeps the drag and the following 16 px keyboard step inside the
+    // split's maximum at 1100x700 (where the rail is about 598 px tall).
+    await dragAnnotations(page, 24);
+    const dragged = await readRailSplitMetrics(page);
+    expect(
+      Math.abs(dragged.annotations - before.annotations - 24),
+      `the drag moved the annotation panel ${dragged.annotations - before.annotations} px`,
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs(before.sections - dragged.sections - 24),
+      'the drag did not trade height with the section list',
+    ).toBeLessThanOrEqual(2);
+
+    await handle.focus();
+    const beforeKey = await readRailSplitMetrics(page);
+    await page.keyboard.press('ArrowDown');
+    await settleLayout(page);
+    const down = await readRailSplitMetrics(page);
+    expect(
+      Math.abs(down.annotations - beforeKey.annotations - 16),
+      `ArrowDown moved the annotation panel ${down.annotations - beforeKey.annotations} px`,
+    ).toBeLessThanOrEqual(1);
+
+    await page.keyboard.press('ArrowUp');
+    await settleLayout(page);
+    const up = await readRailSplitMetrics(page);
+    expect(
+      Math.abs(up.annotations - beforeKey.annotations),
+      'ArrowUp did not undo the 16 px step',
+    ).toBeLessThanOrEqual(1);
+
+    // The commit (keyboard or release) is what storage holds, not every pixel.
+    const stored = await page.evaluate((key) => window.localStorage.getItem(key), RAIL_SPLIT_KEY);
+    expect(JSON.parse(stored ?? 'null')).toEqual({ annotations: Math.round(up.annotations) });
+
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-app-ready', 'true');
+    await expect(page.locator('.reader-doc .doc__title')).toBeVisible();
+    await expect(page.getByRole('separator', { name: 'Resize annotations' })).toBeVisible();
+    await settleLayout(page);
+
+    const reloaded = await readRailSplitMetrics(page);
+    expect(
+      Math.abs(reloaded.annotations - up.annotations),
+      `the split changed across the reload (${up.annotations} -> ${reloaded.annotations})`,
+    ).toBeLessThanOrEqual(2);
+
+    await clearReaderStorage(page);
+    expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);
+  });
+}
+
+test('the rail split keeps both floors and the footer when the window shrinks', async ({
+  page,
+}) => {
+  const errors = trackErrors(page);
+  await openReader(page, 1440, 900);
+
+  const handle = page.getByRole('separator', { name: 'Resize annotations' });
+  await handle.focus();
+  await page.keyboard.press('End');
+  await settleLayout(page);
+  const tall = await readRailSplitMetrics(page);
+  expect(tall.annotations, 'End did not grow the annotation panel').toBeGreaterThan(280);
+
+  await page.setViewportSize({ width: 1440, height: 600 });
+  await settleLayout(page);
+  const shorter = await readRailSplitMetrics(page);
+  expect(shorter.annotations, 'the annotation panel fell under its floor').toBeGreaterThanOrEqual(
+    160,
+  );
+  expect(shorter.sections, 'the section list fell under its floor').toBeGreaterThanOrEqual(140);
+  expect(shorter.footerBottom, 'the rail footer was pushed below the rail').toBeLessThanOrEqual(
+    shorter.railBottom + 1,
+  );
+
+  // The tightest supported full-mode window: 640x480 is the minimum, and a
+  // 1100x480 reader is full mode. Both floors still hold and the footer stays.
+  await page.setViewportSize({ width: 1100, height: 480 });
+  await settleLayout(page);
+  const tight = await readRailSplitMetrics(page);
+  expect(tight.annotations).toBeGreaterThanOrEqual(96);
+  expect(
+    tight.sections,
+    'the section list fell under its floor at 1100x480',
+  ).toBeGreaterThanOrEqual(140);
+  expect(tight.footerBottom, 'the rail footer was clipped at 1100x480').toBeLessThanOrEqual(
+    tight.railBottom + 1,
+  );
+  expect(tight.sectionsOverflow, 'the section list does not keep its own scroll').toBe('auto');
+  expect(tight.annotationsOverflow, 'the annotation panel does not keep its own scroll').toBe(
+    'auto',
+  );
+
+  await clearReaderStorage(page);
+  expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('the rail split handle is absent when the rail is a glyph strip', async ({ page }) => {
+  const errors = trackErrors(page);
+
+  await openReader(page, 900, 700);
+  await expect(page.locator('html')).toHaveAttribute('data-shell', 'compact');
+  await expect(page.getByRole('separator', { name: 'Resize annotations' })).toHaveCount(0);
+
+  // The flyout the glyph rail uses fills its own frame, so it needs no split.
+  await annotationsToggle(page).click();
+  await expect(page.locator('#reader-annotations')).toBeVisible();
+  await expect(page.getByRole('separator', { name: 'Resize annotations' })).toHaveCount(0);
+
+  await clearReaderStorage(page);
+  expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('rail split screenshots at 1440x900', async ({ page }) => {
+  const errors = trackErrors(page);
+  await openReader(page, 1440, 900);
+
+  const handle = page.getByRole('separator', { name: 'Resize annotations' });
+  await handle.focus();
+  await page.keyboard.press('End');
+  await settleLayout(page);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  await page
+    .locator('#reader-rail')
+    .screenshot({ path: `${SHOT_DIR}/rail-split-tall.png`, animations: 'disabled' });
+
+  await page.keyboard.press('Home');
+  await settleLayout(page);
+  await page
+    .locator('#reader-rail')
+    .screenshot({ path: `${SHOT_DIR}/rail-split-short.png`, animations: 'disabled' });
+
+  await clearReaderStorage(page);
+  expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);
+});
 
 for (const { width, height, shell, docFloor } of VIEWPORTS) {
   test(`reader stays inside the window at ${width}x${height}`, async ({ page }) => {

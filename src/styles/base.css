@@ -2630,6 +2630,16 @@ button.topbar__status:hover {
   padding: 0 6px 12px;
 }
 
+/*
+ * When the annotation inspector shares the rail, the section list keeps a real
+ * floor of its own. The pure split model clamps the annotation height so this
+ * floor is normally met without the rule; it is the safety net for a footer
+ * that wraps more than expected.
+ */
+.reader-rail--split .reader-rail__scroll {
+  min-height: 140px;
+}
+
 .reader-rail__empty {
   padding: 10px 8px;
   color: var(--muted-2);
@@ -2752,6 +2762,26 @@ button.topbar__status:hover {
   height: 28px;
   margin-top: -14px;
   background: var(--line-strong);
+}
+
+/*
+ * A horizontal handle separates two stacked panes in the section rail. Its
+ * grip runs across the rail instead of down the pane edge; the vertical handle
+ * above is unchanged.
+ */
+.resize-handle[aria-orientation='horizontal'] {
+  flex: 0 0 5px;
+  width: auto;
+  height: 5px;
+  cursor: row-resize;
+}
+
+.resize-handle[aria-orientation='horizontal'] .resize-handle__grip {
+  top: 2px;
+  left: 50%;
+  width: 28px;
+  height: 1px;
+  margin: 0 0 0 -14px;
 }
 
 .reader-status {

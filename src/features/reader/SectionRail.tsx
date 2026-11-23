@@ -1,6 +1,17 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { ReadingStatus } from './readingStatus';
+import { ResizeHandle } from './ResizeHandle';
 import { sectionGlyph, sectionIndent, type RailSection } from './sectionRailModel';
+
+/** The inline annotation split: the current height and the room the rail offers. */
+export interface RailAnnotationSplit {
+  /** Applied height of the annotation inspector in px. */
+  height: number;
+  min: number;
+  max: number;
+  onChange: (height: number) => void;
+  onCommit: (height: number) => void;
+}
 
 export interface SectionRailProps {
   sections: readonly RailSection[];
@@ -11,6 +22,14 @@ export interface SectionRailProps {
   annotationCounts?: Readonly<Record<string, number>> | undefined;
   /** The annotation inspector, mounted below the section list in full mode. */
   annotationPanel?: ReactNode | undefined;
+  /**
+   * Present only when `annotationPanel` is the inline inspector: renders the
+   * horizontal handle between the section list and the panel. The glyph-mode
+   * flyout fills its own frame and gets no split.
+   */
+  annotationSplit?: RailAnnotationSplit | undefined;
+  /** The `aside` element, so the reader can measure the split's available room. */
+  railRef?: Ref<HTMLElement> | undefined;
   /** True below the `full` shell mode: the rail is a bare glyph strip. */
   glyph?: boolean;
   /** True when the toolbar's Sections toggle closed the rail. */
@@ -35,6 +54,8 @@ export function SectionRail({
   annotationCount,
   annotationCounts,
   annotationPanel,
+  annotationSplit,
+  railRef,
   glyph = false,
   collapsed = false,
   readingStatus,
@@ -42,12 +63,16 @@ export function SectionRail({
   onSelect,
   onOpenBacklinks,
 }: SectionRailProps) {
+  const split = annotationSplit !== undefined && annotationPanel != null ? annotationSplit : null;
+
   return (
     <aside
       id="reader-rail"
+      ref={railRef}
       className={[
         'reader-rail',
         glyph ? 'reader-rail--glyph' : '',
+        split === null ? '' : 'reader-rail--split',
         collapsed ? 'reader-rail--collapsed' : '',
       ]
         .filter((name) => name.length > 0)
@@ -109,6 +134,19 @@ export function SectionRail({
           </nav>
         )}
       </div>
+
+      {split === null ? null : (
+        <ResizeHandle
+          orientation="horizontal"
+          className="resize-handle--rail-split"
+          value={split.height}
+          min={split.min}
+          max={split.max}
+          label="Resize annotations"
+          onChange={split.onChange}
+          onCommit={split.onCommit}
+        />
+      )}
 
       {annotationPanel ?? null}
 
