@@ -46,7 +46,31 @@ interface WorkerScope {
   postMessage(message: ExtractResponse): void;
 }
 
-const scope = globalThis as unknown as WorkerScope;
+/**
+ * The members this worker drives. Checked once at module load rather than per
+ * message: a global without `postMessage` cannot answer any request, so failing
+ * here is the only way a missing scope becomes visible.
+ */
+function isWorkerScope(value: unknown): value is WorkerScope {
+  if (typeof value !== 'object' || value === null) return false;
+  const scope = value as { postMessage?: unknown; onmessage?: unknown };
+  return (
+    typeof scope.postMessage === 'function' &&
+    (scope.onmessage === null ||
+      scope.onmessage === undefined ||
+      typeof scope.onmessage === 'function')
+  );
+}
+
+function requireWorkerScope(): WorkerScope {
+  const candidate: unknown = globalThis;
+  if (!isWorkerScope(candidate)) {
+    throw new Error('pdf.worker.ts must load in a worker: globalThis has no postMessage');
+  }
+  return candidate;
+}
+
+const scope = requireWorkerScope();
 
 function failed(id: number, code: string, message: string): ExtractResponse {
   return { type: 'failed', id, error: { code, message } };

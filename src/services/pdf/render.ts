@@ -62,13 +62,29 @@ function loadPdfJsModule(): Promise<PdfJsModule> {
 }
 
 /**
+ * The one member `PdfJsHandle` promises. `extract.ts` declares the handle
+ * structurally so it does not depend on a build path, which means the module's
+ * own type cannot be used as proof; this guard is the runtime check.
+ */
+export function isPdfJsHandle(value: unknown): value is PdfJsHandle {
+  if (typeof value !== 'object' || value === null) return false;
+  return typeof (value as { getDocument?: unknown }).getDocument === 'function';
+}
+
+/**
  * The pdf.js handle in `extract.ts`'s structural shape. Exposed so the reader
  * can run extraction against the same loaded module instead of letting
  * `extractPaper` try its Node-only lazy import in the browser.
+ *
+ * The guard runs once per document open, never per page, so the cost is a
+ * single `typeof` in the load path.
  */
 export async function loadPdfJsHandle(): Promise<PdfJsHandle> {
-  const module = await loadPdfJsModule();
-  return module as unknown as PdfJsHandle;
+  const module: unknown = await loadPdfJsModule();
+  if (!isPdfJsHandle(module)) {
+    throw new PdfRenderError('E_PDF_LOAD', 'pdf.js module does not expose getDocument');
+  }
+  return module;
 }
 
 /** Open a document for rendering. The caller owns `destroy()`. */

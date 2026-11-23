@@ -166,3 +166,186 @@
 .reader-select__skeleton-meta {
   width: min(36%, 220px);
 }
+
+/* Scope row: the active project names and narrows the list. */
+.reader-select__scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-top: 24px;
+}
+
+.reader-select__scope-label {
+  margin: 0;
+}
+
+.reader-select__scope-select {
+  min-width: 220px;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line-field);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+}
+
+.reader-select__scope-select:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+/* Action row: importing a new paper, or filing one already in the library. */
+.reader-select__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.reader-select__scope-hint {
+  margin: 0;
+}
+
+.reader-select__notice {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--fg);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+/* Add-from-library panel. */
+.reader-select__panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+
+.reader-select__panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.reader-select__panel-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-display);
+  line-height: 1.25;
+}
+
+.reader-select__panel-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.reader-select__panel-search {
+  height: 36px;
+  font-size: 14px;
+}
+
+.reader-select__add-list {
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+
+.reader-select__add-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.reader-select__add-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.reader-select__add-title {
+  font-size: 15px;
+  font-weight: 550;
+  line-height: 1.3;
+}
+
+.reader-select__panel-empty {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 4px;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+
+.reader-select__panel-empty p {
+  margin: 0;
+  color: var(--fg);
+}
+
+.reader-select__panel-error {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  font-size: 13.5px;
+}
+
+.reader-select__panel-error p {
+  margin: 0;
+  color: var(--danger);
+}
+
+.reader-select__feedback {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .reader-select {
+    padding: 32px 18px 48px;
+  }
+
+  .reader-select__scope-select {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+
+  .reader-select__add-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .reader-select__add-row .btn {
+    justify-self: start;
+  }
+}

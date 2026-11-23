@@ -130,21 +130,37 @@ export function providerLabelForModel(model: string): string {
 }
 
 /**
+ * Every provider that offers a model id, in `PROVIDERS` order and without
+ * duplicates. A model id can be served by more than one provider (OpenAI and
+ * OpenCode Go list the same ids) while a stored brief row records only the
+ * model, so callers need the whole set to break that tie with their own
+ * configuration.
+ */
+export function providersForModel(model: string): ProviderId[] {
+  const token = model.trim().toLowerCase();
+  if (token.length === 0) return [];
+
+  const matches: ProviderId[] = [];
+  for (const candidate of PROVIDERS) {
+    if (
+      candidate.id.toLowerCase() === token ||
+      candidate.defaultModel.toLowerCase() === token ||
+      candidate.models.some((entry) => entry.toLowerCase() === token)
+    ) {
+      matches.push(candidate.id);
+    }
+  }
+  return matches;
+}
+
+/**
  * The provider a model id belongs to, matched the same way as
  * `providerLabelForModel`: by provider id, provider default or a listed model.
- * Custom models outside the registry have no provider and return null.
+ * Custom models outside the registry have no provider and return null. The
+ * first registry match wins; use `providersForModel` when the id is ambiguous.
  */
 export function providerIdForModel(model: string): ProviderId | null {
-  const token = model.trim();
-  if (token.length === 0) return null;
-
-  const metadata = PROVIDERS.find(
-    (candidate) =>
-      candidate.id === token ||
-      candidate.defaultModel === token ||
-      candidate.models.includes(token),
-  );
-  return metadata?.id ?? null;
+  return providersForModel(model)[0] ?? null;
 }
 
 /** The configured model, or the provider default when the setting is empty. */

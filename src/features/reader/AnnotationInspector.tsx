@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AnnotationColor, AnnotationRecord } from '../../services/contracts';
+import { ReaderErrorNote } from './ReaderErrorNote';
+import type { ReaderErrorView } from './readerError';
 import {
   ANNOTATION_COLORS,
   annotationColorSpec,
@@ -16,7 +18,7 @@ export interface AnnotationInspectorProps {
   selectedId: string | null;
   filterColor: AnnotationColor | 'all';
   loading?: boolean;
-  error?: string | null;
+  error?: ReaderErrorView | null;
   onFilterColor: (color: AnnotationColor | 'all') => void;
   onSelect: (annotation: AnnotationRecord) => void;
   onUpdate: (id: string, patch: { color?: AnnotationColor; body?: string }) => void;
@@ -157,11 +159,7 @@ export function AnnotationInspector({
         })}
       </div>
 
-      {error !== null ? (
-        <p className="field__hint" role="alert" style={{ color: 'var(--danger)', margin: 0 }}>
-          {error}
-        </p>
-      ) : null}
+      {error !== null ? <ReaderErrorNote error={error} /> : null}
 
       {loading ? (
         <p className="field__hint" role="status" style={{ margin: 0 }}>

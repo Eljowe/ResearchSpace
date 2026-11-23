@@ -31,8 +31,8 @@ import {
   effectiveModelLabel,
   formatTokenUsage,
   needsAck,
-  providerIdForModel,
   providerLabelForId,
+  providersForModel,
   readAck,
   writeAck,
   type PrivacyAck,
@@ -278,13 +278,21 @@ export function BriefPane({
    * The record's provider, derived from its model id, and the list-price
    * estimate over every attempt's usage. Derived here, never persisted: the
    * stored record keeps its own shape and `cost_usd` stays reserved.
+   *
+   * More than one provider can serve a model id (OpenAI and OpenCode Go share
+   * ids) and a stored row keeps only the model, so the tie-break prefers the
+   * configured provider when it serves that id and otherwise takes the first
+   * registry match.
    */
-  const recordProvider = record === null ? null : providerIdForModel(record.model);
+  const recordProviders = record === null ? [] : providersForModel(record.model);
+  const recordProviderId = recordProviders.includes(provider.id)
+    ? provider.id
+    : (recordProviders[0] ?? null);
   const cost =
     record === null
       ? null
       : estimateBriefCost({
-          provider: recordProvider,
+          provider: recordProviderId,
           model: record.model,
           usage: record.usage,
         });

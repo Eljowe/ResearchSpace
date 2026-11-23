@@ -109,6 +109,42 @@ function FindBar({ find }: { find: PdfFindBarProps }): ReactNode {
 }
 
 /**
+ * The local PDF picker: one label wraps the file input, so the visible control
+ * is the single focus stop and its ring is painted by `:focus-within`. The
+ * toolbar and the reader's failure state share it, so a re-import never grows a
+ * second mechanism.
+ */
+export function PdfOpenFileButton({
+  onOpenFile,
+  label = 'Open PDF',
+}: {
+  onOpenFile: (file: File) => void;
+  label?: string;
+}): ReactNode {
+  const fileInputId = useId();
+
+  const handleFile = (event: ChangeEvent<HTMLInputElement>): void => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file !== undefined) onOpenFile(file);
+  };
+
+  return (
+    <label className="btn btn--ghost btn--sm pdf-toolbar__open" htmlFor={fileInputId}>
+      <UploadIcon size={13} />
+      {label}
+      <input
+        id={fileInputId}
+        className="pdf-toolbar__file"
+        type="file"
+        accept="application/pdf,.pdf"
+        onChange={handleFile}
+      />
+    </label>
+  );
+}
+
+/**
  * Document toolbar: page indicator, 50-400% zoom, fit width/page, in-document
  * find and the local PDF picker. The extraction status line sits at the end and
  * is a live region.
@@ -126,15 +162,8 @@ export function PdfToolbar({
   onZoomIn,
   onZoomOut,
 }: PdfToolbarProps) {
-  const fileInputId = useId();
   const zoomPercent = Math.round(scale * 100);
   const pageLabel = pageCount > 0 ? `${page} / ${pageCount}` : '— / —';
-
-  const handleFile = (event: ChangeEvent<HTMLInputElement>): void => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (file !== undefined && onOpenFile !== undefined) onOpenFile(file);
-  };
 
   return (
     <div className="pdf-toolbar" role="toolbar" aria-label="Document">
@@ -214,19 +243,7 @@ export function PdfToolbar({
         </span>
       ) : null}
 
-      {onOpenFile !== undefined ? (
-        <label className="btn btn--ghost btn--sm pdf-toolbar__open" htmlFor={fileInputId}>
-          <UploadIcon size={13} />
-          Open PDF
-          <input
-            id={fileInputId}
-            className="pdf-toolbar__file"
-            type="file"
-            accept="application/pdf,.pdf"
-            onChange={handleFile}
-          />
-        </label>
-      ) : null}
+      {onOpenFile !== undefined ? <PdfOpenFileButton onOpenFile={onOpenFile} /> : null}
     </div>
   );
 }

@@ -70,7 +70,7 @@ test('a seeded paper opens with its notes, and the margin toggles', async ({ pag
         "Stored PDFs open only in the desktop app. This browser preview cannot show the paper's file.",
       ),
   ).toBeVisible();
-  await expect(page.locator('.reader-doc .reader-pane-state__code')).toHaveText('E_NOT_FOUND');
+  await expect(page.locator('.reader-doc .reader-error__code')).toHaveText('E_NOT_FOUND');
   await expect(page.locator('.reader-doc .doc__title')).toHaveCount(0);
   await expect(page.getByText('This paper is not in the library.')).toHaveCount(0);
 

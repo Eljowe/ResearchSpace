@@ -1,0 +1,28 @@
+/*
+ * Coverage disclosure. Base styles own the badge itself; this file adds the
+ * button reset and the neutral breakdown panel shown when coverage is healthy.
+ * The warning panel keeps the amber `.coverage__warning` styles from base.css.
+ */
+
+.coverage__badge {
+  margin: 0;
+  appearance: none;
+}
+
+.coverage__panel {
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel-2);
+  color: var(--fg);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.coverage__panel .coverage__warning-list {
+  margin-top: 0;
+}
+
+.coverage__empty {
+  margin: 0;
+}

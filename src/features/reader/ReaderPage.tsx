@@ -10,6 +10,7 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { ArrowLeftIcon, CheckIcon, QuoteIcon } from '../../components/Icons';
+import { namedDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
 import { requestSearchFocus } from '../../app/searchFocus';
 import { sampleArticle, sampleArticleText } from '../../db/seed';
 import { buildDocIndex } from '../../lib/anchor/docIndex';
@@ -80,9 +81,11 @@ import {
   type PdfDocument,
 } from '../../services/pdf/render';
 import type { ExtractionResult } from '../../services/pdf/schema';
-import { PdfToolbar, type PdfFindBarProps } from './PdfToolbar';
+import { PdfOpenFileButton, PdfToolbar, type PdfFindBarProps } from './PdfToolbar';
 import { PdfViewer, type FindHighlight, type PdfViewerHandle } from './PdfViewer';
 import type { TextSelectionSnapshot } from './PageCanvas';
+import { ReaderErrorNote } from './ReaderErrorNote';
+import { readerErrorView, readerNotice, type ReaderErrorView } from './readerError';
 import {
   BriefPane,
   type BriefPaneState,
@@ -301,6 +304,8 @@ function ReaderArticle() {
   const [pdfPage, setPdfPage] = useState(1);
   const viewerRef = useRef<PdfViewerHandle>(null);
   const stubScrollRef = useRef<HTMLDivElement>(null);
+  /** The brief column, so a failed document can hand focus back to it. */
+  const briefPaneRef = useRef<HTMLElement>(null);
 
   /* --------------------------------------------------- note refs and backlinks */
 
@@ -440,6 +445,23 @@ function ReaderArticle() {
     lookup: sourceLookup,
     pdfStatus: pdfState.status,
   });
+
+  /**
+   * The window names the open paper once the library answers. The overview can
+   * trail one route behind, so only a matching id counts, and a locally picked
+   * file is named by its own file rather than the paper still in the URL. Until
+   * one of those is known the route's "Reader" label stands.
+   */
+  const paperTitle =
+    sourceOverview !== null && sourceOverview.id === effectiveSourceId
+      ? sourceOverview.title
+      : null;
+  const pdfFileName = pdfState.status === 'ready' ? pdfState.fileName : null;
+  const documentTitle = useMemo(
+    () => namedDocumentTitle(detached ? [pdfFileName] : [paperTitle, pdfFileName], 'Reader'),
+    [detached, paperTitle, pdfFileName],
+  );
+  useDocumentTitle(documentTitle);
 
   /* ------------------------------------------------------------ find */
 
@@ -583,16 +605,16 @@ function ReaderArticle() {
 
   const [annotations, setAnnotations] = useState<AnnotationRecord[]>([]);
   const [annotationsLoading, setAnnotationsLoading] = useState(false);
-  const [annotationError, setAnnotationError] = useState<string | null>(null);
+  const [annotationError, setAnnotationError] = useState<ReaderErrorView | null>(null);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const [annotationFilter, setAnnotationFilter] = useState<AnnotationColor | 'all'>('all');
   const [selection, setSelection] = useState<TextSelectionSnapshot | null>(null);
   const [selectionBusy, setSelectionBusy] = useState(false);
-  const [selectionError, setSelectionError] = useState<string | null>(null);
+  const [selectionError, setSelectionError] = useState<ReaderErrorView | null>(null);
   const [citeNotes, setCiteNotes] = useState<CiteNoteChoice[]>([]);
   const [citeLoading, setCiteLoading] = useState(false);
   const [citeSaving, setCiteSaving] = useState(false);
-  const [citeError, setCiteError] = useState<string | null>(null);
+  const [citeError, setCiteError] = useState<ReaderErrorView | null>(null);
   const [citeSaved, setCiteSaved] = useState<CiteSaved | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{
     annotation: AnnotationRecord;
@@ -619,7 +641,7 @@ function ReaderArticle() {
       .catch((error: unknown) => {
         if (cancelled) return;
         setAnnotations([]);
-        setAnnotationError(messageOf(error));
+        setAnnotationError(readerErrorView(error));
       })
       .finally(() => {
         if (!cancelled) setAnnotationsLoading(false);
@@ -770,7 +792,9 @@ function ReaderArticle() {
       if (detached) return;
       const docIndex = pdfState.status === 'ready' ? pdfState.docIndex : null;
       if (docIndex === null) {
-        setSelectionError('Anchoring a selection needs the extracted text layer for this PDF.');
+        setSelectionError(
+          readerNotice('Anchoring a selection needs the extracted text layer for this PDF.'),
+        );
         return;
       }
 
@@ -778,7 +802,7 @@ function ReaderArticle() {
         pageHint: selection.page,
       });
       if (!resolved.ok) {
-        setSelectionError(resolved.message);
+        setSelectionError(readerNotice(resolved.message));
         return;
       }
 
@@ -814,7 +838,7 @@ function ReaderArticle() {
             : `Added a ${color} ${kind} on page ${record.page}.`,
         );
       } catch (error: unknown) {
-        setSelectionError(messageOf(error));
+        setSelectionError(readerErrorView(error));
       } finally {
         setSelectionBusy(false);
       }
@@ -859,7 +883,7 @@ function ReaderArticle() {
           })),
         );
       })
-      .catch((error: unknown) => setCiteError(messageOf(error)))
+      .catch((error: unknown) => setCiteError(readerErrorView(error)))
       .finally(() => setCiteLoading(false));
   }, [projectId]);
 
@@ -872,11 +896,13 @@ function ReaderArticle() {
     async (choice: { noteId: string | null; locator: string | null }) => {
       if (selection === null || citeSaving) return;
       if (citeBlockedReason !== null) {
-        setCiteError(citeBlockedReason);
+        setCiteError(readerNotice(citeBlockedReason));
         return;
       }
       if (sourceOverview === null) {
-        setCiteError('This paper is not in the library, so a passage cannot be cited yet.');
+        setCiteError(
+          readerNotice('This paper is not in the library, so a passage cannot be cited yet.'),
+        );
         return;
       }
 
@@ -887,7 +913,7 @@ function ReaderArticle() {
             ? STUB.index
             : null;
       if (docIndex === null) {
-        setCiteError('Citing a passage needs the extracted text layer for this PDF.');
+        setCiteError(readerNotice('Citing a passage needs the extracted text layer for this PDF.'));
         return;
       }
 
@@ -895,7 +921,7 @@ function ReaderArticle() {
         pageHint: selection.page,
       });
       if (!resolved.ok) {
-        setCiteError(resolved.message);
+        setCiteError(readerNotice(resolved.message));
         return;
       }
 
@@ -955,7 +981,7 @@ function ReaderArticle() {
             : `Cited the passage in ${noteTitle}.`,
         );
       } catch (error: unknown) {
-        setCiteError(messageOf(error));
+        setCiteError(readerErrorView(error));
       } finally {
         setCiteSaving(false);
       }
@@ -977,7 +1003,7 @@ function ReaderArticle() {
       try {
         await deleteAnnotation(pending.annotation.id);
       } catch (error: unknown) {
-        setAnnotationError(messageOf(error));
+        setAnnotationError(readerErrorView(error));
         setAnnotations((previous) =>
           previous.some((annotation) => annotation.id === pending.annotation.id)
             ? previous
@@ -1048,7 +1074,7 @@ function ReaderArticle() {
             previous.map((annotation) => (annotation.id === updated.id ? updated : annotation)),
           ),
         )
-        .catch((error: unknown) => setAnnotationError(messageOf(error)));
+        .catch((error: unknown) => setAnnotationError(readerErrorView(error)));
     },
     [],
   );
@@ -1296,6 +1322,29 @@ function ReaderArticle() {
     setBriefOpen(fitted.brief);
     setNotesOpen(fitted.notes);
   }, [briefOpen, notesOpen, viewportWidth]);
+
+  /**
+   * Reveal the brief pane and put focus on its heading. The document's failure
+   * state offers this so a load error is not a dead end; it adds no key binding,
+   * so Escape keeps its restore-jump meaning.
+   */
+  const handleBackToBrief = useCallback(() => {
+    lastAuxPaneOpened.current = 'brief';
+    const fitted = fitAuxiliaryPanes({ brief: true, notes: notesOpen }, viewportWidth, 'brief');
+    setBriefOpen(fitted.brief);
+    setNotesOpen(fitted.notes);
+
+    // One frame lets a pane that was display:none take its place before focus.
+    window.requestAnimationFrame(() => {
+      const pane = briefPaneRef.current;
+      if (pane === null) return;
+      pane.scrollIntoView({
+        block: 'nearest',
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      });
+      pane.querySelector<HTMLElement>('[data-brief-focus]')?.focus({ preventScroll: true });
+    });
+  }, [notesOpen, viewportWidth]);
 
   /** A `n` that had to open the margin first focuses the composer once mounted. */
   const pendingComposerFocus = useRef(false);
@@ -2513,7 +2562,12 @@ function ReaderArticle() {
           onCommit={handleRailCommit}
         />
 
-        <section id="reader-brief" className="brief reader-brief" aria-label="Brief">
+        <section
+          id="reader-brief"
+          className="brief reader-brief"
+          aria-label="Brief"
+          ref={briefPaneRef}
+        >
           {documentView === 'stub' ? (
             <>
               <div className="brief__head">
@@ -2742,7 +2796,9 @@ function ReaderArticle() {
             <>
               <div className="brief__head">
                 <div className="brief__head-row">
-                  <h2 className="pane-title">Brief</h2>
+                  <h2 className="pane-title" tabIndex={-1} data-brief-focus>
+                    Brief
+                  </h2>
                   <ReadingStatusChip status={readingStatus} onChange={handleManualStatus} />
                 </div>
                 <p className="tldr">
@@ -2963,12 +3019,23 @@ function ReaderArticle() {
                   </article>
                 </div>
               ) : pdfState.status === 'error' ? (
-                <div className="reader-pane-state reader-pane-state--error" role="alert">
-                  <p className="reader-pane-state__code mono">{pdfState.code}</p>
-                  <p>{pdfState.message}</p>
+                <div className="reader-pane-state">
+                  <ReaderErrorNote
+                    error={readerErrorView({ code: pdfState.code, message: pdfState.message })}
+                  />
                   <p className="field__hint">
-                    Use <strong>Open PDF</strong> to choose another file.
+                    Choose the file from disk again, or go back to the brief.
                   </p>
+                  <div className="form-row" style={{ marginTop: 8 }}>
+                    <PdfOpenFileButton onOpenFile={handleOpenFile} label="Choose PDF again" />
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      onClick={handleBackToBrief}
+                    >
+                      Back to brief
+                    </button>
+                  </div>
                 </div>
               ) : documentView === 'missing' ? (
                 <div className="reader-pane-state">

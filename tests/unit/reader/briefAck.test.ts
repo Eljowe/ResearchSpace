@@ -10,6 +10,7 @@ import {
   providerIdForModel,
   providerLabelForId,
   providerLabelForModel,
+  providersForModel,
   readAck,
   shortProviderLabel,
   topbarStatusLabel,
@@ -247,7 +248,7 @@ describe('provider labels', () => {
     { model: 'mock', expected: 'Mock (offline fixtures)' },
     { model: 'gpt-6-luna', expected: 'OpenCode Go (OpenAI-compatible)' },
     { model: 'claude-sonnet-4-6', expected: 'Anthropic' },
-    { model: 'gpt-5', expected: 'OpenAI' },
+    { model: 'gpt-5.6-luna', expected: 'OpenCode Go (OpenAI-compatible)' },
     { model: 'acme-private-model', expected: 'acme-private-model' },
     { model: '   ', expected: 'Unknown provider' },
   ];
@@ -268,7 +269,7 @@ describe('providerIdForModel', () => {
     { model: 'mock', expected: 'mock' },
     { model: 'gpt-6-luna', expected: 'opencode' },
     { model: 'claude-sonnet-4-6', expected: 'anthropic' },
-    { model: 'gpt-5', expected: 'openai' },
+    { model: 'gpt-5.4-nano', expected: 'opencode' },
     { model: 'gemini-2.5-flash', expected: 'google' },
     { model: 'qwen3:4b', expected: 'ollama' },
     { model: '   ', expected: null },
@@ -280,14 +281,44 @@ describe('providerIdForModel', () => {
   });
 
   it('trims the model id before matching', () => {
-    expect(providerIdForModel('  gpt-5  ')).toBe('openai');
+    expect(providerIdForModel('  gpt-5.4-nano  ')).toBe('opencode');
   });
 
-  it('matches the same rows as providerLabelForModel', () => {
+  it('covers each provider id and its default model', () => {
     for (const provider of PROVIDERS) {
       expect(providerIdForModel(provider.id)).toBe(provider.id);
-      expect(providerIdForModel(provider.defaultModel)).toBe(provider.id);
+      expect(providersForModel(provider.id)).toEqual([provider.id]);
+      expect(providersForModel(provider.defaultModel)).toContain(provider.id);
     }
+  });
+});
+
+describe('providersForModel', () => {
+  it('lists every provider that serves a shared model id in registry order', () => {
+    expect(providersForModel('gpt-6-luna')).toEqual(['opencode', 'openai']);
+  });
+
+  it('lists the single provider for an unambiguous id', () => {
+    expect(providersForModel('claude-haiku-4-5')).toEqual(['anthropic']);
+  });
+
+  const cases: { model: string; expected: ProviderId[] }[] = [
+    { model: 'mock', expected: ['mock'] },
+    { model: 'qwen3:4b', expected: ['ollama'] },
+    { model: '   ', expected: [] },
+    { model: 'house-model-2', expected: [] },
+  ];
+
+  it.each(cases)('returns $expected for "$model"', ({ model, expected }) => {
+    expect(providersForModel(model)).toEqual(expected);
+  });
+
+  it('trims and ignores the case of the model id', () => {
+    expect(providersForModel('  GPT-6-Luna  ')).toEqual(['opencode', 'openai']);
+  });
+
+  it('collapses a provider whose id, default and list entry all match', () => {
+    expect(providersForModel('mock')).toEqual(['mock']);
   });
 });
 
@@ -366,7 +397,7 @@ describe('topbar status label', () => {
       label: 'labels OpenAI with its default model',
       provider: 'openai',
       model: '',
-      text: 'OpenAI, gpt-5',
+      text: 'OpenAI, gpt-6-luna',
       offline: false,
     },
     {

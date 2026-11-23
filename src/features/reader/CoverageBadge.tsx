@@ -4,8 +4,13 @@
  * The numbers and the tone come from `lib/brief/coverage`; this component only
  * renders them. Per-section regenerate is a callback so the reader owns the
  * async call and the badge stays presentational.
+ *
+ * The badge is the disclosure control for the per-section breakdown. It stays
+ * non-modal: the panel opens below it, Escape closes it and returns focus to the
+ * badge, and nothing behind it is made inert.
  */
 
+import { useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   GROUNDING_WARN,
   coveragePercent,
@@ -13,6 +18,7 @@ import {
   type CoverageStats,
   type SectionCoverage,
 } from '../../lib/brief/coverage';
+import './coverage.css';
 
 export interface CoverageBadgeProps {
   coverage: CoverageStats;
@@ -21,13 +27,6 @@ export interface CoverageBadgeProps {
   /** Section currently regenerating, or null. */
   regeneratingSectionId: string | null;
   onRegenerateSection: (sectionId: string) => void;
-}
-
-/** Sections the warning asks to regenerate: the weakest ones first. */
-function weakSections(sections: readonly SectionCoverage[]): SectionCoverage[] {
-  const scored = sections.filter((section) => section.totalClaims > 0);
-  const weak = scored.filter((section) => section.tone === 'warning');
-  return weak.length > 0 ? weak : scored;
 }
 
 export function CoverageBadge({
@@ -42,14 +41,39 @@ export function CoverageBadge({
     `${coverage.resolvedClaims} of ${coverage.totalClaims} claims resolved ` +
     `(${coverage.exactQuotes} exact, ${coverage.fuzzyQuotes} fuzzy, ` +
     `${coverage.orphanQuotes} orphaned)`;
+  const [open, setOpen] = useState(tone === 'warning');
+  const badgeRef = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+
+  const close = (): void => {
+    setOpen(false);
+    badgeRef.current?.focus();
+  };
+
+  const handleEscape = (event: ReactKeyboardEvent<HTMLElement>): void => {
+    if (event.key !== 'Escape' || !open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+  };
 
   return (
     <div className={`coverage coverage--${tone}`}>
-      <span
+      <span className="sr-only" role="status">
+        {summary}
+      </span>
+      <button
+        ref={badgeRef}
+        type="button"
         className={`coverage__badge coverage__badge--${tone}`}
-        role="status"
-        aria-live="polite"
+        aria-expanded={open}
+        aria-controls={panelId}
+        aria-label={`${summary}; ${percent}% coverage. ${
+          open ? 'Hide' : 'Show'
+        } the per-section breakdown`}
         title={summary}
+        onClick={() => setOpen((current) => !current)}
+        onKeyDown={handleEscape}
       >
         {tone === 'warning' ? (
           <span className="coverage__mark" aria-hidden="true">
@@ -60,34 +84,44 @@ export function CoverageBadge({
         )}
         {coverage.resolvedClaims} of {coverage.totalClaims} claims grounded
         <span className="coverage__percent mono">{percent}%</span>
-      </span>
+      </button>
 
-      {tone === 'warning' && coverage.totalClaims > 0 ? (
-        <div className="coverage__warning">
-          <p>
-            Coverage is {percent}%, below the {Math.round(GROUNDING_WARN * 100)}% target. Regenerate
-            a weak section to re-ground its claims.
-          </p>
-          <ul className="coverage__warning-list">
-            {weakSections(sections).map((section) => {
-              const busy = section.sectionId === regeneratingSectionId;
-              return (
-                <li className="coverage__warning-item" key={section.sectionId}>
-                  <span>
-                    {section.sectionId}, {section.resolvedClaims}/{section.totalClaims} grounded
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn--sm"
-                    disabled={regeneratingSectionId !== null}
-                    onClick={() => onRegenerateSection(section.sectionId)}
-                  >
-                    {busy ? 'Regenerating…' : 'Regenerate'}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+      {open ? (
+        <div
+          id={panelId}
+          className={tone === 'warning' ? 'coverage__warning' : 'coverage__panel'}
+          onKeyDown={handleEscape}
+        >
+          {tone === 'warning' && coverage.totalClaims > 0 ? (
+            <p>
+              Coverage is {percent}%, below the {Math.round(GROUNDING_WARN * 100)}% target.
+              Regenerate a weak section to re-ground its claims.
+            </p>
+          ) : null}
+          {sections.length === 0 ? (
+            <p className="field__hint coverage__empty">This brief has no sections yet.</p>
+          ) : (
+            <ul className="coverage__warning-list">
+              {sections.map((section) => {
+                const busy = section.sectionId === regeneratingSectionId;
+                return (
+                  <li className="coverage__warning-item" key={section.sectionId}>
+                    <span>
+                      {section.sectionId}, {section.resolvedClaims}/{section.totalClaims} grounded
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      disabled={regeneratingSectionId !== null}
+                      onClick={() => onRegenerateSection(section.sectionId)}
+                    >
+                      {busy ? 'Regenerating…' : 'Regenerate'}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       ) : null}
     </div>

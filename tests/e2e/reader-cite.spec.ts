@@ -20,7 +20,7 @@ async function createProject(page: Page, name: string): Promise<void> {
   const form = page.getByRole('form', { name: 'New project' });
   await form.getByRole('textbox', { name: 'New project' }).fill(name);
   await form.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(page.getByText('This project has no papers yet')).toBeVisible();
+  await expect(page.getByText(`No papers in “${name}” yet.`)).toBeVisible();
 }
 
 async function openStubReader(page: Page): Promise<void> {

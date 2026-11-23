@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import type { AnnotationColor } from '../../services/contracts';
+import { ReaderErrorNote } from './ReaderErrorNote';
 import { ANNOTATION_COLORS } from './annotationModel';
+import type { ReaderErrorView } from './readerError';
 import './reader-selection.css';
 
 export interface SelectionRect {
@@ -32,7 +34,7 @@ export interface CiteComposerState {
   loading: boolean;
   notes: readonly CiteNoteChoice[];
   saving: boolean;
-  error: string | null;
+  error: ReaderErrorView | null;
   saved: CiteSaved | null;
   blockedReason: string | null;
   onConfirm: (input: { noteId: string | null; locator: string | null }) => void;
@@ -42,7 +44,7 @@ export interface SelectionToolbarProps {
   /** Selection bounding box in viewport coordinates. */
   rect: SelectionRect;
   busy?: boolean;
-  error?: string | null;
+  error?: ReaderErrorView | null;
   /** Blocks every create action and explains why; the selection stays visible. */
   disabledReason?: string | null;
   cite: CiteComposerState;
@@ -289,12 +291,10 @@ export function SelectionToolbar({
               ) : null}
 
               {cite.error !== null ? (
-                <p
-                  className="field__hint selection-toolbar__message selection-toolbar__message--error"
-                  role="alert"
-                >
-                  {cite.error}
-                </p>
+                <ReaderErrorNote
+                  error={cite.error}
+                  className="selection-toolbar__message selection-toolbar__message--error"
+                />
               ) : null}
 
               <div className="selection-toolbar__cite-actions">
@@ -367,12 +367,10 @@ export function SelectionToolbar({
       )}
 
       {error === null ? null : (
-        <p
-          className="field__hint selection-toolbar__message selection-toolbar__message--error"
-          role="alert"
-        >
-          {error}
-        </p>
+        <ReaderErrorNote
+          error={error}
+          className="selection-toolbar__message selection-toolbar__message--error"
+        />
       )}
     </div>
   );

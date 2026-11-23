@@ -1,0 +1,54 @@
+/*
+ * Reader error line: mapped sentence first, the command's own message as a
+ * secondary paragraph, and the code plus raw details folded away. The type is
+ * set at the small end of the body scale so a failure in the section rail does
+ * not push the annotation list out of view.
+ */
+
+.reader-error {
+  display: grid;
+  gap: 3px;
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.reader-error__summary {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.reader-error__message {
+  margin: 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.reader-error__code {
+  margin: 0;
+  color: var(--muted-2);
+  font-size: 11px;
+}
+
+.reader-error__details {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.reader-error__details summary {
+  cursor: pointer;
+}
+
+.reader-error__details summary:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+.reader-error__detail {
+  margin: 4px 0 0;
+  color: var(--muted-2);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
