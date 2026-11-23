@@ -339,7 +339,7 @@ impl From<UrlError> for CommandError {
             UrlError::Validation(message) => CommandError::validation(message)
                 .with_details(serde_json::json!({ "field": "url" })),
             UrlError::NotFound(message) => CommandError::not_found(message),
-            UrlError::Transport(message) => CommandError::io(message),
+            UrlError::Transport(message) => CommandError::metadata_upstream(message),
             UrlError::TooLarge(message) => CommandError::validation(message)
                 .with_details(serde_json::json!({ "field": "url" })),
             UrlError::NotPdf(message) => CommandError::pdf_corrupt(message)
@@ -772,11 +772,67 @@ trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n";
         assert_eq!(validation.code, ErrorCode::Validation);
 
         let transport = CommandError::from(UrlError::Transport("timed out".to_string()));
-        assert_eq!(transport.code, ErrorCode::Io);
+        assert_eq!(transport.code, ErrorCode::MetadataUpstream);
 
         let page = CommandError::from(UrlError::NotAPaperPage);
         assert_eq!(page.code, ErrorCode::Validation);
         assert!(page.message.contains("not a paper page"));
+    }
+
+    #[test]
+    fn a_403_download_is_metadata_upstream_not_io() {
+        let env = Env::new("url-403");
+        let url = "https://dl.acm.org/doi/pdf/10.1145/568438.568455";
+        let fetcher = ScriptedFetcher::new(
+            vec![Ok(FetchedResponse {
+                status: 403,
+                content_type: Some("text/html".to_string()),
+                url: url.to_string(),
+                body: Vec::new(),
+            })],
+            vec![Ok(FetchedResponse {
+                status: 403,
+                content_type: Some("text/html".to_string()),
+                url: url.to_string(),
+                body: html("<html><body>challenge</body></html>"),
+            })],
+        );
+
+        let error = import_url_into(&env.db, &env.store, url, &fetcher)
+            .expect_err("a refused download must fail the import");
+
+        assert_eq!(error.code, ErrorCode::MetadataUpstream);
+        assert_eq!(error.code.as_str(), "E_METADATA_UPSTREAM");
+        assert!(error.message.contains(url), "got: {}", error.message);
+        assert!(error.message.contains("403"), "got: {}", error.message);
+        assert_eq!(env.counts(), (0, 0));
+    }
+
+    #[test]
+    fn a_404_download_still_maps_to_not_found() {
+        let env = Env::new("url-404");
+        let url = "https://example.test/missing.pdf";
+        let fetcher = ScriptedFetcher::new(
+            vec![Ok(FetchedResponse {
+                status: 404,
+                content_type: Some("text/html".to_string()),
+                url: url.to_string(),
+                body: Vec::new(),
+            })],
+            vec![Ok(FetchedResponse {
+                status: 404,
+                content_type: Some("text/html".to_string()),
+                url: url.to_string(),
+                body: Vec::new(),
+            })],
+        );
+
+        let error = import_url_into(&env.db, &env.store, url, &fetcher)
+            .expect_err("a missing page must fail the import");
+
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(error.code.as_str(), "E_NOT_FOUND");
+        assert_eq!(env.counts(), (0, 0));
     }
 
     #[test]

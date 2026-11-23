@@ -327,7 +327,7 @@ const FAILURE_LABELS: Readonly<Record<string, string>> = {
   E_IO: 'Could not read the file',
   E_NOT_FOUND: 'File not found',
   E_INTERNAL: 'Import failed',
-  E_METADATA_UPSTREAM: 'Metadata lookup failed',
+  E_METADATA_UPSTREAM: 'Remote request failed',
   E_PDF_CORRUPT: 'Not a readable PDF',
   E_PDF_NO_TEXT: 'No text layer',
 };

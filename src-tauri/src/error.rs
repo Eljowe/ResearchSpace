@@ -27,7 +27,8 @@ pub enum ErrorCode {
     /// Anything unexpected; a bug, logged locally.
     #[serde(rename = "E_INTERNAL")]
     Internal,
-    /// A metadata provider failed after retries or returned an unusable body.
+    /// A metadata provider failed after retries or returned an unusable body,
+    /// or a remote URL download was refused or failed.
     #[serde(rename = "E_METADATA_UPSTREAM")]
     MetadataUpstream,
     /// Downloaded bytes are not a readable PDF, or the PDF is corrupt.

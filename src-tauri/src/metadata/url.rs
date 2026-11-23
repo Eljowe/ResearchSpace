@@ -469,6 +469,18 @@ fn require_success(fetched: &FetchedResponse) -> Result<(), UrlError> {
             fetched.url, fetched.status
         )));
     }
+    if fetched.status == 401 || fetched.status == 403 {
+        return Err(UrlError::Transport(format!(
+            "{} returned HTTP {}. The site refused the request, so open the page in a browser and import the saved file.",
+            fetched.url, fetched.status
+        )));
+    }
+    if fetched.status == 429 {
+        return Err(UrlError::Transport(format!(
+            "{} returned HTTP 429. The site is rate limiting requests, so try again later.",
+            fetched.url
+        )));
+    }
     Err(UrlError::Transport(format!(
         "{} returned HTTP {}.",
         fetched.url, fetched.status

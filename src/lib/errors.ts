@@ -31,7 +31,7 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   E_INTERNAL:
     'The application hit an unexpected problem. Try again; the local log holds the detail.',
   E_METADATA_UPSTREAM:
-    'The metadata service could not be reached. Check the connection and try again.',
+    'The remote service refused or could not complete the request. If the site blocks the download, open the page in a browser and import the saved file.',
   E_PDF_CORRUPT: 'This file is not a readable PDF. Re-import it from a good copy.',
   E_PDF_NO_TEXT:
     'This PDF has no text layer, likely because it is scanned. Search and briefs need text, and this app can recognise it from the page images.',

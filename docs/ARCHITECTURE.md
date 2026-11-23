@@ -338,7 +338,7 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_PDF_TIMEOUT` | Extraction > 5 min | 1 | Try again, or split file |
 | `E_METADATA_NOT_FOUND` | No DOI/Crossref/arXiv hit | Yes (later) | Add details manually |
 | `E_METADATA_RATE_LIMIT` | 429 from Crossref/arXiv | Yes, backoff | Automatic |
-| `E_METADATA_UPSTREAM` | Crossref/arXiv fetch failure, retry exhaustion, or unusable body after internal retries (3 attempts, 1 s/2 s); v1 collapses the planned `E_METADATA_NOT_FOUND` and `E_METADATA_RATE_LIMIT` into this code | Yes, internally | Try again later or add details manually |
+| `E_METADATA_UPSTREAM` | Crossref/arXiv fetch failure, retry exhaustion, or unusable body after internal retries (3 attempts, 1 s/2 s), or a refused/failed URL download (403, 429, timeout); v1 collapses the planned `E_METADATA_NOT_FOUND` and `E_METADATA_RATE_LIMIT` into this code | Yes, internally | Try again later, add details manually, or open the page in a browser and import the saved file |
 | `E_LLM_AUTH` | Missing/invalid key | No | Open provider settings |
 | `E_LLM_RATE_LIMIT` | Provider 429 | Yes, jittered backoff | Automatic |
 | `E_LLM_TIMEOUT` | No response in 120 s (600 s for the local provider) | 1 | Try again |
