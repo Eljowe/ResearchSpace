@@ -19,6 +19,11 @@ export default defineConfig({
   workers: 1,
   timeout: 60_000,
   retries: 0,
+  // A cold Vite dev server transforms lazy route chunks on first navigation, so
+  // the router's Suspense fallback can still be on screen when Playwright's 5 s
+  // assertion default expires. 10 s covers that first paint once at suite level;
+  // per-spec first-paint allowances remain as a second layer.
+  expect: { timeout: 10_000 },
   reporter: 'list',
   use: {
     baseURL: `http://localhost:${PORT}`,
