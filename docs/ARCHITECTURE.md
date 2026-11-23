@@ -238,13 +238,24 @@ export interface LlmProvider {
 }
 ```
 
-`buildBriefPrompt(source, sections, opts)` lives in `src/services/llm/prompts.ts`, reads `prompts/brief.vN.md`, and inserts section text with explicit section ids and char ranges (ranges are shown to the model as context, never trusted on return). `PROMPT_VERSION = 'brief@3'`.
+`buildBriefPrompt(source, sections, opts)` lives in `src/services/llm/prompts.ts`, reads `prompts/brief.vN.md`, and inserts the abstract (the stored one when non-blank, else the top-level `abstract` section, else `Unknown`) as its own block (`brief@4` onward) plus section text with explicit section ids and char ranges (ranges are shown to the model as context, never trusted on return). `PROMPT_VERSION = 'brief@4'`. `docs/BRIEF.md` is the reference for the fields, the grounding contract, the claim-kind rules and the study-type and tag taxonomy.
+
+**Prompt budget.** The section part of a prompt is capped as a total, not per section. `DEFAULT_TOTAL_CHAR_BUDGET` is 96,000 characters (eight sections at the old 12,000 cap); `allocateSectionChars` in `src/lib/brief/promptBudget.ts` splits it with a 2,000-character floor and a 12,000-character ceiling per section. When every section's length fits, every section keeps its text. Otherwise each non-empty section is reserved its floor and the remaining characters are shared in proportion to each section's headroom above its floor, with the integer remainder handed out one character at a time in input order; when the floors alone exceed the budget no allocation exists and the call fails as `E_LLM_CONTEXT`. A provider may set `promptBudget.contextTokens`, a conservative provider-level floor for the smallest window any of its models serves (Anthropic 200,000, Google 1,000,000, OpenAI and OpenCode Go 128,000, Ollama its real 8,192 `numCtx`): the pipeline subtracts the output budget and an estimated 1,500-token prompt overhead, allocates what is left, then preflights the assembled prompt against the same window and throws before any request. Per-model context values are future work; the totals, floors and ceilings are part of prompt assembly, so changing any of them needs a `PROMPT_VERSION` bump.
+
+**Long mode.** `BriefGenerationMode` (`mode` on `generateGroundedBrief`) is `'auto' | 'single' | 'per-section'`; `'auto'` is the default and switches to the per-section path only when the single-call allocation cannot be made (`E_LLM_CONTEXT`), never for a document that fits. `'per-section'` (`src/services/brief/long.ts`) sends one promptable section per call through `prompts/brief.long.v1.md` at temperature 0 with 2,000 output tokens, retries a failing section once, skips a section that fails twice while keeping the rest, and fails the brief as `E_BRIEF_INPUT` only when every section was skipped; then one `brief@4` synthesis call over the kept summaries and claim texts supplies `tldr`, `overview`, `tags`, terms and open questions. A single section over 12,000 characters is still truncated there, recorded in `truncation`. Long briefs store `promptVersion = 'brief-long@1'`, and because the version is part of `(contentHash, promptVersion, model)` their cache entry is separate from the `brief@4` one.
 
 Output schema (zod, in `src/lib/brief/schema.ts`):
 
 ```ts
 {
   tldr: string,                                   // <= 60 words
+  overview?: {                                    // optional
+    contribution: string,                         // <= 40 words
+    researchQuestion?: string | null,             // <= 40 words
+    studyType: StudyType,                         // closed list, docs/BRIEF.md section 5
+    dataAndSetting?: string | null                // <= 40 words
+  },
+  tags?: string[],                                // <= 8, a study type or title/abstract/section term
   sections: [{
     sectionId: string,                            // must exist in the section tree
     summary: string,                              // <= 80 words
@@ -252,6 +263,7 @@ Output schema (zod, in `src/lib/brief/schema.ts`):
       id: string,
       text: string,
       kind: 'method' | 'result' | 'claim' | 'limitation',
+      metric?: string, value?: string, comparison?: string, // result only, from the quote
       quotes: [{ text: string, page?: number }]   // 1-3, each <= 35 words
     }]
   }],
@@ -262,11 +274,13 @@ Output schema (zod, in `src/lib/brief/schema.ts`):
 
 Validation failures: one retry with the zod error appended ("Your previous output failed validation: ..."), then brief failure with `E_LLM_SCHEMA` and a "Try again" action. Claims with zero quotes are dropped before validation passes? No: validation rejects them; the retry instructs the model to add quotes or drop the claim. Dropped claims are logged in the brief's `warnings`.
 
-Caching: brief JSON stored at `sources/<id>/brief.json` and indexed in `briefs`; key `(contentHash, promptVersion, model)`. `contentHash = sha256(normText + "\u0000" + sectionRanges.join(","))` so a re-extraction invalidates. Token usage is stored per brief; the cost estimate is derived at display time (section 10).
+`brief@4` also checks semantics that shape alone cannot, but only when generation passes the grounding text (the hosted path; the local profile passes none): a `result`'s quotes must report an outcome (`E_BRIEF_KIND`), every number in `metric` or `value` must appear in a quote (`E_BRIEF_NUMBER`), and every tag must be a study-type value or occur in the title, abstract or section text (`E_BRIEF_TAG`). These fail like a shape error and take the same retry; the `E_BRIEF_*` codes are validation issues, while the brief-level failure stays `E_LLM_SCHEMA`.
+
+Caching: brief JSON stored at `sources/<id>/brief.json` and indexed in `briefs`; key `(contentHash, promptVersion, model)`. `contentHash = sha256(normText + "\u0000" + sectionRanges.join(","))` so a re-extraction invalidates; from `brief@4` the abstract string that enters the prompt (stored when non-blank, else the top-level `abstract` section, else empty) is part of the hash too, so an abstract edit produces a new brief. Token usage is stored per brief; the cost estimate is derived at display time (section 10).
 
 **Local provider.** Ollama is chosen explicitly in Settings and is keyless. The transport, anchoring, caching and `E_LLM_*` codes are shared with every other provider; prompt assembly and validation follow the provider's prompt profile (below). `LlmProvider` carries an optional `promptBudget`, and the local adapter sets it to 2000 characters per section and 2500 output tokens so one brief fits the model's 8k context; hosted providers keep the 12000-character section budget and the pipeline's output budget. The shell resolves the endpoint: an Ollama already answering on `127.0.0.1:11434` is used as-is, otherwise the app starts the downloaded `ollama` binary for the platform with `serve` on a private loopback port (`11435`-`11445`, or an OS-assigned one) with `current_dir` at the executable, `OLLAMA_HOST=127.0.0.1:<port>`, `OLLAMA_MODELS=<local data>/models`, `OLLAMA_NO_CLOUD=1`, `OLLAMA_CONTEXT_LENGTH=8192`, `OLLAMA_KEEP_ALIVE=5m`, `OLLAMA_MAX_LOADED_MODELS=1` and `OLLAMA_NUM_PARALLEL=1`, no console window on Windows, discarded output, and the child killed on app exit. The selected model is pulled separately with `POST /api/pull`, which streams NDJSON progress. Each attempt is one `POST /api/chat` to the resolved endpoint with `stream: false`, `format: "json"`, `think: false`, `temperature: 0`, `seed: 42`, `keep_alive: "5m"`, `num_ctx: 8192` and `num_predict` set to the budget, under a 600 s timeout. There is no token streaming: the pane shows a loading state until a validated brief is ready. No automatic fallback exists; a missing hosted key stays an actionable "add a key" state rather than a silent switch to Local. The reader does offer an explicit "Use local model instead" action for a missing or rejected key, which saves the Local provider and opens the Settings setup card when the local model is not ready; nothing else changes the provider.
 
-**Local prompt profile.** Hosted providers keep `prompts/brief.v3.md` (`brief@3`): one call per brief, with verbatim quote text. A provider with `promptProfile: 'local'` uses `prompts/brief.local.v1.md` (`brief-local@1`): each section is rendered with numbered sentences (`[1] ...`), and the model returns `cites` (1-3 sentence numbers) instead of quotes; the app copies the cited sentences verbatim into `quotes` before validation. The local runner calls the model once per section, sequentially, and validates each section; a section that fails twice is skipped, and successful sections merge in input order with claim ids scoped to their section (`s1:c1`). Terms and open questions are deduped and capped, then one final call writes the paper-level `tldr` (<= 60 words), falling back to the first section's tldr and then its summary; the merged brief is validated once. Usage and attempts sum every call, including failed ones. Local briefs store `promptVersion = brief-local@1`, so the cache key `(contentHash, promptVersion, model)` never collides with a hosted brief, and each prompt file bumps its own version.
+**Local prompt profile.** Hosted providers keep `prompts/brief.v4.md` (`brief@4`): one call per brief, with verbatim quote text. A provider with `promptProfile: 'local'` uses `prompts/brief.local.v1.md` (`brief-local@1`): each section is rendered with numbered sentences (`[1] ...`), and the model returns `cites` (1-3 sentence numbers) instead of quotes; the app copies the cited sentences verbatim into `quotes` before validation. The local runner calls the model once per section, sequentially, and validates each section; a section that fails twice is skipped, and successful sections merge in input order with claim ids scoped to their section (`s1:c1`). Terms and open questions are deduped and capped, then one final call writes the paper-level `tldr` (<= 60 words), falling back to the first section's tldr and then its summary; the merged brief is validated once. Usage and attempts sum every call, including failed ones. Local briefs store `promptVersion = brief-local@1`, so the cache key `(contentHash, promptVersion, model)` never collides with a hosted brief, and each prompt file bumps its own version. The local profile has not moved to `brief@4`: it emits no `overview` or `tags` and keeps the pre-v4 kind guidance until `brief-local@2`.
 
 ## 9. Job queue
 
@@ -320,6 +334,7 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_PDF_ENCRYPTED` | Password-protected PDF | No | Remove protection externally |
 | `E_PDF_CORRUPT` | pdf.js parse failure | No | Re-download |
 | `E_PDF_NO_TEXT` | < 100 chars/page, likely scanned | No | Warning; "Recognise text" adds a text layer from the page images, and the paper stays readable |
+| `E_PDF_TOO_LARGE` | More than 1,000 pages; the renderer refuses it before the page loop runs | No | Split the document, or open it in another reader |
 | `E_PDF_TIMEOUT` | Extraction > 5 min | 1 | Try again, or split file |
 | `E_METADATA_NOT_FOUND` | No DOI/Crossref/arXiv hit | Yes (later) | Add details manually |
 | `E_METADATA_RATE_LIMIT` | 429 from Crossref/arXiv | Yes, backoff | Automatic |
@@ -329,7 +344,7 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_LLM_TIMEOUT` | No response in 120 s (600 s for the local provider) | 1 | Try again |
 | `E_LLM_SCHEMA` | Invalid brief JSON after retry | No | Regenerate, switch model |
 | `E_LLM_TRUNCATED` | Answer hit the output limit and failed validation; not retried because the same budget truncates again | No | Retry with a larger budget, or switch to a model with a larger output limit |
-| `E_LLM_CONTEXT` | Sections exceed context | No | Per-section generation |
+| `E_LLM_CONTEXT` | Even the per-section path cannot start; `mode: 'auto'` already fell back to it | No | Try a model with a larger context window |
 | `E_LLM_BUDGET` | Estimated monthly spend reached the configured budget; checked before Generate, Regenerate, Regenerate section and Run with provider | No | Raise the budget in Settings, or wait until next month |
 | `E_ANCHOR_UNRESOLVED` | Quote not found | No (per quote) | Claim marked ungrounded |
 | `E_VALIDATION` | Bad IPC payload | No | Bug; logged |
@@ -338,7 +353,7 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_NOT_FOUND` | Command or target does not exist; includes an unknown IPC command in browser mode | No | Check the target; a bug if the command should exist |
 | `E_INTERNAL` | Unparseable payload or invariant break; never exposes content | No | Bug; logged locally |
 
-Each error is `{ code, message, details? }`; there is no `retryable` field, so the third column above describes the intended handling, not the payload. The command layer implemented today emits `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, `E_INTERNAL`, `E_METADATA_UPSTREAM`, `E_PDF_CORRUPT` (URL import rejects a response that is not a readable PDF), and `E_PDF_NO_TEXT` (the density check flags fewer than 100 characters per page as likely scanned, and the reader offers "Recognise text" instead of treating it as a failed import; `src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
+Each error is `{ code, message, details? }`; there is no `retryable` field, so the third column above describes the intended handling, not the payload. The command layer implemented today emits `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, `E_INTERNAL`, `E_METADATA_UPSTREAM`, `E_PDF_CORRUPT` (URL import rejects a response that is not a readable PDF), and `E_PDF_NO_TEXT` (the density check flags fewer than 100 characters per page as likely scanned, and the reader offers "Recognise text" instead of treating it as a failed import; `src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface, except `E_PDF_TOO_LARGE`, which the renderer's extractor emits before the page loop and no command produces. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
 
 **Local provider outcomes.** The Rust transport reports expected local states as structured outcomes rather than errors: `notRunning`, `modelMissing`, `timeout`, and `upstream`. The renderer maps `notRunning`, `modelMissing`, and an unusable answer (`upstream`) to `E_LLM_UPSTREAM`, and the 600 s stop to `E_LLM_TIMEOUT`. The `modelMissing` message carries the command to run, `ollama pull <model>`, so the error is actionable without opening external docs.
 
@@ -392,7 +407,7 @@ Paths are always derived from ids, never from user filenames. Deletion is soft i
 | Concern | Approach | Budget |
 |---|---|---|
 | PDF rendering | Render only visible page +/- 1; canvas DPR capped at 2; recycle canvases | Scroll at 60 fps with 20 rendered pages |
-| Large PDFs | Stream text extraction page by page; cap worker memory; warn > 100 MB or > 800 pages | 200 MB / 1,000 pages extracts < 90 s |
+| Large PDFs | Stream text extraction page by page; cap worker memory. A desktop import has no renderer bytes before the import command, so the 1,000-page limit is enforced at extraction and the reader names it on open; warns above 800 pages | 200 MB / 1,000 pages extracts < 90 s |
 | Text size | Normalised text of a 30-page paper ~80-120 KB; page text kept only in files | Reader open < 300 ms warm |
 | Anchor pass | Single pass per brief; exact `indexOf` first; fuzzy capped at 200 candidates | p95 < 150 ms per claim |
 | Library list | Virtualised rows; paginated/keyset queries | 2,000 rows scroll smoothly |

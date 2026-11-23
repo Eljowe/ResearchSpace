@@ -49,7 +49,7 @@ Milestones in brackets record when a command arrived; a row marked `(not install
 | `npm run fixtures:fetch` | Download eval PDFs into gitignored `tests/fixtures/pdfs/` [M0.5] |
 | `npm run eval:anchors` | Run the anchor fixture eval and print metrics [M0.5] |
 | `npm run eval:reanchor` | Run the reanchor fixture eval: re-found rate, orphans, latency |
-| `npm run eval:brief` (not installed) | Planned brief regression against recorded LLM responses. It is not in `package.json`; the only brief script today is `npm run eval:brief-live`, which runs one paper against a live endpoint and needs credentials [M2] |
+| `npm run eval:brief` | Recorded-response brief eval over `tests/fixtures/llm/brief/`: acceptance and issue-code parity, quote coverage, resolution latency [M2] |
 | `npm run eval:ocr <pdf>` | OCR eval over one PDF: thin pages, characters recognised, chars/second, ms/page, and word and character accuracy against a supplied ground truth or the PDF's own text layer, plus the anchor resolve rate over sampled reference sentences [M8-06] |
 | `cargo test --manifest-path src-tauri/Cargo.toml` | Rust tests [M0] |
 | `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings` | Rust lint [M0] |
@@ -138,7 +138,7 @@ Neither `exactOptionalPropertyTypes` nor a server-state library (`@tanstack/reac
 
 **Add a job kind (planned; no runner yet).** There is no `src-tauri/src/jobs/` module and nothing claims a job, so this recipe describes the shape once the queue lands: add the kind to the `jobs.kind` CHECK (new migration), a handler in `src-tauri/src/jobs/handlers/`, registration in the runner, progress events, a cancellation test, and a UI state for failure. Until then, a new long-running task is a command or a renderer path, not a job.
 
-**Change a prompt.** Copy `prompts/brief.vN.md` to `prompts/brief.v(N+1).md`, bump `PROMPT_VERSION` in `src/services/llm/prompts.ts`, run the brief regression (`npm run eval:brief` is not in `package.json` yet; the only script today, `npm run eval:brief-live`, runs one paper against a live endpoint and needs credentials), and include the metric delta in the PR body. Never edit a released prompt in place; cache keys depend on the version string.
+**Change a prompt.** `brief@4` is the current version. Copy `prompts/brief.vN.md` to `prompts/brief.v(N+1).md`, bump `PROMPT_VERSION` in `src/services/llm/prompts.ts`, update `docs/BRIEF.md`, and include the metric delta in the PR body. Run the unit brief suites (`tests/unit/brief/`, `tests/unit/services/llm/brief.test.ts`, `tests/unit/services/llm/prompts.test.ts`), `npm run eval:brief` and `npm run eval:anchors`, and include both eval outputs in the PR body. `npm run eval:brief-live` runs one paper against a live endpoint and needs credentials. Never edit a released prompt in place; cache keys depend on the version string.
 
 ## 8. Prompt and cache rules
 

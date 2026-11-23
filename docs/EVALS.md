@@ -111,16 +111,18 @@ Unsupported claims are recorded with paper, claim id, and quote. A rate above 2%
 
 **Tier 1, deterministic (every PR that touches anchors, brief schema, or prompts).**
 
-- Recorded LLM outputs at `tests/fixtures/llm/<model>/<paper>.json`, captured once per model/prompt version and committed.
-- Runs the full pipeline: zod validation -> anchor resolution -> coverage -> DB writes.
+- Recorded LLM outputs at `tests/fixtures/llm/<model>/<paper>.json` for the anchor eval, and hand-written candidate briefs at `tests/fixtures/llm/brief/` for the brief eval; both are committed.
+- The anchor eval runs the full pipeline: zod validation -> anchor resolution -> coverage -> DB writes. The brief eval calls `validateBriefCandidate` and `resolveQuote` in-process (below).
 - No network, fixed outputs, so match rate and range precision are stable and diffable.
-- `npm run eval:anchors` and `npm run eval:brief`.
+- `npm run eval:anchors` and `npm run eval:brief`; the latter is described below.
+
+**The recorded brief eval.** `npm run eval:brief` (`tests/evals/brief.eval.ts`) replays the six committed candidate briefs in `tests/fixtures/llm/brief/`. Each fixture carries a synthetic source, its section text, a candidate as JSON or a raw provider string, and a hand-recorded expectation. The harness calls `validateBriefCandidate` with the v4 grounding text and compares the acceptance bit and the sorted issue codes (`E_BRIEF_SCHEMA`, `E_BRIEF_QUOTE`, `E_BRIEF_SECTION`, `E_BRIEF_KIND`, `E_BRIEF_NUMBER`, `E_BRIEF_TAG`) against the fixture. For accepted briefs it also resolves every quote with the reader's `resolveQuote` and reports mean quote coverage and p50/p95 resolution time; that part is informational, the gate is acceptance and code parity, and the command exits non-zero on any mismatch. It does not measure cost, model quality or claim fidelity: there is no LLM call and no network, the fixtures are hand-written candidates, and a brief that validates can still state something its quote does not entail (section 4). Tier 2 below covers cost, latency and the fidelity spot check; the unit brief suites cover prompt assembly and parsing.
 
 **Tier 2, live (before milestones and releases).**
 
 - Real provider calls, `temperature=0`, the default set E01-E07, E09 and E10 (`E08` is slow-tier and optional; `E11`-`E13` are extra), current prompt and model.
 - Measures cost, latency, coverage, hallucination spot check, and provider-specific schema failures.
-- `EVAL_LIVE=1 EVAL_MODEL=anthropic/... npm run eval:brief`
+- `npm run eval:brief-live -- E01 --model gpt-6-luna` (one paper per run; credentials from `OPENCODE_BASE_URL` and `OPENCODE_API_KEY`)
 - Results written to `tests/evals/runs/<date>-<model>.json` (committed) and summarised in the PR or milestone note. No paper text in the result file, only ids, quote hashes, metrics, timings, and costs.
 
 **Provider matrix.** Mock is Tier 1 only; OpenCode Go runs both tiers against the chat-completions endpoint, with `gpt-6-luna` as the default model (`gpt-5.6-luna` and `gpt-5.4-nano` offered as hints; all three are verified served by `https://api.openai.com/v1`). The live proof on E01 with `gpt-6-luna` under `brief@2` resolved 9/9 claims (100% coverage; 8 exact quotes, 1 fuzzy, 0 orphan) in 1 validation attempt at 2,519 prompt + 3,720 completion tokens over 32 s; its recording is `tests/fixtures/llm/opencode/gpt-6-luna-E01.json`, and the earlier `gpt-5.6-luna` recording stays as history. The native Anthropic transport (`src/services/llm/anthropic.ts`, `/v1/messages`) is on the recorded-fixture tier now (`tests/fixtures/llm/anthropic/`) and joins the live tier once a key is available; the Google transport (`src/services/llm/google.ts`, the Gemini OpenAI-compatible endpoint) is on the recorded-fixture tier too (`tests/fixtures/llm/google/`) and joins the live tier once a key is available; OpenAI has no recorded live run yet; its transport is covered by injected-transport tests. Ollama (local) is keyless and loopback-only and uses the on-demand runtime (ADR-012), and sits on the recorded-fixture tier for the transport only: Rust unit tests cover request, response and status mapping with injected transports and an injected endpoint, and TS adapter tests inject the transport too. On 2026-11-22 the on-demand runtime transport was smoke-tested end to end on Windows: the pinned archive downloaded at its exact size, passed SHA-256, extracted (flat layout, deflate), the private server answered on 127.0.0.1:11435, `qwen3:0.6b` pulled, and one JSON completion returned 32 prompt + 6 completion tokens; the server stopped cleanly. A first local brief-quality measurement on E01 is recorded below; broader live evals are still pending.
@@ -130,7 +132,7 @@ Unsupported claims are recorded with paper, claim id, and quote. A rate above 2%
 - **Before, single whole-paper call.** Cold: a schema-valid brief with 1 of 3 sections and 1 claim (100% coverage of that single claim), 2,529 prompt + 280 completion tokens, 27.8 s on first model load and 5.7 s after a restart. Warm (5/5): `E_LLM_SCHEMA` after two attempts on a 5-word verbatim title quote, 5,189 + 524 tokens total, 5.2-5.9 s per attempt. The validator's 6-word minimum, not grounding, caused the rejection.
 - **After, `brief-local@1` with the per-section runner.** 3 of 3 sections, 4 claims (s1:1, s2:2, s3:1), 100% coverage (3 exact, 1 fuzzy, 0 orphan), 4 provider calls (3 sections + 1 paper tldr), zero validation retries, 4,458 prompt + 793 completion tokens, 10.6 s. A repeat run was byte-identical in 7.9 s (seed 42). Anchors: s1:c1 exact 1.00 page 1; s2:c1 fuzzy 0.97 page 1; s2:c2 exact 1.00 page 1; s3:c1 exact 1.00 page 2. Terms 3, open questions 3.
 
-Hosted providers remain on `brief@3`; only local uses `brief-local@1`. This is one paper with one model, so it does not establish general brief quality.
+Hosted providers remain on `brief@4`; only local uses `brief-local@1`. This is one paper with one model, so it does not establish general brief quality.
 
 Recorded outputs are never hand-edited to make a test pass. If a prompt changes, new recordings are captured for the new `PROMPT_VERSION`; old recordings stay under the old version for comparison.
 
@@ -143,7 +145,7 @@ Accuracy has two references, and the printed line says which one was used. `--tr
 ## 6. Prompt versioning and regression workflow
 
 1. Change prompt text only by creating `prompts/brief.v(N+1).md` and bumping `PROMPT_VERSION` to `brief@N+1`.
-2. Capture Tier 1 recordings for at least E01, E02, E05, and E08 with the new version; run `npm run eval:brief`.
+2. Capture Tier 1 recordings for at least E01, E02, E05, and E08 with the new version; run `npm run eval:brief` and record its table.
 3. Run `npm run eval:anchors` unchanged; anchors must not regress because a prompt changed.
 4. Run Tier 2 on at least 3 papers (E01, E05, E08) with the default model; record cost, coverage, hallucination sample, and schema-retry count.
 5. The PR body includes a table: metric, previous, new, delta. A drop greater than 2 percentage points in match rate, range precision, or coverage blocks merge; an increase in retries or cost above 20% needs a written reason.
@@ -151,7 +153,7 @@ Accuracy has two references, and the printed line says which one was used. `--tr
 
 Cache keys include the prompt version, so old briefs remain readable and comparable. The UI labels a brief with its version in the details popover.
 
-The current prompt is `brief@3`. v3 is v2 with one change: the quote bound rises from 25 to 35 words (the 6-word minimum and the 6-300 character bound are unchanged), so longer verbatim spans validate. v2 keeps v1's interpolation contract, JSON shape, quote rules, and length caps, and defines the four claim kinds: `result` (an outcome the section reports), `method` (how the work is done), `claim` (assertion, argument, definition, expectation, or requirement), and `limitation` (what the work does not establish). Requirements and motivation are never `result`, and an ambiguous sentence is a `claim`. v1 and v2 stay in `prompts/` untouched so briefs generated under `brief@1` and `brief@2` keep their labels and recordings.
+The current prompt is `brief@4`. v4 keeps v3's quote rules, caps and claim kinds and adds an optional `overview` (contribution, research question, study type), optional `tags`, the `metric`/`value`/`comparison` fields on a `result`, and the result and number rules (`docs/BRIEF.md` sections 4-6). v3 is v2 with one change: the quote bound rises from 25 to 35 words (the 6-word minimum and the 6-300 character bound are unchanged), so longer verbatim spans validate. v2 keeps v1's interpolation contract, JSON shape, quote rules, and length caps, and defines the four claim kinds: `result` (an outcome the section reports), `method` (how the work is done), `claim` (assertion, argument, definition, expectation, or requirement), and `limitation` (what the work does not establish). Requirements and motivation are never `result`, and an ambiguous sentence is a `claim`. v1 and v2 stay in `prompts/` untouched so briefs generated under `brief@1` and `brief@2` keep their labels and recordings.
 
 ## 7. Harness
 
@@ -166,7 +168,7 @@ tests/
     resolve.eval.ts       match rate, precision, false positives, latency
     reanchor.eval.ts      simulated re-extraction survival
     sections.eval.ts      section precision/recall
-    brief.eval.ts         schema, coverage, deterministic anchoring
+    brief.eval.ts         acceptance/codes parity, quote coverage, latency
 ```
 
 - Each eval prints a table and writes JSON to `tests/evals/last-run/` (gitignored).
@@ -177,7 +179,7 @@ tests/
 ## 8. Reporting template
 
 ```
-Model: anthropic/claude-...   Prompt: brief@3   Extractor: pdfjs@5.4
+Model: anthropic/claude-...   Prompt: brief@4   Extractor: pdfjs@5.4
 Papers: E01 E02 E03 E04 E05 E06 E07 E09 E10
 Match rate: 97.1% (was 96.4%)        Range precision: 99.6% (was 99.5%)
 Fuzzy share: 8.2%                    False positives: 0

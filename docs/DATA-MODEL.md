@@ -177,7 +177,7 @@ CREATE TABLE briefs (
   id                 TEXT PRIMARY KEY,
   source_id          TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
   content_hash       TEXT NOT NULL,
-  prompt_version     TEXT NOT NULL,              -- brief@3 (hosted) / brief-local@1 (local)
+  prompt_version     TEXT NOT NULL,              -- brief@4 (hosted) / brief-local@1 (local)
   model              TEXT NOT NULL,              -- anthropic/claude-...
   status             TEXT NOT NULL DEFAULT 'queued'
                        CHECK (status IN ('queued','running','ready','failed','stale')),
@@ -200,6 +200,10 @@ CREATE INDEX ix_briefs_status ON briefs(status);
 ```
 
 The brief body stays in `brief.json`; the row exists for cache lookup, cost totals, coverage queries, and its own status. Multiple briefs per paper are retained (different model/prompt), at most one marked `ready` per cache key. The row's `status` is written by `brief_save`, not by a job: no job runner exists yet (ARCHITECTURE section 9).
+
+The body's `brief.truncation` field is app-written input accounting and optional on read: a body stored before the field existed parses with `truncation: []`. It holds one entry per over-budget section (`sectionId`, `charsSent`, `charsTotal`), counts only, never quote or section text.
+
+The body's `brief.skipped` field is app-written too, and optional on read: one entry per section the per-section runner dropped after two failed attempts, ids and error codes only (`sectionId`, `code`), never the section text. Those ids are exactly the sections absent from `brief.sections`.
 
 ### notes and note_refs
 ```sql
