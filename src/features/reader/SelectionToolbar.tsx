@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import type { AnnotationColor } from '../../services/contracts';
 import { ReaderErrorNote } from './ReaderErrorNote';
@@ -54,17 +54,17 @@ export interface SelectionToolbarProps {
   onDismiss: () => void;
 }
 
-const TOOLBAR_WIDTH = 384;
-/** A stacked toolbar sizes to its message; the clamp keeps it off the edges. */
-const STACKED_MAX_WIDTH = 380;
-const CITE_WIDTH = 340;
-const TOOLBAR_HEIGHT = 42;
-const COMPOSER_HEIGHT = 190;
-const CITE_HEIGHT = 300;
+/** Gap between the toolbar and the selection, and the viewport edge. */
 const GAP = 8;
 
-function viewportWidth(): number {
-  return typeof window === 'undefined' ? 1024 : window.innerWidth;
+function viewportSize(): { width: number; height: number } {
+  return typeof window === 'undefined'
+    ? { width: 1024, height: 768 }
+    : { width: window.innerWidth, height: window.innerHeight };
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max));
 }
 
 type Mode = 'actions' | 'note' | 'cite';
@@ -95,11 +95,41 @@ export function SelectionToolbar({
   const [target, setTarget] = useState<string>('new');
   const [locator, setLocator] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const [measured, setMeasured] = useState<{ width: number; height: number } | null>(null);
+  const stacked = disabledReason !== null || error !== null;
 
   useEffect(() => {
     if (mode !== 'note') return;
     textareaRef.current?.focus();
   }, [mode]);
+
+  /*
+   * The box changes size with the mode, the note list and any wrapped message;
+   * measure it after layout so positioning uses the real dimensions instead of
+   * constants that drift away from the CSS.
+   */
+  useLayoutEffect(() => {
+    const element = toolbarRef.current;
+    if (element === null) return;
+
+    const measure = (): void => {
+      const box = element.getBoundingClientRect();
+      setMeasured((previous) =>
+        previous !== null &&
+        Math.abs(previous.width - box.width) < 0.5 &&
+        Math.abs(previous.height - box.height) < 0.5
+          ? previous
+          : { width: box.width, height: box.height },
+      );
+    };
+
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [mode, stacked]);
 
   const closeComposer = (): void => {
     setMode('actions');
@@ -108,12 +138,13 @@ export function SelectionToolbar({
     setTarget('new');
   };
 
-  const height = mode === 'note' ? COMPOSER_HEIGHT : mode === 'cite' ? CITE_HEIGHT : TOOLBAR_HEIGHT;
+  const viewport = viewportSize();
+  const width = measured?.width ?? 0;
+  const height = measured?.height ?? 0;
   const above = rect.top - height - GAP;
-  const stacked = disabledReason !== null || error !== null;
-  const maxWidth = mode === 'cite' ? CITE_WIDTH : stacked ? STACKED_MAX_WIDTH : TOOLBAR_WIDTH;
-  const left = Math.max(GAP, Math.min(rect.left, viewportWidth() - maxWidth - GAP));
-  const top = above >= GAP ? above : rect.top + rect.height + GAP;
+  const rawTop = above >= GAP ? above : rect.top + rect.height + GAP;
+  const left = clamp(rect.left, GAP, viewport.width - width - GAP);
+  const top = clamp(rawTop, GAP, viewport.height - height - GAP);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.key !== 'Escape') return;
@@ -150,6 +181,7 @@ export function SelectionToolbar({
 
   return (
     <div
+      ref={toolbarRef}
       role="toolbar"
       aria-label="Selection actions"
       className={[
@@ -162,8 +194,11 @@ export function SelectionToolbar({
         .join(' ')}
       style={{
         position: 'fixed',
-        left,
-        top,
+        // Until the real box is measured, layout at the origin (hidden) so the
+        // shrink-to-fit width is not narrowed by an edge clamp.
+        left: measured === null ? 0 : left,
+        top: measured === null ? 0 : top,
+        visibility: measured === null ? 'hidden' : 'visible',
         zIndex: 40,
       }}
       onMouseDown={(event) => event.stopPropagation()}
@@ -338,7 +373,10 @@ export function SelectionToolbar({
               </button>
             ))}
           </div>
-          <span style={{ width: 1, background: 'var(--line)' }} aria-hidden="true" />
+          <span
+            style={{ width: 1, alignSelf: 'stretch', background: 'var(--line)' }}
+            aria-hidden="true"
+          />
           <button
             type="button"
             className="btn btn--ghost btn--sm"
