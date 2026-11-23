@@ -5,6 +5,7 @@ import { createMockProvider } from '../../../src/services/llm/mock';
 import type { BriefProviderResolution } from '../../../src/services/llm/selection';
 import { MISSING_KEY_MESSAGE } from '../../../src/services/llm/selection';
 import {
+  briefPromptTitle,
   briefProvenance,
   briefSectionLabel,
   canUseLocalFallback,
@@ -18,6 +19,7 @@ import {
   phaseText,
   providerChipLabel,
   type BriefProvenanceConfig,
+  type BriefPromptTitleInput,
   type GenerateAvailability,
 } from '../../../src/features/reader/briefPaneModel';
 
@@ -129,6 +131,40 @@ describe('briefSectionLabel', () => {
 
   it('never shows the internal section id', () => {
     expect(briefSectionLabel('s7', undefined, 6)).not.toBe('s7');
+  });
+});
+
+describe('briefPromptTitle', () => {
+  const cases: { label: string; input: BriefPromptTitleInput; expected: string }[] = [
+    {
+      label: 'names the paper by its library title',
+      input: { overviewTitle: 'Routing at Scale', detached: false, fileName: 'routing.pdf' },
+      expected: 'Routing at Scale',
+    },
+    {
+      label: 'trims the library title',
+      input: { overviewTitle: '  Routing at Scale  ', detached: false, fileName: 'routing.pdf' },
+      expected: 'Routing at Scale',
+    },
+    {
+      label: 'falls back to the file name when the library has no row',
+      input: { overviewTitle: null, detached: false, fileName: 'routing.pdf' },
+      expected: 'routing.pdf',
+    },
+    {
+      label: 'falls back to the file name for a blank title',
+      input: { overviewTitle: '   ', detached: false, fileName: 'routing.pdf' },
+      expected: 'routing.pdf',
+    },
+    {
+      label: 'uses the file name for a detached file even when the route has a title',
+      input: { overviewTitle: 'Routing at Scale', detached: true, fileName: 'local-draft.pdf' },
+      expected: 'local-draft.pdf',
+    },
+  ];
+
+  it.each(cases)('$label', ({ input, expected }) => {
+    expect(briefPromptTitle(input)).toBe(expected);
   });
 });
 

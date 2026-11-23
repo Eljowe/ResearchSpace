@@ -28,7 +28,9 @@ import {
   budgetRefusalFor,
   buildPromptSections,
   generateGroundedBrief,
+  promptAbstractFor,
   regenerateBriefSection,
+  type BriefGenerationMode,
   type BriefGenerationPhase,
   type BriefPipelineError,
   type GroundedBriefReady,
@@ -59,7 +61,7 @@ import type {
   BacklinkRowRecord,
   NoteRefRecord,
 } from '../../services/contracts';
-import { extractPaper, type PdfJsHandle } from '../../services/pdf/extract';
+import { extractPaper, PdfExtractionError, type PdfJsHandle } from '../../services/pdf/extract';
 import {
   MIN_CHARS_PER_PAGE,
   densityFromCounts,
@@ -110,7 +112,7 @@ import {
 import { SelectionToolbar, type CiteNoteChoice, type CiteSaved } from './SelectionToolbar';
 import { appendCiteMarker, citeNoteBody, citeNoteTitle, recentCiteNotes } from './citeModel';
 import { providerLabelForId } from './briefAckModel';
-import { generateDisabledReason, providerChipLabel } from './briefPaneModel';
+import { generateDisabledReason, providerChipLabel, briefPromptTitle } from './briefPaneModel';
 import { findInText, nextIndex } from './findModel';
 import { announcementFor, jumpScrollTarget } from './jumpTarget';
 import {
@@ -477,6 +479,17 @@ function ReaderArticle() {
   const paperTitle =
     sourceOverview !== null && sourceOverview.id === effectiveSourceId
       ? sourceOverview.title
+      : null;
+  /**
+   * The open paper's stored abstract, from the same library row as the title.
+   * When it is null the prompt falls back to the paper's detected Abstract
+   * section, so the restore check and the generation call must hash the same
+   * fallback. Null when the route has no row (or the lookup failed), which is
+   * honest: there is then no stored abstract to hash or send.
+   */
+  const paperAbstract =
+    sourceOverview !== null && sourceOverview.id === effectiveSourceId
+      ? sourceOverview.abstract
       : null;
   const pdfFileName = pdfState.status === 'ready' ? pdfState.fileName : null;
   const documentTitle = useMemo(
@@ -1576,7 +1589,12 @@ function ReaderArticle() {
           docIndex = index;
           briefSections = buildPromptSections(extraction.docText, sections);
         } catch (error) {
-          extractionError = messageOf(error);
+          // Keep the code visible beside the extractor's own sentence; the
+          // reader shows "Text extraction failed: <code>: <sentence>".
+          extractionError =
+            error instanceof PdfExtractionError
+              ? `${error.code}: ${messageOf(error)}`
+              : messageOf(error);
         }
 
         if (loadRun !== pdfLoadRunRef.current) {
@@ -1628,7 +1646,14 @@ function ReaderArticle() {
               briefRunRef.current === briefRun &&
               loadRun === pdfLoadRunRef.current
             ) {
-              const contentHash = await briefContentHash(docIndex.norm, briefSections);
+              // Hash with the same abstract the generation call will use, so a
+              // stored brief for this paper, prompt version and model is found
+              // again instead of being missed by a different key.
+              const contentHash = await briefContentHash(
+                docIndex.norm,
+                briefSections,
+                promptAbstractFor(paperAbstract, briefSections),
+              );
               if (
                 briefRunRef.current === briefRun &&
                 loadRun === pdfLoadRunRef.current &&
@@ -1665,7 +1690,7 @@ function ReaderArticle() {
         });
       }
     },
-    [briefStore, effectiveSourceId, sourceId, statusKey, persistReadingStatus],
+    [briefStore, effectiveSourceId, paperAbstract, sourceId, statusKey, persistReadingStatus],
   );
 
   const handleOpenFile = useCallback(
@@ -1920,100 +1945,118 @@ function ReaderArticle() {
     });
   }, [activeClaimId]);
 
-  const handleGenerateBrief = useCallback(async () => {
-    if (detached) return;
-    if (pdfState.status !== 'ready' || pdfState.docIndex === null) return;
-    const { docIndex, fileName, briefSections } = pdfState;
+  const handleGenerateBrief = useCallback(
+    async (mode?: BriefGenerationMode) => {
+      if (detached) return;
+      if (pdfState.status !== 'ready' || pdfState.docIndex === null) return;
+      const { docIndex, fileName, briefSections } = pdfState;
 
-    const run = briefRunRef.current + 1;
-    briefRunRef.current = run;
-    savedJumpRef.current = null;
-    setActiveClaimId(null);
-    setRegenerateFailure(null);
-    setBriefState({ status: 'loading' });
+      const run = briefRunRef.current + 1;
+      briefRunRef.current = run;
+      savedJumpRef.current = null;
+      setActiveClaimId(null);
+      setRegenerateFailure(null);
+      setBriefState({ status: 'loading' });
 
-    const resolution = await resolveProviderNow();
-    if (briefRunRef.current !== run) return;
-    setBriefResolution(resolution);
-
-    if (resolution.kind === 'unavailable') {
-      // Never fall back to the mock: a missing key must be visible.
-      setBriefState({
-        status: 'failed',
-        error: { code: resolution.code, message: resolution.reason, issues: [] },
-        issues: [],
-        hint: resolution.reason,
-      });
-      return;
-    }
-
-    const provider = resolution.kind === 'mock' ? mockBriefProvider() : resolution.provider;
-    const model = resolution.kind === 'mock' ? 'mock' : resolution.model;
-
-    // A configured budget is checked once per session's usage read, before the
-    // provider is called. Browser mode has no stored usage, so the check is a
-    // no-op there.
-    let budgetRefusal: string | null;
-    try {
-      budgetRefusal = await budgetRefusalFor(budgetUsdRef.current);
-    } catch (error) {
+      const resolution = await resolveProviderNow();
       if (briefRunRef.current !== run) return;
-      setBriefState({
-        status: 'failed',
-        error: {
-          code: 'E_LLM_BUDGET',
-          message: `This month's spend could not be read, so the budget could not be checked. ${messageOf(error)}`,
+      setBriefResolution(resolution);
+
+      if (resolution.kind === 'unavailable') {
+        // Never fall back to the mock: a missing key must be visible.
+        setBriefState({
+          status: 'failed',
+          error: { code: resolution.code, message: resolution.reason, issues: [] },
           issues: [],
+          hint: resolution.reason,
+        });
+        return;
+      }
+
+      const provider = resolution.kind === 'mock' ? mockBriefProvider() : resolution.provider;
+      const model = resolution.kind === 'mock' ? 'mock' : resolution.model;
+
+      // A configured budget is checked once per session's usage read, before the
+      // provider is called. Browser mode has no stored usage, so the check is a
+      // no-op there.
+      let budgetRefusal: string | null;
+      try {
+        budgetRefusal = await budgetRefusalFor(budgetUsdRef.current);
+      } catch (error) {
+        if (briefRunRef.current !== run) return;
+        setBriefState({
+          status: 'failed',
+          error: {
+            code: 'E_LLM_BUDGET',
+            message: `This month's spend could not be read, so the budget could not be checked. ${messageOf(error)}`,
+            issues: [],
+          },
+          issues: [],
+          hint: 'Settings → Providers',
+        });
+        return;
+      }
+      if (briefRunRef.current !== run) return;
+      if (budgetRefusal !== null) {
+        setBriefState({
+          status: 'failed',
+          error: { code: 'E_LLM_BUDGET', message: budgetRefusal, issues: [] },
+          issues: [],
+          hint: 'Raise the monthly budget in Settings, or wait until next month.',
+        });
+        return;
+      }
+
+      setBriefState({ status: 'generating', phase: 'prompt' });
+
+      const result = await generateGroundedBrief({
+        sourceId: sourceId ?? fileName,
+        // The library title names the paper to the model; the abstract is prompt
+        // input and part of the content hash, and the pipeline falls back to the
+        // detected Abstract section exactly as the restore check above does.
+        source: {
+          title: briefPromptTitle({ overviewTitle: paperTitle, detached, fileName }),
+          abstract: paperAbstract,
         },
-        issues: [],
-        hint: 'Settings → Providers',
+        docIndex,
+        sections: briefSections,
+        provider,
+        model,
+        // Every click is user-initiated: Regenerate must reach the provider even
+        // when this key already has a stored row.
+        force: true,
+        ...(mode === undefined ? {} : { mode }),
+        onPhase: (phase) => {
+          if (briefRunRef.current === run) setBriefState({ status: 'generating', phase });
+        },
       });
-      return;
-    }
-    if (briefRunRef.current !== run) return;
-    if (budgetRefusal !== null) {
-      setBriefState({
-        status: 'failed',
-        error: { code: 'E_LLM_BUDGET', message: budgetRefusal, issues: [] },
-        issues: [],
-        hint: 'Raise the monthly budget in Settings, or wait until next month.',
-      });
-      return;
-    }
 
-    setBriefState({ status: 'generating', phase: 'prompt' });
+      if (briefRunRef.current !== run) return;
+      if (result.status === 'failed') {
+        setBriefState({
+          status: 'failed',
+          error: result.error,
+          model: result.model,
+          usage: result.usage,
+          attempts: result.attempts,
+          issues: result.error.issues,
+        });
+        return;
+      }
 
-    const result = await generateGroundedBrief({
-      sourceId: sourceId ?? fileName,
-      source: { title: fileName },
-      docIndex,
-      sections: briefSections,
-      provider,
-      model,
-      // Every click is user-initiated: Regenerate must reach the provider even
-      // when this key already has a stored row.
-      force: true,
-      onPhase: (phase) => {
-        if (briefRunRef.current === run) setBriefState({ status: 'generating', phase });
-      },
-    });
-
-    if (briefRunRef.current !== run) return;
-    if (result.status === 'failed') {
-      setBriefState({
-        status: 'failed',
-        error: result.error,
-        model: result.model,
-        usage: result.usage,
-        attempts: result.attempts,
-        issues: result.error.issues,
-      });
-      return;
-    }
-
-    setBriefState({ status: 'ready', result });
-    setActiveClaimId(result.brief.sections[0]?.claims[0]?.id ?? null);
-  }, [detached, mockBriefProvider, pdfState, resolveProviderNow, sourceId]);
+      setBriefState({ status: 'ready', result });
+      setActiveClaimId(result.brief.sections[0]?.claims[0]?.id ?? null);
+    },
+    [
+      detached,
+      mockBriefProvider,
+      paperAbstract,
+      paperTitle,
+      pdfState,
+      resolveProviderNow,
+      sourceId,
+    ],
+  );
 
   /**
    * Explicit "use the local model" choice after a key failure. It saves the
@@ -2123,10 +2166,18 @@ function ReaderArticle() {
       const result = await regenerateBriefSection({
         existing,
         section,
+        // The full set, so the abstract fallback matches the first run even
+        // though only one section is regenerated.
+        sections: pdfState.briefSections,
         docIndex,
         provider,
         sourceId: sourceId ?? fileName,
-        source: { title: fileName },
+        // Same prompt source as a full generation, so the abstract (and the
+        // tag text it grounds) does not change under regeneration.
+        source: {
+          title: briefPromptTitle({ overviewTitle: paperTitle, detached, fileName }),
+          abstract: paperAbstract,
+        },
       });
 
       if (briefRunRef.current !== run) return;
@@ -2154,7 +2205,16 @@ function ReaderArticle() {
           : (result.brief.sections[0]?.claims[0]?.id ?? null),
       );
     },
-    [briefState, detached, mockBriefProvider, pdfState, resolveProviderNow, sourceId],
+    [
+      briefState,
+      detached,
+      mockBriefProvider,
+      paperAbstract,
+      paperTitle,
+      pdfState,
+      resolveProviderNow,
+      sourceId,
+    ],
   );
 
   /**
@@ -2938,6 +2998,7 @@ function ReaderArticle() {
                 {...(regenerateFailure === null ? {} : { regenerateFailure })}
                 sectionTitles={sectionTitles}
                 onGenerate={() => void handleGenerateBrief()}
+                onGeneratePerSection={() => void handleGenerateBrief('per-section')}
                 onUseLocalModel={() => void handleUseLocalModel()}
                 onClaimActivate={handleClaimActivate}
                 onRegenerateSection={(sectionId) => void handleRegenerateSection(sectionId)}

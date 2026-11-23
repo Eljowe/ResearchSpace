@@ -19,14 +19,23 @@
  */
 
 import { resolveCitedQuotes, type LocalSentenceIndex } from '../../lib/brief/citations';
+import {
+  CHARS_PER_TOKEN,
+  allocateSectionChars,
+  estimateTokens,
+  totalCharBudget,
+} from '../../lib/brief/promptBudget';
 import type { Brief } from '../../lib/brief/schema';
+import type { TruncationEntry } from '../../lib/brief/truncation';
 import {
   validateBriefCandidate,
   type BriefValidationError,
   type Result,
 } from '../../lib/brief/validate';
+import { contextBudgetError } from './errors';
 import type { CompletionRequest, LlmProvider, TokenUsage } from './provider';
 import {
+  SECTION_CHAR_BUDGET,
   buildBriefPrompt,
   type BriefPromptProfile,
   type BriefPromptSection,
@@ -78,6 +87,12 @@ export interface GenerateBriefOptions {
   sections: readonly BriefPromptSection[];
   /** Provider model id; defaults to the provider id for fixture providers. */
   model?: string;
+  /**
+   * Title + abstract + section text, already concatenated. The hosted pipeline
+   * passes it so the v4 semantic checks (result outcome, stated numbers,
+   * grounded tags) run; the local profile omits it and keeps brief@3's rules.
+   */
+  groundingText?: string;
   maxOutputTokens?: number;
   temperature?: number;
   signal?: AbortSignal;
@@ -89,6 +104,8 @@ export interface GenerateBriefResult {
   attempts: number;
   /** Prompt version of the template that produced this brief. */
   promptVersion: string;
+  /** Sections the prompt had to cut, with the characters actually sent. */
+  truncation: TruncationEntry[];
 }
 
 function addUsage(total: BriefUsage | undefined, next: TokenUsage | undefined): BriefUsage {
@@ -150,15 +167,66 @@ export async function generateBrief(
 ): Promise<Result<GenerateBriefResult, BriefGenerationError>> {
   const profile: BriefPromptProfile = provider.promptProfile === 'local' ? 'local' : 'standard';
   const isLocal = profile === 'local';
+  const maxOutputTokens =
+    options.maxOutputTokens ?? provider.promptBudget?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
+  const uniformSectionBudget = provider.promptBudget?.sectionCharBudget;
+  const contextTokens = provider.promptBudget?.contextTokens;
+
+  // A uniform cap (the local profile, a scripted test) is a deliberate choice:
+  // allocation and the preflight are skipped so that path is unchanged.
+  let sectionCharBudgets: ReadonlyMap<string, number> | undefined;
+  if (uniformSectionBudget === undefined) {
+    const allocation = allocateSectionChars(
+      options.sections.map((section) => ({ id: section.id, length: section.text.length })),
+      totalCharBudget({
+        ...(contextTokens === undefined ? {} : { contextTokens }),
+        maxOutputTokens,
+      }),
+      { ceiling: SECTION_CHAR_BUDGET },
+    );
+    if (!allocation.ok) {
+      const characters = options.sections.reduce((sum, section) => sum + section.text.length, 0);
+      throw contextBudgetError({
+        sections: allocation.error.sections,
+        characters,
+        tokens: Math.ceil(characters / CHARS_PER_TOKEN),
+        ...(contextTokens === undefined ? {} : { contextTokens }),
+      });
+    }
+
+    // When the allocation leaves every section at its own length or the uniform
+    // ceiling, rendering is identical to the old 12,000 cap and the prompt keeps
+    // its uniform note. Only a real cut needs the per-section map.
+    const cuts = options.sections.some((section) => {
+      const allocated = allocation.value.get(section.id) ?? SECTION_CHAR_BUDGET;
+      return allocated < Math.min(section.text.length, SECTION_CHAR_BUDGET);
+    });
+    if (cuts) sectionCharBudgets = allocation.value;
+  }
+
   const build = buildBriefPrompt({
     source: options.source,
     sections: options.sections,
     profile,
-    ...(provider.promptBudget === undefined
-      ? {}
-      : { sectionCharBudget: provider.promptBudget.sectionCharBudget }),
+    ...(uniformSectionBudget === undefined ? {} : { sectionCharBudget: uniformSectionBudget }),
+    ...(sectionCharBudgets === undefined ? {} : { sectionCharBudgets }),
   });
-  const { prompt, promptVersion } = build;
+  const { prompt, promptVersion, truncation } = build;
+
+  // The allocation budget subtracts an estimate; check the prompt actually
+  // assembled before any HTTP so an oversized request fails as E_LLM_CONTEXT.
+  if (uniformSectionBudget === undefined && contextTokens !== undefined) {
+    const promptTokens = estimateTokens(prompt);
+    if (promptTokens + maxOutputTokens > contextTokens) {
+      throw contextBudgetError({
+        sections: options.sections.length,
+        characters: prompt.length,
+        tokens: promptTokens,
+        contextTokens,
+      });
+    }
+  }
+
   const localIndex = build.localIndex ?? [];
   const sectionIds = options.sections.map((section) => section.id);
 
@@ -168,10 +236,7 @@ export async function generateBrief(
     user: prompt,
     // A caller's budget wins; a local model's smaller output budget is the
     // fallback before the shared default.
-    maxOutputTokens:
-      options.maxOutputTokens ??
-      provider.promptBudget?.maxOutputTokens ??
-      DEFAULT_MAX_OUTPUT_TOKENS,
+    maxOutputTokens,
     temperature: options.temperature ?? 0,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   };
@@ -179,12 +244,18 @@ export async function generateBrief(
   const first = await provider.complete(request);
   const firstUsage = addUsage(undefined, first.usage);
   const firstText = isLocal ? withCitedQuotes(first.text, localIndex) : first.text;
-  const firstCheck = validateBriefCandidate(firstText, { sectionIds });
+  const validationOptions = {
+    sectionIds,
+    ...(isLocal || options.groundingText === undefined
+      ? {}
+      : { groundingText: options.groundingText }),
+  };
+  const firstCheck = validateBriefCandidate(firstText, validationOptions);
 
   if (firstCheck.ok) {
     return {
       ok: true,
-      value: { brief: firstCheck.value, usage: firstUsage, attempts: 1, promptVersion },
+      value: { brief: firstCheck.value, usage: firstUsage, attempts: 1, promptVersion, truncation },
     };
   }
 
@@ -213,10 +284,13 @@ export async function generateBrief(
   });
   const usage = addUsage(firstUsage, retry.usage);
   const retryText = isLocal ? withCitedQuotes(retry.text, localIndex) : retry.text;
-  const retryCheck = validateBriefCandidate(retryText, { sectionIds });
+  const retryCheck = validateBriefCandidate(retryText, validationOptions);
 
   if (retryCheck.ok) {
-    return { ok: true, value: { brief: retryCheck.value, usage, attempts: 2, promptVersion } };
+    return {
+      ok: true,
+      value: { brief: retryCheck.value, usage, attempts: 2, promptVersion, truncation },
+    };
   }
 
   return {

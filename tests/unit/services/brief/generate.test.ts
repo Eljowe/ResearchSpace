@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryRepository } from '../../../../src/db/memory';
-import type { CompletionRequest, LlmProvider } from '../../../../src/services/llm/provider';
+import type { Brief, CompletionRequest, LlmProvider } from '../../../../src/services/llm/provider';
 import { createMockProvider } from '../../../../src/services/llm/mock';
 import {
+  briefContentHash,
   generateGroundedBrief,
+  regenerateBriefSection,
   type GroundedBriefReady,
 } from '../../../../src/services/brief/generate';
 import type { BriefPromptSection } from '../../../../src/services/llm/prompts';
@@ -29,6 +31,19 @@ const SECTIONS: BriefPromptSection[] = [
     text: DOC_TEXT.slice(SECOND_START),
   },
 ];
+
+const ABSTRACT_TEXT = 'Sparse routing reduces the compute needed per token on three model sizes.';
+
+const ABSTRACT_SECTION: BriefPromptSection = {
+  id: 's0',
+  kind: 'abstract',
+  charStart: 0,
+  charEnd: ABSTRACT_TEXT.length,
+  text: ABSTRACT_TEXT,
+};
+
+/** The same sections, plus the detected Abstract section a real PDF supplies. */
+const SECTIONS_WITH_ABSTRACT: BriefPromptSection[] = [ABSTRACT_SECTION, ...SECTIONS];
 
 /** A local-profile answer for one section: each claim cites a sentence number. */
 function localSectionAnswer(sectionId: string, tldr: string): string {
@@ -80,6 +95,58 @@ function requireReady(
   return result;
 }
 
+interface CapturingProvider {
+  provider: LlmProvider;
+  /** User turns the pipeline sent, in call order. */
+  prompts: () => string[];
+}
+
+/** Section ids a rendered prompt asks about, from its `## id: <id>` headings. */
+function sectionIdsInPrompt(prompt: string): string[] {
+  return [...prompt.matchAll(/^## id: (\S+)[ \t]*$/gm)].flatMap((match) =>
+    match[1] === undefined ? [] : [match[1]],
+  );
+}
+
+/** The fixture brief limited to the sections this prompt asks about. */
+function fixtureForPrompt(prompt: string): Brief {
+  const fixture = validBrief();
+  const asked = new Set(sectionIdsInPrompt(prompt));
+  return {
+    ...fixture,
+    sections: fixture.sections.filter((section) => asked.has(section.sectionId)),
+  };
+}
+
+/** The fixture brief, with every user turn recorded for inspection. */
+function capturingProvider(): CapturingProvider {
+  const mock = createMockProvider({ brief: validBrief() });
+  const prompts: string[] = [];
+
+  return {
+    provider: {
+      id: 'mock',
+      label: mock.label,
+      summarise: (request) => mock.summarise(request),
+      chat: (request) => mock.chat(request),
+      complete: (request) => {
+        prompts.push(request.user);
+        // A real provider answers for the section it was asked about; the
+        // two-section fixture must not answer a one-section regeneration with
+        // an unknown section id.
+        const fixture = createMockProvider({ brief: fixtureForPrompt(request.user) });
+        return fixture.complete(request);
+      },
+    },
+    prompts: () => prompts,
+  };
+}
+
+/** One `Title:` or `Abstract:` line from a rendered prompt. */
+function promptLine(prompt: string | undefined, label: 'Title' | 'Abstract'): string | undefined {
+  return prompt?.split('\n').find((line) => line.startsWith(`${label}: `));
+}
+
 function freshInput() {
   const repository = createMemoryRepository();
   const counter = countingProvider();
@@ -96,6 +163,60 @@ function freshInput() {
     } as const,
   };
 }
+
+describe('briefContentHash', () => {
+  it('changes when only the abstract changes', async () => {
+    const base = await briefContentHash(DOC_TEXT, SECTIONS, null);
+    const repeat = await briefContentHash(DOC_TEXT, SECTIONS, null);
+    const withAbstract = await briefContentHash(DOC_TEXT, SECTIONS, 'We study sparse routing.');
+    const otherAbstract = await briefContentHash(DOC_TEXT, SECTIONS, 'We study dense routing.');
+
+    expect(repeat).toBe(base);
+    expect(withAbstract).not.toBe(base);
+    expect(otherAbstract).not.toBe(withAbstract);
+  });
+
+  it('misses the cache when only the abstract changes', async () => {
+    const { base, counter } = freshInput();
+    const source = { title: 'Routing at Scale' };
+
+    const first = requireReady(
+      await generateGroundedBrief({ ...base, source: { ...source, abstract: 'First abstract.' } }),
+    );
+    expect(first.cached).toBe(false);
+
+    const second = requireReady(
+      await generateGroundedBrief({ ...base, source: { ...source, abstract: 'Second abstract.' } }),
+    );
+
+    expect(second.cached).toBe(false);
+    expect(second.contentHash).not.toBe(first.contentHash);
+    expect(counter.calls()).toBe(2);
+  });
+
+  it('restores an abstract-bearing row without the provider when the reader has the abstract', async () => {
+    const { base, counter } = freshInput();
+    const source = {
+      title: 'Routing at Scale',
+      abstract: 'We study sparse routing across three model sizes.',
+    };
+
+    const first = requireReady(await generateGroundedBrief({ ...base, source }));
+    expect(first.cached).toBe(false);
+    expect(first.contentHash).toBe(
+      await briefContentHash(DOC_INDEX.norm, SECTIONS, source.abstract),
+    );
+
+    const restored = requireReady(await generateGroundedBrief({ ...base, source }));
+
+    expect(restored.cached).toBe(true);
+    expect(restored.contentHash).toBe(first.contentHash);
+    expect(counter.calls()).toBe(1);
+    // A call site that cannot see the abstract computes a different key, so it
+    // must never pass null and then claim the row is missing on purpose.
+    expect(await briefContentHash(DOC_INDEX.norm, SECTIONS, null)).not.toBe(first.contentHash);
+  });
+});
 
 describe('generateGroundedBrief cache identity', () => {
   it('returns the stored row without the provider when the key matches', async () => {
@@ -171,5 +292,261 @@ describe('generateGroundedBrief cache identity', () => {
     expect(ready.brief.sections.map((section) => section.sectionId)).toEqual(['s1', 's2']);
     expect(ready.brief.sections[0]?.claims[0]?.quotes[0]?.text).toBe(FIRST);
     expect(ready.brief.sections[1]?.claims[0]?.quotes[0]?.text).toBe(THIRD);
+  });
+});
+
+describe('brief generation mode', () => {
+  /** One long-profile section answer: summary plus one method claim. */
+  function longSectionAnswer(summary: string, quote: string): string {
+    return JSON.stringify({
+      summary,
+      claims: [
+        { text: 'The section describes its approach.', kind: 'method', quotes: [{ text: quote }] },
+      ],
+    });
+  }
+
+  /** The paper-level synthesis answer for the kept section ids. */
+  function longSynthesisAnswer(ids: readonly string[]): string {
+    return JSON.stringify({
+      tldr: 'Sparse routing reduces compute across the model sizes studied.',
+      sections: ids.map((sectionId) => ({
+        sectionId,
+        summary: 'This section covers the routing approach.',
+        claims: [],
+      })),
+      terms: [],
+      openQuestions: [],
+    });
+  }
+
+  function scriptedLongProvider(answers: readonly string[]): {
+    provider: LlmProvider;
+    requests: CompletionRequest[];
+  } {
+    const mock = createMockProvider({ brief: validBrief() });
+    const queue = [...answers];
+    const requests: CompletionRequest[] = [];
+
+    return {
+      requests,
+      provider: {
+        id: 'mock',
+        label: 'Scripted long provider',
+        summarise: (request) => mock.summarise(request),
+        chat: (request) => mock.chat(request),
+        complete: async (request) => {
+          requests.push(request);
+          const next = queue.shift();
+          if (next === undefined) throw new Error('provider script exhausted');
+          return { text: next, usage: { inputTokens: 1, outputTokens: 1 }, finishReason: 'stop' };
+        },
+      },
+    };
+  }
+
+  const LONG_ANSWERS = [
+    longSectionAnswer('The method uses sparse routing.', FIRST),
+    longSectionAnswer('Gains hold across sizes.', THIRD),
+    longSynthesisAnswer(['s1', 's2']),
+  ];
+
+  /**
+   * Sections long enough that both 2,000-character floors together exceed the
+   * 3,200-character budget a 2,400-token window leaves. The quote sentences stay
+   * in their own section so each one resolves.
+   */
+  const LONG_SECTIONS: BriefPromptSection[] = [FIRST, `${SECOND} ${THIRD}`].map((text, index) => {
+    let padded = text;
+    while (padded.length < 2_100) {
+      padded += ' The section then describes the setup and the evaluation protocol in detail.';
+    }
+    return { id: `s${index + 1}`, charStart: 0, charEnd: padded.length, text: padded };
+  });
+
+  it("routes mode: 'per-section' to the long path", async () => {
+    const { base } = freshInput();
+    const script = scriptedLongProvider(LONG_ANSWERS);
+
+    const ready = requireReady(
+      await generateGroundedBrief({ ...base, provider: script.provider, mode: 'per-section' }),
+    );
+
+    expect(script.requests).toHaveLength(3);
+    expect(ready.promptVersion).toBe('brief-long@1');
+    expect(ready.cached).toBe(false);
+    expect(ready.brief.sections.map((section) => section.sectionId)).toEqual(['s1', 's2']);
+  });
+
+  it("mode: 'auto' keeps the single call for a fitting document", async () => {
+    const { base, counter } = freshInput();
+
+    const ready = requireReady(await generateGroundedBrief({ ...base, mode: 'auto' }));
+
+    expect(counter.calls()).toBe(1);
+    expect(ready.promptVersion).toBe('brief@4');
+  });
+
+  it("mode: 'auto' falls back to the long path for the floor-shortfall document", async () => {
+    const { base } = freshInput();
+    const script = scriptedLongProvider(LONG_ANSWERS);
+    // Two non-empty sections each need a 2,000-character floor; this window
+    // leaves only 3,200 characters in total, so no single-call allocation
+    // exists and `generateBrief` would throw E_LLM_CONTEXT.
+    const provider: LlmProvider = {
+      ...script.provider,
+      promptBudget: { contextTokens: 2_400, maxOutputTokens: 100 },
+    };
+
+    const ready = requireReady(
+      await generateGroundedBrief({
+        ...base,
+        sections: LONG_SECTIONS,
+        provider,
+        mode: 'auto',
+      }),
+    );
+
+    expect(script.requests).toHaveLength(3);
+    expect(ready.promptVersion).toBe('brief-long@1');
+    expect(ready.brief.sections.map((section) => section.sectionId)).toEqual(['s1', 's2']);
+  });
+
+  it('stores a section the long path dropped after two failed attempts', async () => {
+    const { base } = freshInput();
+    const script = scriptedLongProvider([
+      'not json',
+      'still not json',
+      longSectionAnswer('Gains hold across sizes.', THIRD),
+      longSynthesisAnswer(['s2']),
+    ]);
+
+    const ready = requireReady(
+      await generateGroundedBrief({
+        ...base,
+        sections: LONG_SECTIONS,
+        provider: script.provider,
+        mode: 'per-section',
+      }),
+    );
+
+    // s1 failed twice and is gone from the body; the omission is stored rather
+    // than silently lost.
+    expect(ready.brief.sections.map((section) => section.sectionId)).toEqual(['s2']);
+    expect(ready.brief.skipped).toEqual([{ sectionId: 's1', code: 'E_BRIEF_SCHEMA' }]);
+    expect(script.requests).toHaveLength(4);
+  });
+});
+
+describe('prompt source', () => {
+  it('uses the detected abstract section when no abstract is stored', async () => {
+    const repository = createMemoryRepository();
+    const capture = capturingProvider();
+
+    const result = requireReady(
+      await generateGroundedBrief({
+        sourceId: 'src-section-abstract',
+        docIndex: DOC_INDEX,
+        sections: SECTIONS_WITH_ABSTRACT,
+        provider: capture.provider,
+        source: { title: 'Routing at Scale', abstract: null },
+        model: 'mock-model',
+        repository,
+      }),
+    );
+
+    const prompt = capture.prompts()[0];
+    expect(promptLine(prompt, 'Abstract')).toBe(`Abstract: ${ABSTRACT_TEXT}`);
+    // The section-derived abstract is prompt input and part of the cache key,
+    // exactly like a stored one.
+    expect(result.contentHash).toBe(
+      await briefContentHash(DOC_INDEX.norm, SECTIONS_WITH_ABSTRACT, ABSTRACT_TEXT),
+    );
+  });
+
+  it('prefers a stored abstract over the detected section', async () => {
+    const repository = createMemoryRepository();
+    const capture = capturingProvider();
+    const stored = 'The stored summary names routing as the contribution.';
+
+    const result = requireReady(
+      await generateGroundedBrief({
+        sourceId: 'src-stored-abstract',
+        docIndex: DOC_INDEX,
+        sections: SECTIONS_WITH_ABSTRACT,
+        provider: capture.provider,
+        source: { title: 'Routing at Scale', abstract: stored },
+        model: 'mock-model',
+        repository,
+      }),
+    );
+
+    expect(promptLine(capture.prompts()[0], 'Abstract')).toBe(`Abstract: ${stored}`);
+    expect(result.contentHash).toBe(
+      await briefContentHash(DOC_INDEX.norm, SECTIONS_WITH_ABSTRACT, stored),
+    );
+    expect(result.contentHash).not.toBe(
+      await briefContentHash(DOC_INDEX.norm, SECTIONS_WITH_ABSTRACT, ABSTRACT_TEXT),
+    );
+  });
+
+  it('renders Unknown when neither a stored nor a detected abstract exists', async () => {
+    const repository = createMemoryRepository();
+    const capture = capturingProvider();
+
+    requireReady(
+      await generateGroundedBrief({
+        sourceId: 'src-no-abstract',
+        docIndex: DOC_INDEX,
+        sections: SECTIONS,
+        provider: capture.provider,
+        source: { title: 'Routing at Scale', abstract: null },
+        model: 'mock-model',
+        repository,
+      }),
+    );
+
+    expect(promptLine(capture.prompts()[0], 'Abstract')).toBe('Abstract: Unknown');
+  });
+
+  it('regenerates a section with the same title and abstract as the first run', async () => {
+    const repository = createMemoryRepository();
+    const capture = capturingProvider();
+    const source = { title: 'Routing at Scale', abstract: null };
+    const section = SECTIONS_WITH_ABSTRACT.find((candidate) => candidate.id === 's2');
+    if (section === undefined) throw new Error('the s2 fixture is missing');
+
+    const first = requireReady(
+      await generateGroundedBrief({
+        sourceId: 'src-regenerate-prompt',
+        docIndex: DOC_INDEX,
+        sections: SECTIONS_WITH_ABSTRACT,
+        provider: capture.provider,
+        source,
+        model: 'mock-model',
+        repository,
+        force: true,
+      }),
+    );
+
+    const regenerated = requireReady(
+      await regenerateBriefSection({
+        existing: first,
+        section,
+        sections: SECTIONS_WITH_ABSTRACT,
+        docIndex: DOC_INDEX,
+        provider: capture.provider,
+        sourceId: 'src-regenerate-prompt',
+        source,
+        repository,
+      }),
+    );
+
+    expect(regenerated.contentHash).toBe(first.contentHash);
+    const [initialPrompt, regeneratedPrompt] = capture.prompts();
+    expect(promptLine(initialPrompt, 'Abstract')).toBe(`Abstract: ${ABSTRACT_TEXT}`);
+    expect(promptLine(regeneratedPrompt, 'Abstract')).toBe(promptLine(initialPrompt, 'Abstract'));
+    expect(promptLine(regeneratedPrompt, 'Title')).toBe(promptLine(initialPrompt, 'Title'));
+    expect(promptLine(regeneratedPrompt, 'Title')).toBe('Title: Routing at Scale');
   });
 });

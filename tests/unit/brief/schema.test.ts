@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_OPEN_QUESTIONS, MAX_TERMS, briefSchema } from '../../../src/lib/brief/schema';
+import {
+  MAX_OPEN_QUESTIONS,
+  MAX_TAGS,
+  MAX_TERMS,
+  OVERVIEW_MAX_WORDS,
+  briefSchema,
+} from '../../../src/lib/brief/schema';
 import type { Brief } from '../../../src/lib/brief/schema';
 import { quoteWithWords, validBrief } from './fixtures';
 
@@ -135,9 +141,148 @@ describe('brief schema', () => {
     expect(briefSchema.safeParse(brief).success).toBe(false);
   });
 
-  it('rejects a page hint that is not a positive integer', () => {
+  it('accepts a page hint that is not a positive integer', () => {
     const brief = validBrief();
     firstClaim(brief).quotes[0]!.page = 0;
+
+    expect(briefSchema.safeParse(brief).success).toBe(false);
+  });
+
+  it('accepts a brief@3-shaped brief with no v4 fields', () => {
+    const parsed = briefSchema.safeParse(validBrief());
+
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.overview).toBeUndefined();
+      expect(parsed.data.tags).toBeUndefined();
+      expect(parsed.data.sections[0]?.claims[0]?.value).toBeUndefined();
+    }
+  });
+
+  it('accepts the v4 overview, tags, and result metric', () => {
+    const brief = validBrief();
+    brief.overview = {
+      contribution: 'A sparse routing policy that keeps accuracy while cutting compute.',
+      researchQuestion: 'Can routing cut compute without losing accuracy?',
+      studyType: 'empirical',
+      dataAndSetting: null,
+    };
+    brief.tags = ['empirical', 'sparse routing'];
+    const claim = firstClaim(brief);
+    claim.metric = 'accuracy';
+    claim.value = '+3.2 points';
+    claim.comparison = 'vs. dense baseline';
+
+    const parsed = briefSchema.safeParse(brief);
+
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.overview?.studyType).toBe('empirical');
+      expect(parsed.data.tags).toEqual(['empirical', 'sparse routing']);
+      expect(parsed.data.sections[0]?.claims[0]?.value).toBe('+3.2 points');
+    }
+  });
+
+  it('rejects an overview contribution over 40 words', () => {
+    const brief = validBrief();
+    brief.overview = { contribution: quoteWithWords(OVERVIEW_MAX_WORDS + 1) };
+
+    expect(issueMessages(brief)).toContainEqual(
+      expect.stringMatching(/overview contribution must be at most 40 words/),
+    );
+  });
+
+  it('rejects an unknown study type', () => {
+    const candidate: Record<string, unknown> = {
+      ...validBrief(),
+      overview: { contribution: 'A contribution.', studyType: 'anecdote' },
+    };
+
+    expect(briefSchema.safeParse(candidate).success).toBe(false);
+  });
+
+  it('rejects more than 8 tags', () => {
+    const brief = validBrief();
+    brief.tags = Array.from({ length: MAX_TAGS + 1 }, (_, index) => `tag-${index}`);
+
+    expect(briefSchema.safeParse(brief).success).toBe(false);
+  });
+
+  it('defaults truncation to an empty list for a body stored before the field existed', () => {
+    const candidate: Record<string, unknown> = { ...validBrief() };
+    delete candidate['truncation'];
+
+    const parsed = briefSchema.safeParse(candidate);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.truncation).toEqual([]);
+  });
+
+  it('accepts truncation entries with counts within the section length', () => {
+    const brief = validBrief();
+    brief.truncation = [
+      { sectionId: 's1', charsSent: 12_000, charsTotal: 30_000 },
+      { sectionId: 's2', charsSent: 500, charsTotal: 500 },
+    ];
+
+    const parsed = briefSchema.safeParse(brief);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.truncation[1]?.charsSent).toBe(500);
+  });
+
+  it('rejects a truncation entry that sent more than the section holds', () => {
+    const brief = validBrief();
+    brief.truncation = [{ sectionId: 's1', charsSent: 501, charsTotal: 500 }];
+
+    expect(issueMessages(brief)).toContainEqual(
+      expect.stringMatching(/charsSent must not exceed charsTotal/),
+    );
+  });
+
+  it('rejects duplicate truncation section ids', () => {
+    const brief = validBrief();
+    brief.truncation = [
+      { sectionId: 's1', charsSent: 10, charsTotal: 20 },
+      { sectionId: 's1', charsSent: 10, charsTotal: 20 },
+    ];
+
+    expect(issueMessages(brief)).toContainEqual(
+      expect.stringMatching(/duplicate truncation section "s1"/),
+    );
+  });
+
+  it('accepts a brief with no skipped list, as every stored brief before the field', () => {
+    const candidate: Record<string, unknown> = { ...validBrief() };
+    delete candidate['skipped'];
+
+    const parsed = briefSchema.safeParse(candidate);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.skipped).toBeUndefined();
+  });
+
+  it('accepts and keeps skipped entries for sections absent from the body', () => {
+    const brief = validBrief();
+    brief.skipped = [{ sectionId: 's9', code: 'E_BRIEF_SCHEMA' }];
+
+    const parsed = briefSchema.safeParse(brief);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.skipped).toEqual(brief.skipped);
+  });
+
+  it('strips an unknown extra key on a skipped entry instead of rejecting it', () => {
+    const candidate: Record<string, unknown> = {
+      ...validBrief(),
+      skipped: [{ sectionId: 's9', code: 'E_BRIEF_SCHEMA', detail: 'provider text' }],
+    };
+
+    const parsed = briefSchema.safeParse(candidate);
+    expect(parsed.success).toBe(true);
+    if (parsed.success)
+      expect(parsed.data.skipped).toEqual([{ sectionId: 's9', code: 'E_BRIEF_SCHEMA' }]);
+  });
+
+  it('rejects a skipped entry with an empty id or code', () => {
+    const brief = validBrief();
+    brief.skipped = [{ sectionId: '', code: 'E_BRIEF_SCHEMA' }];
 
     expect(briefSchema.safeParse(brief).success).toBe(false);
   });

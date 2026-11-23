@@ -13,7 +13,7 @@ import {
   generateBrief,
   type BriefGenerationCode,
 } from '../../../../src/services/llm/brief';
-import { LOCAL_PROMPT_VERSION } from '../../../../src/services/llm/prompts';
+import { LOCAL_PROMPT_VERSION, buildBriefPrompt } from '../../../../src/services/llm/prompts';
 import { createMockProvider } from '../../../../src/services/llm/mock';
 import { validBrief } from '../../brief/fixtures';
 
@@ -309,6 +309,81 @@ describe('generateBrief', () => {
     expect(requests[0]?.user).toContain('Each section is capped at 2000 characters');
     expect(requests[0]?.user).toContain('[truncated]');
     expect(result.ok).toBe(true);
+  });
+
+  it('keeps the uniform 12000 prompt when every section fits the default budget', async () => {
+    const { provider, requests } = scriptedProvider([
+      { text: briefText(validBrief()), usage: { inputTokens: 1, outputTokens: 1 } },
+    ]);
+
+    const result = await generateBrief(provider, { source, sections });
+
+    const uniform = buildBriefPrompt({ source, sections, sectionCharBudget: 12_000 });
+    expect(requests[0]?.user).toBe(uniform.prompt);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.truncation).toEqual([]);
+  });
+
+  it('shares the total budget between twenty oversized sections', async () => {
+    const text = 'x'.repeat(15_000);
+    const manySections = Array.from({ length: 20 }, (_, index) => ({
+      id: `s${index + 1}`,
+      charStart: index * text.length,
+      charEnd: (index + 1) * text.length,
+      text,
+    }));
+    const { provider, requests } = scriptedProvider([
+      { text: briefText(validBrief()), usage: { inputTokens: 1, outputTokens: 1 } },
+    ]);
+
+    const result = await generateBrief(provider, { source, sections: manySections });
+
+    expect(requests[0]?.user).toContain('Sections may be shortened');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.truncation).toHaveLength(20);
+    for (const entry of result.value.truncation) {
+      // 96,000 budget: 2,000 floor plus a proportional share, never the old cap.
+      expect(entry.charsSent).toBeGreaterThan(4_000);
+      expect(entry.charsSent).toBeLessThan(12_000);
+      expect(entry.charsTotal).toBe(15_000);
+    }
+  });
+
+  it('refuses a set of sections whose floors alone exceed the budget', async () => {
+    const text = 'y'.repeat(3_000);
+    const tooMany = Array.from({ length: 50 }, (_, index) => ({
+      id: `s${index + 1}`,
+      charStart: index * text.length,
+      charEnd: (index + 1) * text.length,
+      text,
+    }));
+    const { provider, requests } = scriptedProvider([
+      { text: briefText(validBrief()), usage: { inputTokens: 1, outputTokens: 1 } },
+    ]);
+
+    await expect(generateBrief(provider, { source, sections: tooMany })).rejects.toMatchObject({
+      code: 'E_LLM_CONTEXT',
+    });
+    expect(requests).toHaveLength(0);
+  });
+
+  it('preflights the assembled prompt against a small provider context', async () => {
+    const text = 'z'.repeat(10_000);
+    const { provider, requests } = scriptedProvider([{ text: briefText(validBrief()) }], {
+      contextTokens: 15_000,
+    });
+
+    await expect(
+      generateBrief(provider, {
+        source,
+        sections: [
+          { id: 's1', charStart: 0, charEnd: text.length, text },
+          { id: 's2', charStart: text.length, charEnd: text.length * 2, text },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 'E_LLM_CONTEXT' });
+    expect(requests).toHaveLength(0);
   });
 
   it('maps E_LLM_TRUNCATED to an actionable sentence', () => {

@@ -4,8 +4,9 @@
  * Java/React pipeline, in the order ARCHITECTURE section 9 lists it for the
  * renderer runner:
  *
- * 1. Assemble the prompt from the detected sections (the source title comes
- *    from the repository, ranges are context only).
+ * 1. Assemble the prompt from the detected sections: the title comes from the
+ *    caller or the repository, the abstract from the stored metadata or the
+ *    detected Abstract section, and ranges are context only.
  * 2. Ask the provider through `generateBrief`, which owns the one validation
  *    retry and sums token usage across attempts.
  * 3. Anchor every claim quote against the `DocIndex` (`anchorBrief`); a quote
@@ -26,7 +27,8 @@ import { evaluateMonthlyBudget } from '../../lib/brief/budget';
 import type { ClaimAnchor, CoverageStats } from '../../lib/brief/coverage';
 import { computeCoverage } from '../../lib/brief/coverage';
 import type { Brief, BriefSection } from '../../lib/brief/schema';
-import type { BriefValidationError } from '../../lib/brief/validate';
+import type { TruncationEntry } from '../../lib/brief/truncation';
+import type { BriefValidationError, Result } from '../../lib/brief/validate';
 import type { BriefRecord, Repository } from '../../lib/db/types';
 import type { SectionNode } from '../../lib/text/sections';
 import { repository as memoryRepository } from '../../db/memory';
@@ -36,12 +38,14 @@ import { generateBrief, type BriefGenerationCode, type BriefUsage } from '../llm
 import type { LlmProvider } from '../llm/provider';
 import {
   promptVersionForProfile,
+  LONG_PROMPT_VERSION,
   type BriefPromptSection,
   type BriefPromptSource,
 } from '../llm/prompts';
 import { LlmProviderError, type LlmErrorCode } from '../llm/registry';
 import { anchorBrief } from './anchor';
 import { generateLocalBrief } from './local';
+import { generateLongBrief, type SkippedSection } from './long';
 import { createBriefStore, createBrowserBriefStore, type BriefStore } from './persistence';
 
 /** Source metadata lookup; a caller-supplied repository satisfies it. */
@@ -91,6 +95,17 @@ export interface GroundedBriefFailed extends BriefCacheIdentity {
 
 export type GroundedBriefResult = GroundedBriefReady | GroundedBriefFailed;
 
+/**
+ * How a hosted brief is asked for:
+ * - `auto` (default) makes one call, and falls back to the per-section path
+ *   only when the single-call allocation cannot be made (`E_LLM_CONTEXT`),
+ * - `single` always makes one call,
+ * - `per-section` always briefs section by section.
+ * A provider with `promptProfile: 'local'` keeps its own runner and ignores
+ * this field.
+ */
+export type BriefGenerationMode = 'auto' | 'single' | 'per-section';
+
 export interface GenerateGroundedBriefInput {
   sourceId: string;
   docIndex: DocIndex;
@@ -99,6 +114,8 @@ export interface GenerateGroundedBriefInput {
   /** Source metadata; looked up from the repository when omitted. */
   source?: BriefPromptSource;
   model?: string;
+  /** How to ask for the brief; defaults to `auto`. See `BriefGenerationMode`. */
+  mode?: BriefGenerationMode;
   /**
    * Source metadata lookup. When given without a `store`, persistence uses the
    * browser store over this repository, which is what the pipeline tests and
@@ -122,6 +139,14 @@ export interface RegenerateSectionInput {
   /** The ready result whose section is being replaced. */
   existing: GroundedBriefReady;
   section: BriefPromptSection;
+  /**
+   * The full prompt section set the brief was generated from. The prompt
+   * abstract falls back to the detected Abstract section, which is not
+   * necessarily the section regenerated, so a caller with the original set
+   * passes it to keep this run's abstract identical to the first. Defaults to
+   * the single section.
+   */
+  sections?: readonly BriefPromptSection[];
   docIndex: DocIndex;
   provider: LlmProvider;
   sourceId: string;
@@ -145,15 +170,91 @@ async function sha256Hex(text: string): Promise<string> {
 }
 
 /**
- * `contentHash = sha256(normText + "\0" + sectionRanges.join(","))`, so a
- * re-extraction or a different section set invalidates the cached brief.
+ * `contentHash = sha256(normText + "\0" + sectionRanges.join(",") + "\0" + abstract)`,
+ * so a re-extraction, a different section set, or an abstract edit invalidates
+ * the cached brief. The abstract is its own NUL segment, so appending text to
+ * the body can never reproduce another paper's key.
  */
 export async function briefContentHash(
   normText: string,
   sections: readonly BriefPromptSection[],
+  abstract: string | null,
 ): Promise<string> {
   const ranges = sections.map((section) => `${section.charStart}-${section.charEnd}`).join(',');
-  return sha256Hex(`${normText}${SEGMENT_SEPARATOR}${ranges}`);
+  return sha256Hex(`${normText}${SEGMENT_SEPARATOR}${ranges}${SEGMENT_SEPARATOR}${abstract ?? ''}`);
+}
+
+/**
+ * Title, abstract and every supplied section, joined once. The v4 prompt asks
+ * for a study type or a term copied from this text, so the validator needs the
+ * same text to check tags against.
+ *
+ * A prompt abstract that came from the abstract section is already inside that
+ * section's text, so it is not joined a second time. One that came from stored
+ * metadata is, because no section carries it.
+ */
+function groundingTextFor(
+  source: BriefPromptSource,
+  sections: readonly BriefPromptSection[],
+  abstractSection: BriefPromptSection | null,
+): string {
+  const abstractInSections =
+    abstractSection !== null && sections.some((section) => section.id === abstractSection.id);
+  return [
+    source.title,
+    abstractInSections ? '' : (source.abstract ?? ''),
+    ...sections.map((section) => section.text),
+  ].join('\n');
+}
+
+interface ResolvedPromptSource {
+  source: BriefPromptSource;
+  /** The section whose text supplied the prompt abstract, or null. */
+  abstractSection: BriefPromptSection | null;
+}
+
+/** The top-level section the detector labelled `abstract`, when it has text. */
+function abstractSectionOf(
+  sections: readonly BriefPromptSection[],
+): BriefPromptSection | undefined {
+  return sections.find(
+    (candidate) => candidate.kind === 'abstract' && candidate.text.trim().length > 0,
+  );
+}
+
+/**
+ * The prompt abstract: the stored one, else the detected Abstract section's
+ * text, else null (which the prompt renders as `Unknown`). A whitespace-only
+ * stored abstract counts as none.
+ */
+export function promptAbstractFor(
+  stored: string | null | undefined,
+  sections: readonly BriefPromptSection[],
+): string | null {
+  if (stored !== null && stored !== undefined && stored.trim().length > 0) return stored;
+  return abstractSectionOf(sections)?.text ?? null;
+}
+
+/**
+ * The source a prompt is built from: the stored abstract wins, and an
+ * abstract-less paper falls back to its detected Abstract section so the model
+ * never sees `Unknown` while the PDF has one. `abstractSection` names the
+ * section used, so the caller can keep it out of the grounding text twice.
+ */
+function resolvePromptSource(
+  source: BriefPromptSource,
+  sections: readonly BriefPromptSection[],
+): ResolvedPromptSource {
+  const stored = source.abstract ?? null;
+  if (stored !== null && stored.trim().length > 0) {
+    return { source, abstractSection: null };
+  }
+
+  const section = abstractSectionOf(sections);
+  return {
+    source: { ...source, abstract: section?.text ?? null },
+    abstractSection: section ?? null,
+  };
 }
 
 /* ------------------------------------------------------------ monthly budget */
@@ -224,6 +325,7 @@ export function buildPromptSections(
     )
     .map((section) => ({
       id: section.id,
+      kind: section.kind,
       charStart: section.charStart,
       charEnd: section.charEnd,
       text: docText.slice(section.charStart, section.charEnd),
@@ -238,7 +340,12 @@ function resolveSource(
   if (explicit !== undefined) return explicit;
   const record = repo.getSource(sourceId);
   if (record === undefined) return { title: sourceId };
-  const source: BriefPromptSource = { title: record.title, authors: record.authors };
+  const storedAbstract = record.abstract ?? null;
+  const source: BriefPromptSource = {
+    title: record.title,
+    authors: record.authors,
+    abstract: storedAbstract !== null && storedAbstract.trim().length > 0 ? storedAbstract : null,
+  };
   return record.year === null ? source : { ...source, year: record.year };
 }
 
@@ -291,6 +398,33 @@ function emptyUsage(): BriefUsage {
   return { inputTokens: 0, outputTokens: 0 };
 }
 
+/** The shape every brief runner returns; the pipeline does not care which ran. */
+interface GenerationOutcome {
+  brief: Brief;
+  usage: BriefUsage;
+  attempts: number;
+  truncation: TruncationEntry[];
+  /** Only the per-section runner drops sections; the others leave it unset. */
+  skipped?: SkippedSection[];
+}
+
+interface GenerationFailure {
+  code: BriefPipelineCode;
+  message: string;
+  issues: BriefValidationError[];
+  usage: BriefUsage;
+  attempts: number;
+}
+
+/**
+ * The floor shortfall (or the assembled-prompt preflight) that makes a
+ * single-call brief impossible. Only this error triggers the `auto` fallback;
+ * every other failure stays single-call.
+ */
+function isContextBudgetError(error: unknown): boolean {
+  return error instanceof LlmProviderError && error.code === 'E_LLM_CONTEXT';
+}
+
 /**
  * The persistence seam for one run. A caller that still passes the shared
  * repository (the browser pipeline test) gets the browser store over it; a
@@ -328,14 +462,32 @@ async function runPipeline(
 ): Promise<GroundedBriefResult> {
   const repo = input.repository ?? memoryRepository;
   const store = resolveStore(input);
-  const source = resolveSource(input.sourceId, repo, input.source);
-  const promptVersion = promptVersionForProfile(input.provider.promptProfile);
+  const storedSource = resolveSource(input.sourceId, repo, input.source);
+  const { source, abstractSection } = resolvePromptSource(storedSource, input.sections);
+  const isLocal = input.provider.promptProfile === 'local';
+  const mode: BriefGenerationMode = input.mode ?? 'auto';
   const model = input.model ?? input.provider.id;
   const createdAt = input.now === undefined ? new Date().toISOString() : input.now();
+  const groundingText = groundingTextFor(source, input.sections, abstractSection);
 
   input.onPhase?.('prompt');
-  const contentHash = await briefContentHash(input.docIndex.norm, input.sections);
-  const identity: BriefCacheIdentity = { contentHash, promptVersion, model };
+  const contentHash = await briefContentHash(
+    input.docIndex.norm,
+    input.sections,
+    source.abstract ?? null,
+  );
+  // The local profile and a forced per-section run have a known prompt family
+  // before the call; `auto` starts on the single-call key and switches only when
+  // that call cannot be allocated.
+  let identity: BriefCacheIdentity = {
+    contentHash,
+    promptVersion: isLocal
+      ? promptVersionForProfile('local')
+      : mode === 'per-section'
+        ? LONG_PROMPT_VERSION
+        : promptVersionForProfile(input.provider.promptProfile),
+    model,
+  };
 
   if (options.useCache) {
     const cached = await store.load(input.sourceId, identity);
@@ -345,22 +497,51 @@ async function runPipeline(
   }
 
   input.onPhase?.('model');
-  let generation;
+  let generation: Result<GenerationOutcome, GenerationFailure>;
   try {
-    generation =
-      input.provider.promptProfile === 'local'
-        ? await generateLocalBrief(input.provider, {
-            source,
-            sections: input.sections,
-            model,
-            ...(input.signal === undefined ? {} : { signal: input.signal }),
-          })
-        : await generateBrief(input.provider, {
-            source,
-            sections: input.sections,
-            model,
-            ...(input.signal === undefined ? {} : { signal: input.signal }),
-          });
+    if (isLocal) {
+      generation = await generateLocalBrief(input.provider, {
+        source,
+        sections: input.sections,
+        model,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      });
+    } else if (mode === 'per-section') {
+      generation = await generateLongBrief(input.provider, {
+        source,
+        sections: input.sections,
+        model,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      });
+    } else {
+      try {
+        generation = await generateBrief(input.provider, {
+          source,
+          sections: input.sections,
+          model,
+          groundingText,
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
+        });
+      } catch (error) {
+        if (mode !== 'auto' || !isContextBudgetError(error)) throw error;
+
+        // The single call cannot be allocated. A long brief may already exist
+        // on its own cache key; check it before repeating the section calls.
+        identity = { contentHash, promptVersion: LONG_PROMPT_VERSION, model };
+        if (options.useCache) {
+          const cached = await store.load(input.sourceId, identity);
+          if (cached !== null) {
+            return makeReady(cached, identity, true, null);
+          }
+        }
+        generation = await generateLongBrief(input.provider, {
+          source,
+          sections: input.sections,
+          model,
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
+        });
+      }
+    }
   } catch (error) {
     return {
       status: 'failed',
@@ -386,16 +567,24 @@ async function runPipeline(
   }
 
   input.onPhase?.('grounding');
-  const anchors = anchorBrief(input.docIndex, generation.value.brief);
-  const coverage = computeCoverage(generation.value.brief, anchors);
+  const skipped = generation.value.skipped ?? [];
+  const brief: Brief = {
+    ...generation.value.brief,
+    truncation: generation.value.truncation,
+    // A section the long path dropped is stored, not forgotten: a brief that
+    // silently omits one is the failure this field exists to remove.
+    ...(skipped.length === 0 ? {} : { skipped }),
+  };
+  const anchors = anchorBrief(input.docIndex, brief);
+  const coverage = computeCoverage(brief, anchors);
 
   const stored = await persistBrief(store, {
     id: '',
     sourceId: input.sourceId,
-    contentHash,
-    promptVersion,
-    model,
-    brief: generation.value.brief,
+    contentHash: identity.contentHash,
+    promptVersion: identity.promptVersion,
+    model: identity.model,
+    brief,
     anchors,
     coverage,
     usage: generation.value.usage,
@@ -429,7 +618,12 @@ export async function regenerateBriefSection(
 ): Promise<GroundedBriefResult> {
   const repo = input.repository ?? memoryRepository;
   const store = resolveStore(input);
-  const source = resolveSource(input.sourceId, repo, input.source);
+  const storedSource = resolveSource(input.sourceId, repo, input.source);
+  // The abstract fallback needs the whole section set: regenerating a body
+  // section alone cannot see the paper's Abstract section. The grounding text
+  // still sees only the regenerated section, so the quote check stays scoped.
+  const contextSections = input.sections ?? [input.section];
+  const { source, abstractSection } = resolvePromptSource(storedSource, contextSections);
   const identity: BriefCacheIdentity = {
     contentHash: input.existing.contentHash,
     promptVersion: input.existing.promptVersion,
@@ -443,6 +637,7 @@ export async function regenerateBriefSection(
       source,
       sections: [input.section],
       model: identity.model,
+      groundingText: groundingTextFor(source, [input.section], abstractSection),
       ...(input.signal === undefined ? {} : { signal: input.signal }),
     });
   } catch (error) {
@@ -489,7 +684,14 @@ export async function regenerateBriefSection(
     };
   }
 
-  const mergedBrief = mergeSection(input.existing.brief, section);
+  const mergedBrief: Brief = {
+    ...mergeSection(input.existing.brief, section),
+    truncation: mergeTruncation(
+      input.existing.brief.truncation,
+      generation.value.truncation,
+      section.sectionId,
+    ),
+  };
   const mergedAnchors = [
     ...input.existing.anchors.filter((anchor) => anchor.sectionId !== section.sectionId),
     ...sectionAnchors,
@@ -533,4 +735,19 @@ function mergeSection(brief: Brief, replacement: BriefSection): Brief {
       sectionIndex === index ? replacement : section,
     ),
   };
+}
+
+/**
+ * Regenerating one section replaces its truncation entry with what the new
+ * prompt actually sent; every other section's entry is kept unchanged.
+ */
+function mergeTruncation(
+  existing: readonly TruncationEntry[],
+  replacement: readonly TruncationEntry[],
+  sectionId: string,
+): TruncationEntry[] {
+  return [
+    ...existing.filter((entry) => entry.sectionId !== sectionId),
+    ...replacement.filter((entry) => entry.sectionId === sectionId),
+  ];
 }

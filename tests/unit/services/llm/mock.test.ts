@@ -56,6 +56,18 @@ describe('mock provider', () => {
     expect(buildMockBrief(request)).toEqual(buildMockBrief(request));
   });
 
+  it('does not fabricate the v4 overview or tags', () => {
+    const parsed = briefSchema.parse(buildMockBrief(request));
+
+    expect(parsed.overview).toBeUndefined();
+    expect(parsed.tags).toBeUndefined();
+    for (const claim of parsed.sections.flatMap((section) => section.claims)) {
+      expect(claim.metric).toBeUndefined();
+      expect(claim.value).toBeUndefined();
+      expect(claim.comparison).toBeUndefined();
+    }
+  });
+
   it('labels fixture claims by their meaning, not their position', () => {
     const brief = buildMockBrief(request);
     const kinds = brief.sections.flatMap((section) => section.claims).map((claim) => claim.kind);

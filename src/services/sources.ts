@@ -83,6 +83,18 @@ export interface SourceOverview {
   year: number | null;
   venue: string | null;
   citeKey: string;
+  /**
+   * Stored `sources.abstract`, or null when the row has none. It is the brief
+   * prompt's abstract block and part of the brief's `contentHash`, so the
+   * reader must hash with the same value generation used. `sources_list`
+   * already carries it, so reading it costs no extra call.
+   */
+  abstract: string | null;
+}
+
+/** A whitespace-only abstract is the same as none, for the prompt and the hash. */
+function storedAbstract(value: string | null | undefined): string | null {
+  return value !== null && value !== undefined && value.trim().length > 0 ? value : null;
 }
 
 /** Library list query; `hiddenIds` only applies to the browser fallback. */
@@ -191,6 +203,7 @@ export async function getSourceOverview(sourceId: string): Promise<SourceOvervie
       year: source.year,
       venue: venue.length > 0 ? venue : null,
       citeKey: noteRefSourceFor(source).citeKey,
+      abstract: storedAbstract(source.abstract),
     };
   }
 
@@ -203,6 +216,7 @@ export async function getSourceOverview(sourceId: string): Promise<SourceOvervie
     year: row.year,
     venue: row.container,
     citeKey: row.citeKey,
+    abstract: storedAbstract(row.abstract),
   };
 }
 

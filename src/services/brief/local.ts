@@ -30,6 +30,7 @@ import {
   type BriefValidationError,
   type Result,
 } from '../../lib/brief/validate';
+import type { TruncationEntry } from '../../lib/brief/truncation';
 import { wordCount } from '../../lib/text/sentences';
 import { generateBrief, type BriefGenerationError, type BriefUsage } from '../llm/brief';
 import type { BriefPromptSection, BriefPromptSource } from '../llm/prompts';
@@ -46,6 +47,8 @@ export interface LocalBriefResult {
   brief: Brief;
   usage: BriefUsage;
   attempts: number;
+  /** Sections the prompt had to cut, with the characters actually sent. */
+  truncation: TruncationEntry[];
 }
 
 const TLDR_SYSTEM_PROMPT =
@@ -169,6 +172,7 @@ export async function generateLocalBrief(
   const termKeys = new Set<string>();
   const openQuestions: string[] = [];
   const questionKeys = new Set<string>();
+  const truncation: TruncationEntry[] = [];
   let firstSectionTldr: string | undefined;
 
   for (const section of options.sections) {
@@ -202,6 +206,7 @@ export async function generateLocalBrief(
     if (firstSectionTldr === undefined) firstSectionTldr = result.value.brief.tldr;
     collectTerms(terms, termKeys, result.value.brief.terms);
     collectQuestions(openQuestions, questionKeys, result.value.brief.openQuestions);
+    truncation.push(...result.value.truncation);
   }
 
   if (mergedSections.length === 0) {
@@ -242,6 +247,7 @@ export async function generateLocalBrief(
     sections: mergedSections,
     terms,
     openQuestions,
+    truncation,
   };
 
   const validated = validateBriefCandidate(JSON.stringify(brief), { sectionIds });
@@ -258,5 +264,5 @@ export async function generateLocalBrief(
     };
   }
 
-  return { ok: true, value: { brief: validated.value, usage, attempts } };
+  return { ok: true, value: { brief: validated.value, usage, attempts, truncation } };
 }

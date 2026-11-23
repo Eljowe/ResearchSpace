@@ -1,5 +1,5 @@
 /**
- * Brief prompt assembly. The hosted prompt text lives in `prompts/brief.v3.md`;
+ * Brief prompt assembly. The hosted prompt text lives in `prompts/brief.v4.md`;
  * the local sentence-citation profile lives in `prompts/brief.local.v1.md`.
  * This module only interpolates the delimited variables documented there.
  *
@@ -8,14 +8,26 @@
  */
 
 import briefLocalV1Raw from '../../../prompts/brief.local.v1.md?raw';
-import briefV3Raw from '../../../prompts/brief.v3.md?raw';
+import briefLongV1Raw from '../../../prompts/brief.long.v1.md?raw';
+import briefV4Raw from '../../../prompts/brief.v4.md?raw';
 import type { LocalSentenceIndex } from '../../lib/brief/citations';
+import type { TruncationEntry } from '../../lib/brief/truncation';
+import type { SectionKind } from '../../lib/text/sections';
 import { splitSentences } from '../../lib/text/sentences';
 
-export const PROMPT_VERSION = 'brief@3';
+export const PROMPT_VERSION = 'brief@4';
 
 /** Version of the local profile that asks for sentence numbers instead of quotes. */
 export const LOCAL_PROMPT_VERSION = 'brief-local@1';
+
+/**
+ * Version of the per-section ("long document") profile. Its own version string
+ * keeps the cache key separate from `brief@4` and `brief-local@1`.
+ */
+export const LONG_PROMPT_VERSION = 'brief-long@1';
+
+/** Output budget for one section answer; a section brief is small. */
+export const LONG_SECTION_MAX_OUTPUT_TOKENS = 2_000;
 
 /** Standard prompts for quote text; local numbers sentences the app copies. */
 export type BriefPromptProfile = 'standard' | 'local';
@@ -23,17 +35,35 @@ export type BriefPromptProfile = 'standard' | 'local';
 /** Per-section character budget (~3k tokens). Longer sections are truncated. */
 export const SECTION_CHAR_BUDGET = 12_000;
 
+/** Longest abstract the standard prompt shows, before its `[truncated]` marker. */
+export const ABSTRACT_MAX_CHARS = 2_000;
+
+/** Marker appended to an abstract that had to be cut, kept on one line. */
+export const ABSTRACT_TRUNCATION_MARKER = ' [truncated]';
+
 export const TRUNCATION_MARKER = '\n[truncated]\n';
 
 export interface BriefPromptSource {
   title: string;
   authors?: readonly string[];
   year?: number | string;
+  /**
+   * Stored abstract or detected abstract-section text; rendered by the
+   * standard profile and absent from the brief-local@1 profile. `null` and an
+   * empty string both render as `Unknown`.
+   */
+  abstract?: string | null;
 }
 
 export interface BriefPromptSection {
   /** Section id from the detected section tree, e.g. `s1`. */
   id: string;
+  /**
+   * Detected heading kind from the section tree. Never rendered; the brief
+   * pipeline uses an `abstract` section as the prompt abstract when the source
+   * stores none. Undefined for a hand-built section.
+   */
+  kind?: SectionKind;
   /** Original `docText` offsets, end-exclusive. */
   charStart: number;
   charEnd: number;
@@ -45,10 +75,17 @@ export interface BuildBriefPromptInput {
   source: BriefPromptSource;
   sections: readonly BriefPromptSection[];
   /**
-   * Per-section character cap. Defaults to `SECTION_CHAR_BUDGET`; a provider
-   * with a small context window (a local model) passes its own smaller value.
+   * Uniform per-section character cap. Defaults to `SECTION_CHAR_BUDGET`; a
+   * provider with a small context window (a local model) passes its own smaller
+   * value.
    */
   sectionCharBudget?: number;
+  /**
+   * Per-section caps from `allocateSectionChars`, keyed by section id. When a
+   * section has no entry the uniform cap applies. Used when the total budget has
+   * to be shared instead of capping every section at the same number.
+   */
+  sectionCharBudgets?: ReadonlyMap<string, number>;
   /** Prompt shape to build; defaults to `standard`, which quotes verbatim. */
   profile?: BriefPromptProfile;
 }
@@ -71,8 +108,11 @@ export interface LocalSectionIndexEntry extends LocalSentenceIndex {
 export interface BriefPromptBuild {
   prompt: string;
   promptVersion: string;
-  /** Ids of sections that were cut in the middle, in input order. */
-  truncatedSectionIds: string[];
+  /**
+   * Sections that were cut in the middle, in input order, with the characters
+   * actually sent (marker excluded) and the section's full length.
+   */
+  truncation: TruncationEntry[];
   /** Local profile only: the numbered sentences the prompt rendered. */
   localIndex?: readonly LocalSectionIndexEntry[];
 }
@@ -141,9 +181,11 @@ function localSectionSentences(text: string, charBudget: number): LocalSectionSe
 export function buildLocalSectionIndex(
   sections: readonly BriefPromptSection[],
   sectionCharBudget: number = SECTION_CHAR_BUDGET,
+  sectionCharBudgets?: ReadonlyMap<string, number>,
 ): LocalSectionIndexEntry[] {
   return sections.map((section) => {
-    const local = localSectionSentences(section.text, sectionCharBudget);
+    const budget = sectionCharBudgets?.get(section.id) ?? sectionCharBudget;
+    const local = localSectionSentences(section.text, budget);
     return {
       sectionId: section.id,
       charStart: section.charStart,
@@ -172,6 +214,18 @@ function formatTitle(title: string): string {
   return text.length > 0 ? text : 'Untitled';
 }
 
+/**
+ * The abstract on one line: whitespace collapsed, cut at `ABSTRACT_MAX_CHARS`
+ * with a marker. It is model input only, so the marker is plain text and does
+ * not carry the section `[truncated]` framing.
+ */
+function formatAbstract(abstract: string | null | undefined): string {
+  const collapsed = (abstract ?? '').replace(/\s+/g, ' ').trim();
+  if (collapsed.length === 0) return 'Unknown';
+  if (collapsed.length <= ABSTRACT_MAX_CHARS) return collapsed;
+  return `${collapsed.slice(0, ABSTRACT_MAX_CHARS).trimEnd()}${ABSTRACT_TRUNCATION_MARKER}`;
+}
+
 /** Literal replacement only: placeholder values are never re-interpreted. */
 function fillTemplate(template: string, values: ReadonlyMap<string, string>): string {
   let output = template;
@@ -190,12 +244,29 @@ function budgetNote(charBudget: number): string {
   );
 }
 
-function renderSections(sections: readonly BriefPromptSection[], charBudget: number): string {
+/**
+ * The note for a shared total budget, where no single cap describes the call.
+ * It deliberately names no number: a per-section allocation varies.
+ */
+function sharedBudgetNote(): string {
+  return (
+    "Sections may be shortened to fit this model's context window. A shortened " +
+    'section is cut in the middle, marked with [truncated], and only the visible ' +
+    'text is available for quoting.'
+  );
+}
+
+function renderSections(
+  sections: readonly BriefPromptSection[],
+  charBudget: number,
+  sectionCharBudgets?: ReadonlyMap<string, number>,
+): string {
   if (sections.length === 0) return '(no sections were supplied)';
 
   return sections
     .map((section) => {
-      const body = truncateMiddle(section.text, charBudget);
+      const budget = sectionCharBudgets?.get(section.id) ?? charBudget;
+      const body = truncateMiddle(section.text, budget);
       return `## id: ${section.id}\n${section.charStart}-${section.charEnd}\n${body.text}`;
     })
     .join('\n\n');
@@ -224,6 +295,59 @@ export function promptVersionForProfile(profile: BriefPromptProfile | undefined)
   return profile === 'local' ? LOCAL_PROMPT_VERSION : PROMPT_VERSION;
 }
 
+export interface BuildLongSectionPromptInput {
+  source: BriefPromptSource;
+  section: BriefPromptSection;
+  /** Display label for the heading; falls back to the section id. */
+  sectionTitle?: string;
+}
+
+export interface LongSectionPromptBuild {
+  prompt: string;
+  promptVersion: string;
+  /** The entry for this section when it exceeded `SECTION_CHAR_BUDGET`. */
+  truncation: TruncationEntry[];
+}
+
+/**
+ * Build the user turn for one section of a long-document brief. The section is
+ * cut with `visibleParts`/`SECTION_CHAR_BUDGET`, exactly like the standard
+ * builder, and the cut is recorded so the brief can say how much was sent.
+ */
+export function buildLongSectionPrompt(input: BuildLongSectionPromptInput): LongSectionPromptBuild {
+  const parts = visibleParts(input.section.text, SECTION_CHAR_BUDGET);
+  const body = parts.truncated
+    ? `${parts.head}${TRUNCATION_MARKER}${parts.tail}`
+    : input.section.text;
+  const title = input.sectionTitle?.trim();
+
+  const values = new Map<string, string>([
+    ['TITLE', formatTitle(input.source.title)],
+    ['AUTHORS', formatAuthors(input.source.authors)],
+    ['YEAR', formatYear(input.source.year)],
+    ['ABSTRACT', formatAbstract(input.source.abstract)],
+    ['SECTION_ID', input.section.id],
+    ['SECTION_TITLE', title !== undefined && title.length > 0 ? title : input.section.id],
+    ['CHAR_START', String(input.section.charStart)],
+    ['CHAR_END', String(input.section.charEnd)],
+    ['SECTION_TEXT', body],
+  ]);
+
+  return {
+    prompt: fillTemplate(briefLongV1Raw, values),
+    promptVersion: LONG_PROMPT_VERSION,
+    truncation: parts.truncated
+      ? [
+          {
+            sectionId: input.section.id,
+            charsSent: parts.head.length + parts.tail.length,
+            charsTotal: input.section.text.length,
+          },
+        ]
+      : [],
+  };
+}
+
 /**
  * Build the user turn for a brief request. The returned `promptVersion` is
  * stored on the brief row and in the cache key.
@@ -235,29 +359,43 @@ export function promptVersionForProfile(profile: BriefPromptProfile | undefined)
 export function buildBriefPrompt(input: BuildBriefPromptInput): BriefPromptBuild {
   const profile = input.profile ?? 'standard';
   const charBudget = input.sectionCharBudget ?? SECTION_CHAR_BUDGET;
-  const truncatedSectionIds = input.sections
-    .filter((section) => section.text.length > charBudget)
-    .map((section) => section.id);
+  const truncation: TruncationEntry[] = [];
+  for (const section of input.sections) {
+    const budget = input.sectionCharBudgets?.get(section.id) ?? charBudget;
+    const parts = visibleParts(section.text, budget);
+    if (!parts.truncated) continue;
+    truncation.push({
+      sectionId: section.id,
+      charsSent: parts.head.length + parts.tail.length,
+      charsTotal: section.text.length,
+    });
+  }
 
   const localIndex =
-    profile === 'local' ? buildLocalSectionIndex(input.sections, charBudget) : undefined;
+    profile === 'local'
+      ? buildLocalSectionIndex(input.sections, charBudget, input.sectionCharBudgets)
+      : undefined;
   const values = new Map<string, string>([
     ['TITLE', formatTitle(input.source.title)],
     ['AUTHORS', formatAuthors(input.source.authors)],
     ['YEAR', formatYear(input.source.year)],
-    ['BUDGET_NOTE', budgetNote(charBudget)],
+    ['ABSTRACT', formatAbstract(input.source.abstract)],
+    [
+      'BUDGET_NOTE',
+      input.sectionCharBudgets === undefined ? budgetNote(charBudget) : sharedBudgetNote(),
+    ],
     [
       'SECTIONS',
       localIndex === undefined
-        ? renderSections(input.sections, charBudget)
+        ? renderSections(input.sections, charBudget, input.sectionCharBudgets)
         : renderLocalSections(localIndex),
     ],
   ]);
 
   const build: BriefPromptBuild = {
-    prompt: fillTemplate(localIndex === undefined ? briefV3Raw : briefLocalV1Raw, values),
+    prompt: fillTemplate(localIndex === undefined ? briefV4Raw : briefLocalV1Raw, values),
     promptVersion: promptVersionForProfile(profile),
-    truncatedSectionIds,
+    truncation,
   };
   return localIndex === undefined ? build : { ...build, localIndex };
 }

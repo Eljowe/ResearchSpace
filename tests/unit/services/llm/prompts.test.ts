@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import promptSource from '../../../../prompts/brief.v3.md?raw';
+import promptSource from '../../../../prompts/brief.v4.md?raw';
 import {
+  ABSTRACT_MAX_CHARS,
+  ABSTRACT_TRUNCATION_MARKER,
   LOCAL_PROMPT_VERSION,
   PROMPT_VERSION,
   SECTION_CHAR_BUDGET,
@@ -21,11 +23,11 @@ const sections = [
 ];
 
 describe('buildBriefPrompt', () => {
-  it('uses brief@3 and leaves no placeholder behind', () => {
-    expect(PROMPT_VERSION).toBe('brief@3');
+  it('uses brief@4 and leaves no placeholder behind', () => {
+    expect(PROMPT_VERSION).toBe('brief@4');
     const { prompt, promptVersion } = buildBriefPrompt({ source, sections });
 
-    expect(promptVersion).toBe('brief@3');
+    expect(promptVersion).toBe('brief@4');
     expect(prompt).toContain('6 to 35 words');
     expect(prompt).not.toContain('{{');
   });
@@ -44,14 +46,51 @@ describe('buildBriefPrompt', () => {
     expect(prompt).toContain('Title: Untitled');
     expect(prompt).toContain('Authors: Unknown');
     expect(prompt).toContain('Year: Unknown');
+    expect(prompt).toContain('Abstract: Unknown');
+  });
+
+  it('interpolates the abstract on one line', () => {
+    const { prompt } = buildBriefPrompt({
+      source: { ...source, abstract: '  We study routing.\n\nIt cuts compute.  ' },
+      sections,
+    });
+
+    expect(prompt).toContain('Abstract: We study routing. It cuts compute.');
+    expect(prompt).not.toContain('{{');
+  });
+
+  it('renders a null abstract as Unknown', () => {
+    const { prompt } = buildBriefPrompt({ source: { ...source, abstract: null }, sections });
+
+    expect(prompt).toContain('Abstract: Unknown');
+  });
+
+  it('truncates an over-long abstract and marks it', () => {
+    const abstract = 'a'.repeat(ABSTRACT_MAX_CHARS + 500);
+    const { prompt } = buildBriefPrompt({ source: { ...source, abstract }, sections });
+
+    expect(prompt).toContain(`${'a'.repeat(ABSTRACT_MAX_CHARS)}${ABSTRACT_TRUNCATION_MARKER}`);
+    expect(prompt).not.toContain('a'.repeat(ABSTRACT_MAX_CHARS + 1));
+    expect(prompt).not.toContain('{{');
   });
 
   it('renders each section as id, char range, then text', () => {
-    const { prompt, truncatedSectionIds } = buildBriefPrompt({ source, sections });
+    const { prompt, truncation } = buildBriefPrompt({ source, sections });
 
     expect(prompt).toContain('## id: s1\n0-120\nWe introduce a routing policy.');
     expect(prompt).toContain('## id: s2\n120-400\nResults improve on all baselines.');
-    expect(truncatedSectionIds).toEqual([]);
+    expect(truncation).toEqual([]);
+  });
+
+  it('ignores a section kind, which only feeds the abstract fallback', () => {
+    const plain = buildBriefPrompt({ source, sections });
+    const labelled = buildBriefPrompt({
+      source,
+      sections: sections.map((section) => ({ ...section, kind: 'abstract' as const })),
+    });
+
+    expect(labelled.prompt).toBe(plain.prompt);
+    expect(labelled.prompt).not.toContain('abstract as');
   });
 
   it('states the character budget in the prompt', () => {
@@ -61,18 +100,27 @@ describe('buildBriefPrompt', () => {
     expect(prompt).toContain('[truncated]');
   });
 
-  it('truncates a 20k-character section in the middle and lists it', () => {
+  it('truncates a 20k-character section in the middle and records what was sent', () => {
     const longText = 'a'.repeat(20_000);
-    const { prompt, truncatedSectionIds } = buildBriefPrompt({
+    const { prompt, truncation } = buildBriefPrompt({
       source,
       sections: [{ id: 's-long', charStart: 0, charEnd: longText.length, text: longText }],
     });
 
-    expect(truncatedSectionIds).toEqual(['s-long']);
+    expect(truncation).toEqual([
+      {
+        sectionId: 's-long',
+        charsSent: SECTION_CHAR_BUDGET - TRUNCATION_MARKER.length,
+        charsTotal: 20_000,
+      },
+    ]);
     expect(prompt).toContain(TRUNCATION_MARKER.trim());
     expect(prompt).not.toContain(longText);
-    expect(prompt.length).toBeLessThan(20_000);
     expect(prompt).toContain('## id: s-long');
+    const sectionStart = prompt.indexOf('## id: s-long');
+    const taskStart = prompt.indexOf('## Task');
+    expect(taskStart).toBeGreaterThan(sectionStart);
+    expect(prompt.slice(sectionStart, taskStart).length).toBeLessThan(SECTION_CHAR_BUDGET + 100);
   });
 
   it('keeps a section exactly at the budget and truncates one character more', () => {
@@ -85,25 +133,31 @@ describe('buildBriefPrompt', () => {
       sections: [{ id: 's2', charStart: 0, charEnd: 1, text: 'b'.repeat(SECTION_CHAR_BUDGET + 1) }],
     });
 
-    expect(atBudget.truncatedSectionIds).toEqual([]);
-    expect(overBudget.truncatedSectionIds).toEqual(['s2']);
+    expect(atBudget.truncation).toEqual([]);
+    expect(overBudget.truncation).toEqual([
+      {
+        sectionId: 's2',
+        charsSent: SECTION_CHAR_BUDGET - TRUNCATION_MARKER.length,
+        charsTotal: SECTION_CHAR_BUDGET + 1,
+      },
+    ]);
   });
 
   it('caps sections at 12000 characters when no override is given', () => {
     const longText = 'e'.repeat(5_000);
-    const { prompt, truncatedSectionIds } = buildBriefPrompt({
+    const { prompt, truncation } = buildBriefPrompt({
       source,
       sections: [{ id: 's-default', charStart: 0, charEnd: longText.length, text: longText }],
     });
 
     expect(SECTION_CHAR_BUDGET).toBe(12_000);
     expect(prompt).toContain('Each section is capped at 12000 characters');
-    expect(truncatedSectionIds).toEqual([]);
+    expect(truncation).toEqual([]);
   });
 
   it('uses an explicit section budget for truncation and the note', () => {
     const longText = 'd'.repeat(5_000);
-    const { prompt, truncatedSectionIds } = buildBriefPrompt({
+    const { prompt, truncation } = buildBriefPrompt({
       source,
       sections: [{ id: 's-local', charStart: 0, charEnd: longText.length, text: longText }],
       sectionCharBudget: 2_000,
@@ -112,7 +166,41 @@ describe('buildBriefPrompt', () => {
     expect(prompt).toContain('Each section is capped at 2000 characters');
     expect(prompt).toContain('[truncated]');
     expect(prompt).not.toContain(longText);
-    expect(truncatedSectionIds).toEqual(['s-local']);
+    expect(truncation).toEqual([
+      { sectionId: 's-local', charsSent: 2_000 - TRUNCATION_MARKER.length, charsTotal: 5_000 },
+    ]);
+  });
+
+  it('applies a per-section map and the shared note where no single cap exists', () => {
+    const longText = 'f'.repeat(5_000);
+    const { prompt, truncation } = buildBriefPrompt({
+      source,
+      sections: [
+        { id: 's1', charStart: 0, charEnd: longText.length, text: longText },
+        {
+          id: 's2',
+          charStart: longText.length,
+          charEnd: longText.length + 39,
+          text: 'Results improve on all baselines.',
+        },
+      ],
+      sectionCharBudgets: new Map([
+        ['s1', 2_000],
+        ['s2', 8_000],
+      ]),
+    });
+
+    expect(prompt).toContain('Sections may be shortened to fit');
+    expect(prompt).not.toContain('Each section is capped at');
+    expect(truncation).toEqual([
+      { sectionId: 's1', charsSent: 2_000 - TRUNCATION_MARKER.length, charsTotal: 5_000 },
+    ]);
+    const firstSection = prompt.slice(prompt.indexOf('## id: s1'), prompt.indexOf('## id: s2'));
+    expect(firstSection).toContain('[truncated]');
+    expect(firstSection.length).toBeLessThan(2_000 + 100);
+    const secondSection = prompt.slice(prompt.indexOf('## id: s2')).split('## Task')[0] ?? '';
+    expect(secondSection).not.toContain('[truncated]');
+    expect(secondSection).toContain('Results improve on all baselines.');
   });
 
   it('keeps the claim-kind taxonomy and the conservative tiebreak', () => {
@@ -171,7 +259,9 @@ describe('buildBriefPrompt local profile', () => {
       profile: 'local',
     });
 
-    expect(build.truncatedSectionIds).toEqual(['s-long']);
+    expect(build.truncation).toEqual([
+      { sectionId: 's-long', charsSent: 200 - TRUNCATION_MARKER.length, charsTotal: text.length },
+    ]);
     expect(build.prompt).toContain('\n[truncated]\n');
     const entry = build.localIndex?.[0];
     expect(entry).toBeDefined();

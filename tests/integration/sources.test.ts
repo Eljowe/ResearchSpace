@@ -19,6 +19,7 @@ import {
 } from '../../src/services/contracts';
 import {
   deleteSource,
+  getSourceOverview,
   listSources,
   resetBrowserReadingStatus,
   setReadingStatus,
@@ -253,6 +254,20 @@ describe('sources_list rows', () => {
     expect(plain).toBeDefined();
     expect(plain?.abstract).toBeNull();
     expect(plain?.url).toBeNull();
+  });
+});
+
+describe('getSourceOverview', () => {
+  it('carries the stored abstract the brief prompt and its content hash need', async () => {
+    const detailed = await getSourceOverview('src-001');
+    expect(detailed?.abstract).toBe(
+      'Sparse routing reaches dense-model quality with far fewer floating point operations per token, and a small load-balancing loss keeps expert utilisation stable.',
+    );
+
+    // Same normalisation generation applies: no abstract and a blank one both
+    // hash as null, so the reader can pass this value straight to the hash.
+    const plain = await getSourceOverview('src-004');
+    expect(plain?.abstract).toBeNull();
   });
 });
 

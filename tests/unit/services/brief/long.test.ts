@@ -1,0 +1,217 @@
+import { describe, expect, it } from 'vitest';
+import { generateLongBrief } from '../../../../src/services/brief/long';
+import type { CompletionRequest, LlmProvider } from '../../../../src/services/llm/provider';
+import { createMockProvider } from '../../../../src/services/llm/mock';
+import {
+  SECTION_CHAR_BUDGET,
+  TRUNCATION_MARKER,
+  type BriefPromptSection,
+} from '../../../../src/services/llm/prompts';
+import { validBrief } from '../../brief/fixtures';
+
+const S1_TEXT = 'We use sparse routing with a top two policy.';
+const S2_TEXT = 'Sparse routing reduces the compute needed per token.';
+const S3_TEXT = 'Gains hold across all three model sizes studied.';
+
+const USAGE = { inputTokens: 2, outputTokens: 3 };
+
+function section(id: string, text: string): BriefPromptSection {
+  return { id, charStart: 0, charEnd: text.length, text };
+}
+
+const SECTIONS: BriefPromptSection[] = [
+  section('s1', S1_TEXT),
+  section('s2', S2_TEXT),
+  section('s3', S3_TEXT),
+];
+
+/** One section answer: a summary and a single method claim quoting `quote`. */
+function sectionAnswer(summary: string, quote: string): string {
+  return JSON.stringify({
+    summary,
+    claims: [
+      { text: 'The section describes its approach.', kind: 'method', quotes: [{ text: quote }] },
+    ],
+  });
+}
+
+/** The paper-level synthesis answer for the given kept section ids. */
+function synthesisAnswer(ids: readonly string[]): string {
+  return JSON.stringify({
+    tldr: 'Sparse routing reduces compute across the model sizes studied.',
+    sections: ids.map((sectionId) => ({
+      sectionId,
+      summary: 'This section covers the routing approach.',
+      claims: [],
+    })),
+    terms: [{ term: 'sparse routing' }],
+    openQuestions: [],
+  });
+}
+
+interface ScriptedProvider {
+  provider: LlmProvider;
+  requests: CompletionRequest[];
+}
+
+function scriptedProvider(answers: readonly string[]): ScriptedProvider {
+  const mock = createMockProvider({ brief: validBrief() });
+  const queue = [...answers];
+  const requests: CompletionRequest[] = [];
+
+  return {
+    requests,
+    provider: {
+      id: 'mock',
+      label: 'Scripted long provider',
+      summarise: (request) => mock.summarise(request),
+      chat: (request) => mock.chat(request),
+      complete: async (request) => {
+        requests.push(request);
+        const next = queue.shift();
+        if (next === undefined) throw new Error('provider script exhausted');
+        return { text: next, usage: USAGE, finishReason: 'stop' };
+      },
+    },
+  };
+}
+
+function source() {
+  return { title: 'Routing at Scale', abstract: null };
+}
+
+describe('generateLongBrief', () => {
+  it('makes one call per section plus one synthesis', async () => {
+    const script = scriptedProvider([
+      sectionAnswer('The method uses sparse routing.', S1_TEXT),
+      sectionAnswer('Sparse routing lowers compute.', S2_TEXT),
+      sectionAnswer('Gains hold across sizes.', S3_TEXT),
+      synthesisAnswer(['s1', 's2', 's3']),
+    ]);
+
+    const result = await generateLongBrief(script.provider, {
+      source: source(),
+      sections: SECTIONS,
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(script.requests).toHaveLength(4);
+    expect(result.value.brief.sections).toHaveLength(3);
+    expect(result.value.brief.sections.map((entry) => entry.sectionId)).toEqual(['s1', 's2', 's3']);
+    expect(result.value.brief.sections.map((entry) => entry.claims[0]?.id)).toEqual([
+      's1:c1',
+      's2:c1',
+      's3:c1',
+    ]);
+    expect(
+      new Set(result.value.brief.sections.flatMap((entry) => entry.claims.map((claim) => claim.id)))
+        .size,
+    ).toBe(3);
+    expect(result.value.promptVersion).toBe('brief-long@1');
+    expect(result.value.attempts).toBe(4);
+    expect(result.value.usage).toEqual({ inputTokens: 8, outputTokens: 12 });
+    expect(result.value.skipped).toEqual([]);
+  });
+
+  it('skips a section that fails twice and keeps the rest', async () => {
+    const script = scriptedProvider([
+      sectionAnswer('The method uses sparse routing.', S1_TEXT),
+      'not json',
+      'still not json',
+      sectionAnswer('Gains hold across sizes.', S3_TEXT),
+      synthesisAnswer(['s1', 's3']),
+    ]);
+
+    const result = await generateLongBrief(script.provider, {
+      source: source(),
+      sections: SECTIONS,
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.brief.sections.map((entry) => entry.sectionId)).toEqual(['s1', 's3']);
+    expect(result.value.skipped).toEqual([{ sectionId: 's2', code: 'E_BRIEF_SCHEMA' }]);
+    expect(script.requests).toHaveLength(5);
+    expect(result.value.usage).toEqual({ inputTokens: 10, outputTokens: 15 });
+    expect(result.value.attempts).toBe(5);
+  });
+
+  it('fails as E_BRIEF_INPUT when every section is skipped', async () => {
+    const script = scriptedProvider([
+      'not json',
+      'not json',
+      'not json',
+      'not json',
+      'not json',
+      'not json',
+    ]);
+
+    const result = await generateLongBrief(script.provider, {
+      source: source(),
+      sections: SECTIONS,
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('E_BRIEF_INPUT');
+    expect(result.error.attempts).toBe(6);
+    expect(result.error.usage).toEqual({ inputTokens: 12, outputTokens: 18 });
+  });
+
+  it('never prompts a references section', async () => {
+    const script = scriptedProvider([
+      sectionAnswer('The method uses sparse routing.', S1_TEXT),
+      sectionAnswer('Gains hold across sizes.', S3_TEXT),
+      synthesisAnswer(['s1', 's3']),
+    ]);
+
+    const result = await generateLongBrief(script.provider, {
+      source: source(),
+      sections: [
+        section('s1', S1_TEXT),
+        { ...section('s2', S2_TEXT), kind: 'references' },
+        section('s3', S3_TEXT),
+      ],
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(script.requests).toHaveLength(3);
+    expect(result.value.brief.sections.map((entry) => entry.sectionId)).toEqual(['s1', 's3']);
+    expect(result.value.skipped).toEqual([]);
+  });
+
+  it('records the truncation of an over-budget section prompt', async () => {
+    const longText = `${S1_TEXT} ${'padding text '.repeat(1_000)}`;
+    expect(longText.length).toBeGreaterThan(SECTION_CHAR_BUDGET);
+
+    const sections = [section('s1', longText), section('s2', S2_TEXT), section('s3', S3_TEXT)];
+    const script = scriptedProvider([
+      sectionAnswer('The method uses sparse routing.', S1_TEXT),
+      sectionAnswer('Sparse routing lowers compute.', S2_TEXT),
+      sectionAnswer('Gains hold across sizes.', S3_TEXT),
+      synthesisAnswer(['s1', 's2', 's3']),
+    ]);
+
+    const result = await generateLongBrief(script.provider, {
+      source: source(),
+      sections,
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.truncation).toEqual([
+      {
+        sectionId: 's1',
+        charsSent: SECTION_CHAR_BUDGET - TRUNCATION_MARKER.length,
+        charsTotal: longText.length,
+      },
+    ]);
+  });
+});

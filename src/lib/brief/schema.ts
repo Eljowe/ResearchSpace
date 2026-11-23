@@ -2,13 +2,16 @@
  * The brief contract. Every brief crosses an LLM boundary, so it is parsed
  * with these schemas before anything is stored or rendered.
  *
- * Rules encoded here are mirrored in `prompts/brief.v3.md` and enforced again
+ * Rules encoded here are mirrored in `prompts/brief.v4.md` and enforced again
  * by `validateBriefCandidate`:
  * - a claim carries one or more quotes, each a verbatim span of 6-35 words
  *   and 6-300 characters (longer quotes are rejected, never truncated),
  * - claim ids are unique across the whole brief,
  * - `tldr` is at most 60 words, a section summary at most 80,
- * - at most 8 terms and 5 open questions.
+ * - at most 8 terms and 5 open questions,
+ * - the v4 additions (`overview`, `tags`, and a result claim's
+ *   `metric`/`value`/`comparison`) are optional, so a brief stored under
+ *   brief@3 still parses unchanged.
  */
 
 import { z } from 'zod';
@@ -24,15 +27,45 @@ export const QUOTE_MAX_CHARS = 300;
 
 export const TLDR_MAX_WORDS = 60;
 export const SUMMARY_MAX_WORDS = 80;
+export const OVERVIEW_MAX_WORDS = 40;
 export const MAX_TERMS = 8;
+export const MAX_TAGS = 8;
 export const MAX_OPEN_QUESTIONS = 5;
 export const MAX_QUOTES_PER_CLAIM = 3;
+
+/** Character caps for the optional numbers a `result` claim may carry. */
+export const METRIC_MAX_CHARS = 60;
+export const VALUE_MAX_CHARS = 40;
+export const COMPARISON_MAX_CHARS = 60;
+
+/**
+ * Closed study-type list. `tags` may reuse a value from here; anything else in
+ * `tags` must be copied from the title or abstract (checked by the validator).
+ */
+export const STUDY_TYPES = [
+  'empirical',
+  'theoretical',
+  'system',
+  'dataset',
+  'benchmark',
+  'survey',
+  'meta-analysis',
+  'replication',
+  'negative-result',
+  'position',
+  'other',
+] as const;
 
 const BRIEF_QUOTE_CODE = 'E_BRIEF_QUOTE';
 
 export const claimKindSchema = z.enum(CLAIM_KINDS);
+export const studyTypeSchema = z.enum(STUDY_TYPES);
 
-function boundedWords(max: number, label: string) {
+/**
+ * A string capped at `max` words, counted with the validator's own `wordCount`.
+ * Exported so the per-section (`brief-long@1`) schema reuses the same rule.
+ */
+export function boundedWords(max: number, label: string) {
   return z.string().superRefine((text, ctx) => {
     const words = wordCount(text);
     if (words > max) {
@@ -78,12 +111,62 @@ export const claimSchema = z.object({
   text: z.string().min(1),
   kind: claimKindSchema,
   quotes: z.array(claimQuoteSchema).min(1).max(MAX_QUOTES_PER_CLAIM),
+  /** v4: the measured quantity, copied from the quote. Optional. */
+  metric: z.string().min(1).max(METRIC_MAX_CHARS).optional(),
+  /** v4: the reported figure, copied from the quote. Optional. */
+  value: z.string().min(1).max(VALUE_MAX_CHARS).optional(),
+  /** v4: the baseline the figure is compared with. Optional. */
+  comparison: z.string().min(1).max(COMPARISON_MAX_CHARS).optional(),
 });
+
+/**
+ * v4 paper-level overview. Only `contribution` is required; the other fields
+ * are optional and may be `null` when the paper does not state them. The whole
+ * object is optional on the brief, so brief@3 briefs stay valid.
+ */
+export const overviewSchema = z.object({
+  contribution: boundedWords(OVERVIEW_MAX_WORDS, 'overview contribution').min(1),
+  researchQuestion: boundedWords(OVERVIEW_MAX_WORDS, 'overview research question')
+    .nullable()
+    .optional(),
+  studyType: studyTypeSchema.optional(),
+  dataAndSetting: boundedWords(OVERVIEW_MAX_WORDS, 'overview data and setting')
+    .nullable()
+    .optional(),
+});
+
+/** v4 tags: a study type or a verbatim term from the title or abstract. */
+export const tagSchema = z.string().trim().min(1).max(60);
 
 export const briefSectionSchema = z.object({
   sectionId: z.string().min(1),
   summary: boundedWords(SUMMARY_MAX_WORDS, 'section summary'),
   claims: z.array(claimSchema),
+});
+
+/**
+ * One section whose prompt text was cut. Counts only, never text: a stored
+ * brief can say how much the model saw without carrying the omitted paper body.
+ */
+export const truncationEntrySchema = z
+  .object({
+    sectionId: z.string().min(1),
+    charsSent: z.number().int().nonnegative(),
+    charsTotal: z.number().int().positive(),
+  })
+  .refine((entry) => entry.charsSent <= entry.charsTotal, {
+    message: 'charsSent must not exceed charsTotal',
+    path: ['charsSent'],
+  });
+
+/**
+ * One section the per-section runner dropped after two failed attempts. Ids and
+ * codes only: the section is absent from `sections` by construction, and its
+ * text never reaches the stored brief.
+ */
+export const skippedSectionSchema = z.object({
+  sectionId: z.string().min(1),
+  code: z.string().min(1),
 });
 
 export const termSchema = z.object({
@@ -94,9 +177,26 @@ export const termSchema = z.object({
 export const briefSchema = z
   .object({
     tldr: boundedWords(TLDR_MAX_WORDS, 'tldr').min(1),
+    /** v4, optional so a brief@3 row still parses. */
+    overview: overviewSchema.optional(),
     sections: z.array(briefSectionSchema).min(1),
+    /** v4, optional so a brief@3 row still parses. */
+    tags: z.array(tagSchema).max(MAX_TAGS).optional(),
     terms: z.array(termSchema).max(MAX_TERMS),
     openQuestions: z.array(z.string()).max(MAX_OPEN_QUESTIONS),
+    /**
+     * App-written input accounting: one entry per over-budget section. Absent
+     * in a stored brief from before the field existed, so it defaults to `[]`
+     * instead of rejecting an older `brief@4` / `brief-local@1` body.
+     */
+    truncation: z.array(truncationEntrySchema).default([]),
+    /**
+     * App-written record of sections the per-section runner dropped. Optional
+     * so every existing `Brief` literal, and a body stored before the field
+     * existed, still parses. These ids are exactly the ones absent from
+     * `sections`, so no cross-field check applies.
+     */
+    skipped: z.array(skippedSectionSchema).max(64).optional(),
   })
   .superRefine((brief, ctx) => {
     const seen = new Set<string>();
@@ -113,11 +213,28 @@ export const briefSchema = z
         seen.add(claim.id);
       });
     });
+
+    const seenTruncation = new Set<string>();
+    brief.truncation.forEach((entry, index) => {
+      if (seenTruncation.has(entry.sectionId)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['truncation', index, 'sectionId'],
+          message: `duplicate truncation section "${entry.sectionId}"`,
+        });
+        return;
+      }
+      seenTruncation.add(entry.sectionId);
+    });
   });
 
 export type ClaimKind = z.infer<typeof claimKindSchema>;
+export type StudyType = z.infer<typeof studyTypeSchema>;
 export type ClaimQuote = z.infer<typeof claimQuoteSchema>;
 export type Claim = z.infer<typeof claimSchema>;
 export type BriefSection = z.infer<typeof briefSectionSchema>;
+export type BriefOverview = z.infer<typeof overviewSchema>;
 export type BriefTerm = z.infer<typeof termSchema>;
+export type BriefTruncationEntry = z.infer<typeof truncationEntrySchema>;
+export type BriefSkippedSection = z.infer<typeof skippedSectionSchema>;
 export type Brief = z.infer<typeof briefSchema>;

@@ -27,7 +27,7 @@ export function validBrief(): Brief {
             id: 'c2',
             text: 'Sparse routing reduces compute per token.',
             kind: 'result',
-            quotes: [{ text: 'Sparse routing reduces the compute needed per token' }],
+            quotes: [{ text: 'Sparse routing reduces the compute needed per token by 40 percent' }],
           },
         ],
       },
@@ -39,12 +39,15 @@ export function validBrief(): Brief {
             id: 'c3',
             text: 'Gains hold across model sizes.',
             kind: 'result',
-            quotes: [{ text: 'Gains hold across all three model sizes studied' }],
+            quotes: [
+              { text: 'Gains hold across all three model sizes and average 3.2 points higher' },
+            ],
           },
         ],
       },
     ],
     terms: [{ term: 'sparse routing', definition: 'Routing each token to a few experts.' }],
     openQuestions: ['Does the gain survive at a larger scale?'],
+    truncation: [],
   };
 }

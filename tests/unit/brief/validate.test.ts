@@ -4,10 +4,32 @@ import {
   validateBriefCandidate,
   type BriefValidationError,
 } from '../../../src/lib/brief/validate';
-import type { Brief } from '../../../src/lib/brief/schema';
+import type { Brief, ClaimKind } from '../../../src/lib/brief/schema';
 import { quoteWithWords, SECTION_IDS, validBrief } from './fixtures';
 
 const options = { sectionIds: SECTION_IDS };
+
+/** Title + abstract + section text, as the hosted pipeline supplies it. */
+const GROUNDING = [
+  'Sparse Routing at Scale',
+  'We study sparse attention in transformer language models and report accuracy gains.',
+  'We use sparse routing with a top two policy.',
+  'Gains hold across all three model sizes studied.',
+].join('\n');
+
+/** A one-section brief with no v4 fields except the ones a case sets. */
+function singleClaimBrief(kind: ClaimKind, quote: string, id = 'c1'): Brief {
+  return {
+    ...validBrief(),
+    sections: [
+      {
+        sectionId: 's1',
+        summary: 'The method section describes the routing approach.',
+        claims: [{ id, text: 'One claim.', kind, quotes: [{ text: quote }] }],
+      },
+    ],
+  };
+}
 
 function failures(raw: unknown): BriefValidationError[] {
   const result = validateBriefCandidate(raw, options);
@@ -145,6 +167,117 @@ describe('validateBriefCandidate', () => {
 
     expect(errors).toHaveLength(1);
     expect(errors[0]?.line).toMatch(/^E_BRIEF_SCHEMA: response is not valid JSON/);
+  });
+});
+
+describe('validateBriefCandidate v4 semantics', () => {
+  const hosted = { sectionIds: SECTION_IDS, groundingText: GROUNDING };
+
+  function hostedFailures(raw: unknown): BriefValidationError[] {
+    const result = validateBriefCandidate(raw, hosted);
+    if (result.ok) throw new Error('expected validation to fail');
+    return result.error;
+  }
+
+  it.each([
+    {
+      name: 'accepts a reported outcome tagged result',
+      quote: 'We find that sparse attention improves throughput by 12%',
+      codes: [],
+    },
+    {
+      name: 'rejects a requirement tagged result',
+      quote: 'Systems must accommodate long contexts in production',
+      codes: ['E_BRIEF_KIND'],
+    },
+  ])('$name', ({ quote, codes }) => {
+    const brief = singleClaimBrief('result', quote);
+
+    const result = validateBriefCandidate(brief, hosted);
+
+    if (codes.length === 0) {
+      expect(result.ok).toBe(true);
+      return;
+    }
+    if (result.ok) throw new Error('expected validation to fail');
+    expect(result.error.map((error) => error.code)).toEqual(codes);
+    expect(result.error[0]?.line).toMatch(
+      /^E_BRIEF_KIND sections\.0\.claims\.0\.kind: a result must report an outcome/,
+    );
+  });
+
+  it.each([
+    {
+      name: 'accepts a value whose digits are quoted',
+      value: '+3.2 points',
+      quote: 'Accuracy improves by 3.2 points over the dense baseline',
+      rejected: false,
+    },
+    {
+      name: 'rejects a value whose digits are not quoted',
+      value: '+3.2 points',
+      quote: 'Accuracy improves by 8% over the dense baseline',
+      rejected: true,
+    },
+  ])('$name', ({ value, quote, rejected }) => {
+    const brief = singleClaimBrief('result', quote);
+    brief.sections[0]!.claims[0]!.value = value;
+
+    const result = validateBriefCandidate(brief, hosted);
+
+    if (!rejected) {
+      expect(result.ok).toBe(true);
+      return;
+    }
+    if (result.ok) throw new Error('expected validation to fail');
+    expect(result.error.map((error) => error.code)).toEqual(['E_BRIEF_NUMBER']);
+    expect(result.error[0]?.path).toBe('sections.0.claims.0.value');
+  });
+
+  it.each([
+    { name: 'accepts a study type', tags: ['empirical'], rejected: false },
+    { name: 'accepts a term from the abstract', tags: ['sparse attention'], rejected: false },
+    { name: 'rejects an invented tag', tags: ['transformers'], rejected: true },
+  ])('$name', ({ tags, rejected }) => {
+    const brief = validBrief();
+    brief.tags = tags;
+
+    const result = validateBriefCandidate(brief, hosted);
+
+    if (!rejected) {
+      expect(result.ok).toBe(true);
+      return;
+    }
+    if (result.ok) throw new Error('expected validation to fail');
+    expect(result.error.map((error) => error.code)).toEqual(['E_BRIEF_TAG']);
+    expect(result.error[0]?.line).toBe(
+      'E_BRIEF_TAG tags.0: tag "transformers" is not a study type and does not appear in the ' +
+        'title, abstract, or section text; use a study type or copy the term verbatim',
+    );
+  });
+
+  it('collects kind, number and tag issues in one pass', () => {
+    const brief = singleClaimBrief(
+      'result',
+      'Systems must accommodate long contexts in production',
+    );
+    brief.sections[0]!.claims[0]!.value = '9.9';
+    brief.tags = ['transformers'];
+
+    const codes = hostedFailures(brief).map((error) => error.code);
+
+    expect(codes).toEqual(['E_BRIEF_KIND', 'E_BRIEF_NUMBER', 'E_BRIEF_TAG']);
+  });
+
+  it('skips the v4 semantic checks when no grounding text is supplied', () => {
+    // The local profile and direct callers omit `groundingText`; their prompt
+    // never asked for outcome markers, copied numbers, or grounded tags.
+    const brief = singleClaimBrief(
+      'result',
+      'Systems must accommodate long contexts in production',
+    );
+
+    expect(validateBriefCandidate(brief, { sectionIds: ['s1'] }).ok).toBe(true);
   });
 });
 
