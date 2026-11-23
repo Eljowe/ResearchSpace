@@ -111,6 +111,16 @@ export const importResultSchema = z.discriminatedUnion('status', [
 export type ImportResult = z.infer<typeof importResultSchema>;
 
 /**
+ * Longest URL the renderer sends to `import_url`.
+ *
+ * Pre-signed publisher asset URLs (ScienceDirect's
+ * `pdf.sciencedirectassets.com` links, for example) carry a session token, a
+ * signature and tracking parameters and routinely exceed 2 KiB; 8 KiB still
+ * bounds the input, while Rust imposes no length limit of its own.
+ */
+export const MAX_IMPORT_URL_LENGTH = 8192;
+
+/**
  * URL import contracts; mirror `UrlImportResult` in
  * `src-tauri/src/commands/import_queue.rs` and the resolver in
  * `src-tauri/src/metadata/url.rs`.
@@ -125,7 +135,10 @@ export const importUrlPayloadSchema = z.object({
     .string()
     .trim()
     .min(1)
-    .max(2048)
+    .max(
+      MAX_IMPORT_URL_LENGTH,
+      'That link is too long to import (over 8,192 characters). Download the PDF and import the file instead.',
+    )
     .refine((value) => isHttpsUrl(value), {
       message: 'Enter an https:// URL.',
     }),

@@ -81,7 +81,7 @@ Extraction is cached, not repeated: a stored paper opens from `text.json`/`layou
 
 ## 5. Ingest pipeline
 
-1. **Intake.** Accept a path from drag-drop or file dialog, or a DOI/arXiv/URL string. Reject > 200 MB and non-PDF magic bytes. Read in 1 MB chunks, computing SHA-256 while copying to a temp file under `sources/.incoming/`.
+1. **Intake.** Accept a path from drag-drop or file dialog, or a DOI/arXiv/URL string. A URL over 8,192 characters (`MAX_IMPORT_URL_LENGTH` in the renderer) is refused before any request, because pre-signed publisher asset URLs carry a session token, signature and tracking parameters and exceed 2 KiB, while 8 KiB still bounds the input. Reject > 200 MB and non-PDF magic bytes. Read in 1 MB chunks, computing SHA-256 while copying to a temp file under `sources/.incoming/`.
 2. **Identity.** `id = uuidv7()`. Move temp file to `sources/<id>/original.pdf` atomically (`rename` on the same volume). Insert `sources` + `source_files`.
 3. **Duplicate check.** SHA-256 match -> stop and offer "Open existing / Import anyway as copy". DOI match on a different hash -> link as another `source_files` row or merge (user choice).
 4. **Metadata.** Try PDF `/Info` and XMP; scan page 1-2 text for DOI/arXiv patterns; call Crossref (`https://api.crossref.org/works/<doi>`) or arXiv Atom. Normalise into CSL-JSON, derive searchable columns, generate `cite_key`. On failure, insert with `title = filename`, flag `metadata_incomplete`, open the edit form.
