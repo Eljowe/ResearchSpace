@@ -23,6 +23,8 @@ import {
   canConnect,
   filterBoardEdgesForNodes,
   filterBoardNodesByProject,
+  groupHeading,
+  groupParentPatch,
   isNudgeKey,
   moveGroupBy,
   nudgePosition,
@@ -55,6 +57,8 @@ function sourceFromRow(row: SourceListRow): Source {
     authors,
     year: row.year,
     venue: row.container ?? '',
+    abstract: row.abstract,
+    url: row.url,
     status:
       row.readingStatus === 'read'
         ? 'read'
@@ -136,6 +140,15 @@ export default function BoardPage() {
   const [openEdgeId, setOpenEdgeId] = useState<string | null>(null);
   const [canvasSize, setCanvasSize] = useState<BoardCanvasSize>({ width: 0, height: 0 });
   const [confirmEmpty, setConfirmEmpty] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // The membership notice is transient: the board's persistent errors keep the
+  // banner, while a successful join/leave clears itself after a few seconds.
+  useEffect(() => {
+    if (notice === null) return;
+    const timer = window.setTimeout(() => setNotice(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const instanceRef = useRef<ReactFlowInstance<BoardFlowNode, BoardFlowEdge> | null>(null);
 
   const refs = useMemo((): BoardGraphRefs => {
@@ -194,6 +207,37 @@ export default function BoardPage() {
 
   const open = useOpenNode(layout.flush);
 
+  const setParent = useCallback(
+    (id: string, parentId: string | null): void => {
+      const node = nodes.find((candidate) => candidate.id === id);
+      if (node === undefined || node.kind === 'group') return;
+      const currentParent = node.parent;
+      if ((currentParent ?? null) === parentId) return;
+
+      if (parentId === null) {
+        const previous =
+          currentParent === undefined
+            ? undefined
+            : nodes.find((candidate) => candidate.id === currentParent);
+        layout.updateNodes([groupParentPatch(node, null)]);
+        setNotice(
+          previous !== undefined && previous.kind === 'group'
+            ? `Removed from “${groupHeading(previous.title)}”.`
+            : 'Removed from group.',
+        );
+        return;
+      }
+
+      const group = nodes.find(
+        (candidate) => candidate.id === parentId && candidate.kind === 'group',
+      );
+      if (group === undefined) return;
+      layout.updateNodes([groupParentPatch(node, parentId)]);
+      setNotice(`Added to “${groupHeading(group.title)}”.`);
+    },
+    [layout, nodes],
+  );
+
   const actions = useMemo((): BoardActions => {
     const nudge = (id: string, key: string): void => {
       if (!isNudgeKey(key)) return;
@@ -208,7 +252,11 @@ export default function BoardPage() {
       nudge,
       remove: layout.removeNode,
       setBody: (id, body) => layout.updateNodes([{ id, patch: { body } }]),
+      // A rename is the card's stored title; '' clears it, so the live library
+      // title comes back (boardNodeInputSchema accepts an empty title).
+      setTitle: (id, title) => layout.updateNodes([{ id, patch: { title: title.trim() } }]),
       setCollapsed: (id, collapsed) => layout.updateNodes([{ id, patch: { collapsed } }]),
+      setParent,
       previewGroupBox: (id, box) => {
         setPreviewGroupBox((current) => ({ ...current, [id]: box }));
       },
@@ -229,7 +277,7 @@ export default function BoardPage() {
         setOpenEdgeId((current) => (current === id ? null : current));
       },
     };
-  }, [commitPosition, layout, nodes, open]);
+  }, [commitPosition, layout, nodes, open, setParent]);
 
   const focusNode = useCallback((node: BoardNode): void => {
     const instance = instanceRef.current;
@@ -312,6 +360,12 @@ export default function BoardPage() {
             </button>
           ) : null}
         </div>
+      ) : null}
+
+      {notice !== null ? (
+        <p className="board-notice" role="status">
+          {notice}
+        </p>
       ) : null}
 
       {layout.status === 'error' ? (

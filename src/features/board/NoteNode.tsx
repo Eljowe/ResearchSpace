@@ -5,7 +5,7 @@ import { NodeCard } from './NodeCard';
 /** A note on the board: title and the first meaningful line. */
 export function NoteNode({ data }: NodeProps<BoardFlowNode>) {
   const actions = useBoardActions();
-  const { node, title, meta, placeholder } = data;
+  const { node, title, meta, placeholder, parentTitle } = data;
 
   return (
     <NodeCard
@@ -14,6 +14,7 @@ export function NoteNode({ data }: NodeProps<BoardFlowNode>) {
       label={nodeAriaLabel('note', title)}
       title={title}
       placeholder={placeholder}
+      parentGroup={parentTitle}
       activate={() => actions.open(node)}
     >
       <span className="board-node__kicker">

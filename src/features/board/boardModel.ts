@@ -41,6 +41,83 @@ export function isBoardNodeKind(value: unknown): value is BoardNodeKind {
   return BOARD_NODE_KINDS.some((kind) => kind === value);
 }
 
+/* --------------------------------------------------------------- headings */
+
+/** Longest summary a paper card shows before it is cut at a word. */
+export const ABSTRACT_SNIPPET_LIMIT = 170;
+
+const ELLIPSIS = '…';
+
+/**
+ * A one- or two-line summary of a paper's abstract: whitespace (including
+ * newlines) collapsed to single spaces, trimmed, and cut at a word with `…`
+ * when it is longer than `limit`. The result never exceeds `limit` characters.
+ */
+export function abstractSnippet(
+  text: string | null | undefined,
+  limit: number = ABSTRACT_SNIPPET_LIMIT,
+): string {
+  const collapsed = (text ?? '').replace(/\s+/g, ' ').trim();
+  if (collapsed.length === 0 || limit <= 0) return '';
+  if (collapsed.length <= limit) return collapsed;
+
+  const room = limit - ELLIPSIS.length;
+  if (room <= 0) return ELLIPSIS.slice(0, limit);
+
+  const head = collapsed.slice(0, room + 1);
+  const lastSpace = head.lastIndexOf(' ');
+  const cut = lastSpace > 0 ? head.slice(0, lastSpace) : collapsed.slice(0, room);
+  return `${cut}${ELLIPSIS}`;
+}
+
+export interface PaperHeading {
+  title: string;
+  origin: string;
+}
+
+/**
+ * The paper card's title and its quiet origin line.
+ *
+ * `override` is the card's stored title: a rename, or the snapshot taken when
+ * the paper was added. The trimmed override wins over the live library title,
+ * and an empty or whitespace-only override means "no rename" (that is how a
+ * cleared rename is stored). A snapshot equal to the live title is not a
+ * rename, so it does not produce an origin line; the line then carries the URL
+ * or `doi:<doi>` instead. Everything empty falls back to `Untitled paper`.
+ */
+export function paperHeading(input: {
+  /** The card's stored title: a rename, or the snapshot taken when it was added. */
+  override: string | null | undefined;
+  /** The live library title. */
+  sourceTitle: string;
+  url?: string | null;
+  doi?: string | null;
+}): PaperHeading {
+  const override = (input.override ?? '').trim();
+  const sourceTitle = input.sourceTitle.trim();
+  const title =
+    override.length > 0 ? override : sourceTitle.length > 0 ? sourceTitle : 'Untitled paper';
+
+  const url = (input.url ?? '').trim();
+  const doi = (input.doi ?? '').trim();
+  const origin =
+    override.length > 0 && sourceTitle.length > 0 && override !== sourceTitle
+      ? `was: ${sourceTitle}`
+      : url.length > 0
+        ? url
+        : doi.length > 0
+          ? `doi:${doi}`
+          : '';
+
+  return { title, origin };
+}
+
+/** A group's title: its trimmed rename, or the plain kind name. */
+export function groupHeading(override: string | null | undefined): string {
+  const title = (override ?? '').trim();
+  return title.length > 0 ? title : 'Group';
+}
+
 /* ------------------------------------------------------------------ nudge */
 
 export const NUDGE_STEP = 8;
@@ -246,6 +323,21 @@ export interface BoardNodeSize {
   height: number;
 }
 
+/**
+ * Board-unit footprint of each card kind. Paper cards follow their content
+ * (title, optional summary and origin line), so their height is an estimate
+ * used only for placement and focus, not a reserved frame. Kept in step with
+ * the card rules in `board.css`.
+ */
+export const NODE_SIZES: Readonly<Record<BoardNodeKind, BoardCanvasSize>> = {
+  paper: { width: 240, height: 132 },
+  note: { width: 236, height: 120 },
+  text: { width: 232, height: 132 },
+  group: { width: 420, height: 380 },
+};
+
+export const DEFAULT_GROUP_SIZE: BoardCanvasSize = { width: 420, height: 380 };
+
 export const MIN_BOARD_ZOOM = 0.25;
 export const MAX_BOARD_ZOOM = 2;
 export const DEFAULT_BOARD_VIEWPORT: BoardViewport = { x: 0, y: 0, zoom: 1 };
@@ -319,6 +411,113 @@ export function decodeBoardViewport(raw: string | null | undefined): BoardViewpo
 }
 
 /* ------------------------------------------------------------------ groups */
+
+export interface BoardPoint {
+  x: number;
+  y: number;
+}
+
+export interface GroupAtPointOptions {
+  /** Ids never considered a target: the dragged card and anything it carries. */
+  exclude?: ReadonlySet<string>;
+}
+
+/**
+ * The group frame containing a board point, or null.
+ *
+ * The frame edges count as inside. When frames overlap, the smallest area wins:
+ * a nested group is the more specific target. Non-group nodes never match.
+ */
+export function groupAtPoint(
+  nodes: readonly BoardNode[],
+  point: BoardPoint,
+  options: GroupAtPointOptions = {},
+): BoardNode | null {
+  const exclude = options.exclude;
+  let match: BoardNode | null = null;
+  let matchArea = Number.POSITIVE_INFINITY;
+
+  for (const node of nodes) {
+    if (node.kind !== 'group') continue;
+    if (exclude !== undefined && exclude.has(node.id)) continue;
+
+    const width = node.w ?? DEFAULT_GROUP_SIZE.width;
+    const height = node.h ?? DEFAULT_GROUP_SIZE.height;
+    if (point.x < node.x || point.x > node.x + width) continue;
+    if (point.y < node.y || point.y > node.y + height) continue;
+
+    const area = width * height;
+    if (match === null || area < matchArea) {
+      match = node;
+      matchArea = area;
+    }
+  }
+
+  return match;
+}
+
+/**
+ * The centre of a card in board units. Groups and resized nodes use their
+ * stored frame; every other card uses the kind's footprint in `NODE_SIZES`.
+ */
+export function cardCenter(node: BoardNode): BoardPoint {
+  const fallback = NODE_SIZES[node.kind];
+  const width = node.w ?? fallback.width;
+  const height = node.h ?? fallback.height;
+  return { x: node.x + width / 2, y: node.y + height / 2 };
+}
+
+/** The patch `useBoardLayout.updateNodes` accepts for group membership. */
+export interface BoardParentPatch {
+  id: string;
+  patch: { parent: string | null };
+}
+
+/**
+ * Join a group (`groupId`) or leave one (`null`). The null reaches the store as
+ * a NULL column, so a reload does not bring the old group back.
+ */
+export function groupParentPatch(
+  node: Pick<BoardNode, 'id'>,
+  groupId: string | null,
+): BoardParentPatch {
+  return { id: node.id, patch: { parent: groupId } };
+}
+
+/** Breathing room on the left, right and bottom edges of a group frame. */
+export const GROUP_CARD_INSET = 8;
+
+/**
+ * Top inset reserved for the group's rendered header: kicker, title and the
+ * `N cards` line occupy roughly 76px, so 80px clears them with a small gap.
+ */
+export const GROUP_HEADER_INSET = 80;
+
+/**
+ * Push a card's top-left back inside a group frame. The top inset clears the
+ * group header; the sides and bottom keep the tighter 8px margin. When the
+ * frame is smaller than the card on an axis, the card is pinned to the
+ * frame's top/left inset instead of being pushed out of the frame.
+ */
+export function clampCardIntoGroup(
+  position: BoardPoint,
+  group: Pick<BoardNode, 'x' | 'y' | 'w' | 'h'>,
+  card: BoardCanvasSize,
+  sideInset: number = GROUP_CARD_INSET,
+  topInset: number = GROUP_HEADER_INSET,
+): BoardPoint {
+  const width = group.w ?? DEFAULT_GROUP_SIZE.width;
+  const height = group.h ?? DEFAULT_GROUP_SIZE.height;
+  const minX = group.x + sideInset;
+  const minY = group.y + topInset;
+  const maxX = group.x + width - sideInset - card.width;
+  const maxY = group.y + height - sideInset - card.height;
+
+  return {
+    x: maxX < minX ? minX : Math.min(maxX, Math.max(minX, position.x)),
+    y: maxY < minY ? minY : Math.min(maxY, Math.max(minY, position.y)),
+  };
+}
 
 export function childNodes(nodes: readonly BoardNode[], groupId: string): BoardNode[] {
   return nodes.filter((node) => node.parent === groupId);

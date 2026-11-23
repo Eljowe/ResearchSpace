@@ -31,7 +31,11 @@ export type BoardLoadStatus = 'loading' | 'ready' | 'error';
 
 export interface BoardNodePatch {
   id: string;
-  patch: Partial<Omit<BoardNode, 'id'>>;
+  /**
+   * `parent: null` clears group membership; every other field is a plain
+   * board-node patch. The store receives the cleared parent as a NULL column.
+   */
+  patch: Omit<Partial<Omit<BoardNode, 'id'>>, 'parent'> & { parent?: string | null };
 }
 
 export interface BoardEdgePatch {
@@ -262,7 +266,13 @@ export function useBoardLayout(
       const byId = new Map(patches.map((patch) => [patch.id, patch.patch]));
       const nodes = layoutRef.current.nodes.map((node) => {
         const patch = byId.get(node.id);
-        return patch === undefined ? node : { ...node, ...patch, id: node.id };
+        if (patch === undefined) return node;
+
+        const { parent, ...rest } = patch;
+        const next: BoardNode = { ...node, ...rest, id: node.id };
+        if (parent === null) delete next.parent;
+        else if (parent !== undefined) next.parent = parent;
+        return next;
       });
       applyLayout(
         { ...layoutRef.current, nodes },

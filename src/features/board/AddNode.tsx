@@ -261,6 +261,9 @@ export function AddNodeMenu({ nodes, sources, notes, canAdd, onAdd }: AddNodeMen
     }
     closeMenu();
     onAdd(kind);
+    // The menu unmounts with the choice; the trigger outlives it, so focus
+    // returns there instead of falling to <body> (as it does after a row pick).
+    triggerRef.current?.focus();
   };
 
   const chooseRow = (row: BoardCandidateRow): void => {

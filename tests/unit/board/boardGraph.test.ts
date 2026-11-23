@@ -118,6 +118,8 @@ describe('buildBoardGraph', () => {
     expect(paper?.data.placeholder).toBe(true);
     expect(paper?.data.title).toBe('Stored paper');
     expect(paper?.data.status).toBeNull();
+    expect(paper?.data.summary).toBe('');
+    expect(paper?.data.origin).toBe('');
     expect(noteNode?.data.placeholder).toBe(true);
     expect(noteNode?.data.title).toBe('Stored note');
     expect(text?.data.placeholder).toBe(false);
@@ -134,9 +136,91 @@ describe('buildBoardGraph', () => {
 
     expect(paper?.data.placeholder).toBe(false);
     expect(paper?.data.title).toBe('Sparse routing');
+    expect(paper?.data.summary).toBe('');
+    expect(paper?.data.origin).toBe('');
     expect(paper?.data.meta).toBe('Okafor, 2024');
     expect(paper?.data.status).toBe('reading');
     expect(paper?.ariaLabel).toBe('paper: Sparse routing');
+  });
+
+  it('summarises the abstract and shows the URL as the origin', () => {
+    const abstract =
+      'Sparse routing reaches dense-model quality with far fewer operations per token, and a small load-balancing loss keeps expert utilisation stable.';
+    const nodes = [node('paper', { refId: 'src-1', title: 'Sparse routing' })];
+
+    const graph = buildBoardGraph(nodes, [], {
+      viewport,
+      refs: refs(
+        [source('src-1', { abstract, url: 'https://example.org/tmlr/sparse-routing' })],
+        [],
+      ),
+    });
+    const paper = graph.flowNodes[0];
+
+    expect(paper?.data.summary).toBe(abstract);
+    expect(paper?.data.origin).toBe('https://example.org/tmlr/sparse-routing');
+    expect(paper?.data.title).toBe('Sparse routing');
+  });
+
+  it('shortens a long abstract to the card summary', () => {
+    const abstract = 'Attention replaces recurrence. '.repeat(20).trim();
+    const nodes = [node('paper', { refId: 'src-1' })];
+
+    const graph = buildBoardGraph(nodes, [], {
+      viewport,
+      refs: refs([source('src-1', { abstract })], []),
+    });
+    const summary = graph.flowNodes[0]?.data.summary ?? '';
+
+    expect(summary.length).toBeLessThanOrEqual(170);
+    expect(summary.endsWith('…')).toBe(true);
+  });
+
+  it('keeps a rename and shows the live title as its origin', () => {
+    const nodes = [node('paper', { refId: 'src-1', title: 'My working name' })];
+
+    const graph = buildBoardGraph(nodes, [], {
+      viewport,
+      refs: refs([source('src-1')], []),
+    });
+    const paper = graph.flowNodes[0];
+
+    expect(paper?.data.title).toBe('My working name');
+    expect(paper?.data.origin).toBe('was: Sparse routing');
+    expect(paper?.ariaLabel).toBe('paper: My working name');
+  });
+
+  it('treats the stored snapshot as no rename and shows the DOI instead', () => {
+    const nodes = [node('paper', { refId: 'src-1', title: 'Sparse routing' })];
+
+    const graph = buildBoardGraph(nodes, [], {
+      viewport,
+      refs: refs([source('src-1', { doi: '10.1000/xyz' })], []),
+    });
+
+    expect(graph.flowNodes[0]?.data.title).toBe('Sparse routing');
+    expect(graph.flowNodes[0]?.data.origin).toBe('doi:10.1000/xyz');
+  });
+
+  it('leaves summary and origin empty for notes, text and groups', () => {
+    const nodes = [
+      node('n', { kind: 'note', refId: 'note-1' }),
+      node('t', { kind: 'text', body: 'A thought' }),
+      node('g', { kind: 'group', title: '  Methods  ' }),
+    ];
+
+    const graph = buildBoardGraph(nodes, [], {
+      viewport,
+      refs: refs([], [note('note-1')]),
+    });
+    const byId = new Map(graph.flowNodes.map((candidate) => [candidate.id, candidate]));
+
+    for (const id of ['n', 't', 'g']) {
+      expect(byId.get(id)?.data.summary).toBe('');
+      expect(byId.get(id)?.data.origin).toBe('');
+    }
+    expect(byId.get('g')?.data.title).toBe('Methods');
+    expect(byId.get('g')?.ariaLabel).toBe('group: Methods');
   });
 
   it('resolves a note to its title and first line', () => {

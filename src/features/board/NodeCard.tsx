@@ -29,6 +29,10 @@ export interface NodeCardProps {
   /** Plain title used in the remove button's name. */
   title: string;
   placeholder?: boolean;
+  /** Title of the group this card belongs to, when it has a parent. */
+  parentGroup?: string | null;
+  /** A dragged card is over this group frame. */
+  dropTarget?: boolean;
   style?: CSSProperties;
   /** Enter or Space on the focused card. */
   activate?: () => void;
@@ -49,6 +53,78 @@ const DRAG_SLOP = 4;
 /** Both presses of a double-click land inside this window. */
 const DOUBLE_CLICK_WINDOW_MS = 600;
 
+export interface NodeRenameProps {
+  /** The stored override; '' means the card follows the live title. */
+  value: string;
+  /** Ghost text while the field is empty: the title the card falls back to. */
+  placeholder: string;
+  /** Accessible name, e.g. `Rename Sparse routing`. */
+  label: string;
+  onCommit(title: string): void;
+  onCancel(): void;
+}
+
+/**
+ * The inline rename field that takes the title's place on a card. Enter or blur
+ * commits, Escape restores; every key stops here so the card's nudge and
+ * activate handler never sees an arrow or an Enter typed into the field.
+ * Closing by key puts focus back on the card, never on `<body>`.
+ */
+export function NodeRename({ value, placeholder, label, onCommit, onCancel }: NodeRenameProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const settled = useRef(false);
+
+  useEffect(() => {
+    const input = inputRef.current;
+    if (input === null) return;
+    input.focus();
+    input.select();
+  }, []);
+
+  const settle = (commit: boolean, next: string): void => {
+    if (settled.current) return;
+    settled.current = true;
+    const input = inputRef.current;
+    // A key closed the field; a blur means the pointer already settled focus
+    // somewhere else, so that choice is kept. The card's own button outlives
+    // the field, so it can take focus back before the title returns.
+    const card =
+      input === null || document.activeElement !== input
+        ? null
+        : input.closest<HTMLElement>('.board-node__card');
+    const focusTarget = card !== null && card.tabIndex >= 0 ? card : null;
+    if (commit) onCommit(next);
+    else onCancel();
+    focusTarget?.focus();
+  };
+
+  return (
+    <input
+      ref={inputRef}
+      type="text"
+      className="board-node__rename nodrag nopan"
+      aria-label={label}
+      defaultValue={value}
+      placeholder={placeholder}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          settle(true, event.currentTarget.value);
+          return;
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          settle(false, event.currentTarget.value);
+        }
+      }}
+      onBlur={(event) => {
+        settle(true, event.currentTarget.value);
+      }}
+    />
+  );
+}
+
 /** The inline removal prompt; a group promises to keep its cards on the board. */
 export function removeConfirmPrompt(variant: BoardNodeKind): string {
   return variant === 'group'
@@ -62,6 +138,8 @@ export function NodeCard({
   label,
   title,
   placeholder = false,
+  parentGroup = null,
+  dropTarget = false,
   style,
   activate,
   selfFocusing = false,
@@ -176,6 +254,7 @@ export function NodeCard({
 
   const classes = ['board-node', `board-node--${variant}`];
   if (placeholder) classes.push('board-node--placeholder');
+  if (dropTarget && variant === 'group') classes.push('board-node--group--drop');
 
   const cardClasses = ['board-node__card'];
   if (selfFocusing) cardClasses.push('board-node__card--editing');
@@ -205,6 +284,27 @@ export function NodeCard({
     </div>
   ) : null;
 
+  const membershipRow =
+    parentGroup !== null && parentGroup.length > 0 ? (
+      <span className="board-node__membership">
+        <span className="board-node__membership-name">In “{parentGroup}”</span>
+        <button
+          type="button"
+          className="board-node__ungroup nodrag nopan"
+          title={`Remove ${title} from ${parentGroup}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            actions.setParent(node.id, null);
+          }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+          }}
+        >
+          Remove from group
+        </button>
+      </span>
+    ) : null;
+
   return (
     <div
       className={classes.join(' ')}
@@ -222,6 +322,7 @@ export function NodeCard({
           onDoubleClick={handleDoubleClick}
         >
           {children}
+          {membershipRow}
           {confirmRow}
         </div>
       ) : (
@@ -236,6 +337,7 @@ export function NodeCard({
           onDoubleClick={handleDoubleClick}
         >
           {children}
+          {membershipRow}
           {confirmRow}
         </div>
       )}

@@ -19,10 +19,10 @@ import {
   type Connection,
   type EdgeChange,
   type EdgeTypes,
-  type Node,
   type NodeChange,
   type NodeDimensionChange,
   type NodeTypes,
+  type OnNodeDrag,
   type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -30,9 +30,12 @@ import type { BoardEdge, BoardNode, BoardViewport } from '../../lib/db/types';
 import { buildBoardGraph, type BoardGraphRefs } from './boardGraph';
 import {
   canConnect,
+  clampCardIntoGroup,
+  groupAtPoint,
   MAX_BOARD_ZOOM,
   MIN_BOARD_ZOOM,
   moveGroupBy,
+  NODE_SIZES,
   type BoardCanvasSize,
 } from './boardModel';
 import { GroupNode } from './GroupNode';
@@ -82,6 +85,13 @@ interface DragPreview {
 
 type NodeSize = { width: number; height: number };
 
+/** The pointer position of a drag event, mouse or touch. */
+function dragPoint(event: MouseEvent | TouchEvent): { x: number; y: number } | null {
+  if ('clientX' in event) return { x: event.clientX, y: event.clientY };
+  const touch = event.touches[0] ?? event.changedTouches[0];
+  return touch === undefined ? null : { x: touch.clientX, y: touch.clientY };
+}
+
 export function BoardCanvas({
   nodes,
   edges,
@@ -98,7 +108,9 @@ export function BoardCanvas({
 }: BoardCanvasProps) {
   const actions = useBoardActions();
   const wrapRef = useRef<HTMLDivElement>(null);
+  const instanceRef = useRef<ReactFlowInstance<BoardFlowNode, BoardFlowEdge> | null>(null);
   const [drag, setDrag] = useState<DragPreview | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [nodeSizes, setNodeSizes] = useState<Record<string, NodeSize>>({});
   const [selectedNodeIds, setSelectedNodeIds] = useState<ReadonlySet<string>>(new Set());
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<ReadonlySet<string>>(new Set());
@@ -183,8 +195,15 @@ export function BoardCanvas({
   }, [drag, nodes]);
 
   const graph = useMemo(
-    () => buildBoardGraph(previewNodes, edges, { viewport, previewGroupBox, openEdgeId, refs }),
-    [edges, openEdgeId, previewGroupBox, previewNodes, refs, viewport],
+    () =>
+      buildBoardGraph(previewNodes, edges, {
+        viewport,
+        previewGroupBox,
+        openEdgeId,
+        dropTargetId,
+        refs,
+      }),
+    [dropTargetId, edges, openEdgeId, previewGroupBox, previewNodes, refs, viewport],
   );
 
   /**
@@ -275,10 +294,25 @@ export function BoardCanvas({
     [edges],
   );
 
-  const startDrag = useCallback(
-    (_event: unknown, node: Node): void => {
+  /** The group under the pointer, ignoring the card being dragged. */
+  const targetGroupIdAt = useCallback(
+    (event: MouseEvent | TouchEvent, draggedId: string): string | null => {
+      const instance = instanceRef.current;
+      const point = dragPoint(event);
+      if (instance === null || point === null) return null;
+      const target = groupAtPoint(nodes, instance.screenToFlowPosition(point), {
+        exclude: new Set([draggedId]),
+      });
+      return target === null ? null : target.id;
+    },
+    [nodes],
+  );
+
+  const startDrag: OnNodeDrag<BoardFlowNode> = useCallback(
+    (_event, node) => {
       const stored = nodes.find((candidate) => candidate.id === node.id);
       if (stored === undefined) return;
+      setDropTargetId(null);
       setDrag({
         id: node.id,
         x: node.position.x,
@@ -290,19 +324,55 @@ export function BoardCanvas({
     [nodes],
   );
 
-  const moveDrag = useCallback(
-    (event: unknown, node: Node): void => {
-      startDrag(event, node);
+  const moveDrag: OnNodeDrag<BoardFlowNode> = useCallback(
+    (event, node, dragged) => {
+      startDrag(event, node, dragged);
+      const stored = nodes.find((candidate) => candidate.id === node.id);
+      if (stored === undefined || stored.kind === 'group') {
+        setDropTargetId(null);
+        return;
+      }
+      const nextId = targetGroupIdAt(event, node.id);
+      setDropTargetId((current) => (current === nextId ? current : nextId));
     },
-    [startDrag],
+    [nodes, startDrag, targetGroupIdAt],
   );
 
-  const endDrag = useCallback(
-    (_event: unknown, node: Node): void => {
+  const endDrag: OnNodeDrag<BoardFlowNode> = useCallback(
+    (event, node) => {
+      const stored = nodes.find((candidate) => candidate.id === node.id);
+      const isCard = stored !== undefined && stored.kind !== 'group';
+      const targetId = isCard ? targetGroupIdAt(event, node.id) : null;
+      const target =
+        targetId === null
+          ? undefined
+          : nodes.find((candidate) => candidate.id === targetId && candidate.kind === 'group');
+      const joining =
+        isCard && stored !== undefined && target !== undefined && stored.parent !== target.id;
+
+      let { x, y } = node.position;
+      if (joining && stored !== undefined && target !== undefined) {
+        const fallback = NODE_SIZES[stored.kind];
+        const size = {
+          width: node.measured?.width ?? fallback.width,
+          height: node.measured?.height ?? fallback.height,
+        };
+        ({ x, y } = clampCardIntoGroup({ x, y }, target, size));
+      }
+
       setDrag(null);
-      onCommitPosition(node.id, node.position.x, node.position.y);
+      setDropTargetId(null);
+      onCommitPosition(node.id, x, y);
+
+      // A group never joins another group; cards join or leave by drop.
+      if (!isCard || stored === undefined) return;
+      if (targetId === null) {
+        if (stored.parent !== undefined) actions.setParent(node.id, null);
+      } else if (stored.parent !== targetId) {
+        actions.setParent(node.id, targetId);
+      }
     },
-    [onCommitPosition],
+    [actions, nodes, onCommitPosition, targetGroupIdAt],
   );
 
   const viewportProps =
@@ -322,7 +392,10 @@ export function BoardCanvas({
         onEdgesChange={onEdgesChange}
         minZoom={MIN_BOARD_ZOOM}
         maxZoom={MAX_BOARD_ZOOM}
-        onInit={onInit}
+        onInit={(instance) => {
+          instanceRef.current = instance;
+          onInit(instance);
+        }}
         onMoveEnd={(_event, next) => onViewportChange({ x: next.x, y: next.y, zoom: next.zoom })}
         onNodeDragStart={startDrag}
         onNodeDrag={moveDrag}
@@ -335,6 +408,9 @@ export function BoardCanvas({
         onPaneClick={actions.closeEdgeMenu}
         nodesFocusable={false}
         edgesFocusable={false}
+        // Groups live at a negative z; selecting one must not lift its opaque
+        // frame above the cards it contains.
+        elevateNodesOnSelect={false}
         deleteKeyCode={null}
         proOptions={{ hideAttribution: true }}
       />

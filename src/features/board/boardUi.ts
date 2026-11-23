@@ -7,12 +7,28 @@
 import { createContext, useContext } from 'react';
 import type { Edge, Node } from '@xyflow/react';
 import type { BoardEdge, BoardEdgeKind, BoardNode, BoardNodeKind } from '../../lib/db/types';
-import type { BoardCanvasSize, NudgeKey } from './boardModel';
+import type { NudgeKey } from './boardModel';
+
+export { DEFAULT_GROUP_SIZE, NODE_SIZES } from './boardModel';
+
+/** One card the group picker may add, with its resolved display title. */
+export interface BoardGroupCandidate {
+  id: string;
+  kind: BoardNodeKind;
+  title: string;
+}
 
 export interface BoardNodeData extends Record<string, unknown> {
   node: BoardNode;
   /** Resolved display title, or the stored snapshot for a placeholder. */
   title: string;
+  /** Two-line summary from the paper's abstract; empty for every other kind. */
+  summary: string;
+  /**
+   * Quiet origin line: the previous title after a rename (`was: …`), else the
+   * paper's URL or `doi:<doi>`; empty for notes, text and groups.
+   */
+  origin: string;
   /** Secondary line: authors for papers, a snippet for notes, children for groups. */
   meta: string;
   /** Paper reading status, when the node still resolves to a library source. */
@@ -21,6 +37,14 @@ export interface BoardNodeData extends Record<string, unknown> {
   placeholder: boolean;
   /** How many nodes a collapsed group is hiding. */
   hiddenCount: number;
+  /** The card's group title when it has a parent; empty otherwise. */
+  parentTitle: string;
+  /** Direct and nested descendants, for the group's empty hint. */
+  childCount: number;
+  /** The pointer is over this group while a card is dragged. */
+  dropTarget: boolean;
+  /** Cards the group picker may add; empty for every non-group node. */
+  groupCandidates: readonly BoardGroupCandidate[];
 }
 
 export type BoardFlowNode = Node<BoardNodeData, BoardNodeKind>;
@@ -40,16 +64,6 @@ export interface BoardNodeBox {
   h: number;
 }
 
-/** Board-unit footprint used to centre a new node and to size group frames. */
-export const NODE_SIZES: Readonly<Record<BoardNodeKind, BoardCanvasSize>> = {
-  paper: { width: 260, height: 156 },
-  note: { width: 236, height: 120 },
-  text: { width: 232, height: 132 },
-  group: { width: 360, height: 260 },
-};
-
-export const DEFAULT_GROUP_SIZE: BoardCanvasSize = { width: 360, height: 260 };
-
 /** UUIDv7 arrives with the Rust shell; the browser fallback uses a v4 id. */
 export function newBoardId(prefix: string): string {
   const source = globalThis.crypto;
@@ -66,7 +80,11 @@ export interface BoardActions {
   nudge(id: string, key: NudgeKey): void;
   remove(id: string): void;
   setBody(id: string, body: string): void;
+  /** Rename a paper or group card; an empty string clears the rename. */
+  setTitle(id: string, title: string): void;
   setCollapsed(id: string, collapsed: boolean): void;
+  /** Join a group, or leave the current one with `null`. */
+  setParent(id: string, parentId: string | null): void;
   /** Live group resize preview (not persisted until committed). */
   previewGroupBox(id: string, box: BoardNodeBox): void;
   commitGroupBox(id: string, box: BoardNodeBox): void;

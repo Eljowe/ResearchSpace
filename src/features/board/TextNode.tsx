@@ -6,7 +6,7 @@ import { NodeCard } from './NodeCard';
 /** A free-text card; the textarea is the node's focus stop (`.nodrag`). */
 export function TextNode({ data }: NodeProps<BoardFlowNode>) {
   const actions = useBoardActions();
-  const { node, title } = data;
+  const { node, title, parentTitle } = data;
   const [value, setValue] = useState(node.body ?? '');
 
   useEffect(() => {
@@ -30,6 +30,7 @@ export function TextNode({ data }: NodeProps<BoardFlowNode>) {
       variant="text"
       label={nodeAriaLabel('text', title)}
       title={title}
+      parentGroup={parentTitle}
       selfFocusing
     >
       <span className="board-node__kicker">

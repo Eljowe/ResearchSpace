@@ -27,16 +27,19 @@
 
 /*
  * Gate 73: Chrome 157 normalises `display: -webkit-box` to `flow-root`, so
- * `-webkit-line-clamp` stops clipping and the third line stays in layout under
- * the meta. Every line here is one line with a real ellipsis instead.
- * 620 is a synthetic weight; 500 is the body face's real medium.
+ * `-webkit-line-clamp` stops clipping and a third line can spill under the
+ * meta. The max-height makes the two-line limit real in either engine; a long
+ * title never reaches the foot. 500 is the body face's real medium.
  */
 .board-node__title {
-  display: block;
+  display: -webkit-box;
   overflow: hidden;
+  max-height: calc(1.35em * 2);
   font-weight: 500;
-  white-space: nowrap;
+  white-space: normal;
   text-overflow: ellipsis;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .board-node__meta,
@@ -45,6 +48,59 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/*
+ * The paper card's abstract summary: two quiet lines under the title.
+ *
+ * Chrome 157 normalises `display: -webkit-box` to `flow-root` (gate 73, see the
+ * title rule above), which stops `-webkit-line-clamp` from clipping. The same
+ * block therefore carries a two-line max-height with `overflow: hidden`, so the
+ * third line never reaches layout in either engine. `min-height` keeps a card
+ * without an abstract from collapsing its text block and moving the meta line.
+ */
+.board-node__summary {
+  display: -webkit-box;
+  overflow: hidden;
+  max-height: calc(1.4em * 2);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* The origin line: the previous title after a rename, or the paper's URL/DOI. */
+.board-node__origin {
+  display: block;
+  overflow: hidden;
+  color: var(--muted-2);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/*
+ * Cards follow their content: a title-only paper is roughly 132 px, and the
+ * optional summary/origin lines add their own height instead of leaving an
+ * empty band. The min-height keeps the foot aligned for the shortest cards.
+ * Width and the base height are kept in step with `NODE_SIZES` in boardModel.ts.
+ */
+.board-node--paper {
+  width: 240px;
+  height: auto;
+  min-height: 132px;
+}
+
+.board-node--note {
+  height: auto;
+  min-height: 120px;
+}
+
+.board-node--text {
+  height: auto;
+  min-height: 132px;
 }
 
 /* A squeezed flex child had height 0 and painted its text over the foot hint. */
@@ -95,6 +151,289 @@
 .board-node__open:disabled {
   color: var(--muted-2);
   cursor: not-allowed;
+}
+
+/*
+ * The foot's quiet actions: Rename and Open sit together on the right, so the
+ * status keeps the left edge.
+ */
+.board-node__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+/* Rename and Add cards: the same quiet text control as Open. */
+.board-node__rename-trigger,
+.board-node__add-cards {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.board-node__rename-trigger:hover,
+.board-node__add-cards:hover {
+  color: var(--fg);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.board-node__rename-trigger:focus-visible,
+.board-node__add-cards:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+/* ------------------------- group membership and drop target */
+
+/*
+ * A card inside a group keeps a quiet line under its content: the group's name
+ * on the left and one reversible action on the right. It is a card-level row
+ * so papers, notes and text cards all expose the same control.
+ */
+.board-node__membership {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  color: var(--muted-2);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.board-node__membership-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-node__ungroup {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.board-node__ungroup:hover {
+  color: var(--fg);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.board-node__ungroup:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+/* The group under a dragged card: accent border and a light ground tint. */
+.board-node--group--drop {
+  border-color: var(--accent-strong);
+  background: color-mix(in oklab, var(--accent) 8%, var(--panel-2));
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 30%, transparent);
+}
+
+/* The empty group explains both ways to fill it. */
+.board-node__group-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* Group feet carry one more action; narrow frames wrap rather than spill. */
+.board-node--group .board-node__foot {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.board-node--group .board-node__hint {
+  margin-left: auto;
+}
+
+/* --------------------------------------------------------- group picker */
+
+/*
+ * The picker is a small panel inside the group frame, not a dialog: a search
+ * field, rows on paper and one Done control. It is the keyboard path to the
+ * same membership a drag writes.
+ */
+.board-group__picker {
+  position: absolute;
+  inset: 6px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+  color: var(--fg);
+  cursor: default;
+}
+
+.board-group__search {
+  width: 100%;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line-field);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.board-group__search::placeholder {
+  color: var(--muted-2);
+}
+
+.board-group__search:focus {
+  border-color: var(--accent-strong);
+  outline: none;
+}
+
+.board-group__search:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+.board-group__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.board-group__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.board-group__row:last-of-type {
+  border-bottom: 0;
+}
+
+.board-group__row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-group__add,
+.board-group__done {
+  flex: 0 0 auto;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.board-group__add:hover,
+.board-group__done:hover {
+  background: var(--panel-2);
+}
+
+.board-group__add:focus-visible,
+.board-group__done:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+.board-group__empty {
+  margin: 0;
+  padding: 4px 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.board-group__picker-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+}
+
+/* ---------------------------------------------------------- board notice */
+
+/* A successful join/leave is a quiet status line, not the warning banner. */
+.board-notice {
+  margin: 0 24px 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--fg);
+  font-size: 13px;
+}
+
+/*
+ * The inline rename field takes the title's place and its type scale, so the
+ * card does not reflow when the title becomes editable.
+ */
+.board-node__rename {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 1px 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.board-node__rename::placeholder {
+  color: var(--muted-2);
+}
+
+.board-node__rename:focus {
+  border-color: var(--accent-strong);
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
 }
 
 /*

@@ -15,7 +15,13 @@ import {
   type BoardNodeBox,
   type BoardNodeData,
 } from './boardUi';
-import { hiddenNodeIds, visualOrder } from './boardModel';
+import {
+  abstractSnippet,
+  groupHeading,
+  hiddenNodeIds,
+  paperHeading,
+  visualOrder,
+} from './boardModel';
 
 /** Library lookups used to resolve a paper or note node's display line. */
 export interface BoardGraphRefs {
@@ -29,6 +35,8 @@ export interface BoardGraphOptions {
   previewGroupBox?: Readonly<Record<string, BoardNodeBox>>;
   /** Edge whose relation menu is open. */
   openEdgeId?: string | null;
+  /** Group under the pointer while a card is dragged. */
+  dropTargetId?: string | null;
   refs?: BoardGraphRefs;
 }
 
@@ -72,13 +80,44 @@ function descendants(nodes: readonly BoardNode[], groupId: string): BoardNode[] 
   return result;
 }
 
+/** A card's resolved display title, for the group picker's rows. */
+function candidateTitle(node: BoardNode, refs: BoardGraphRefs | undefined): string {
+  if (node.kind === 'paper') {
+    const source = node.refId === null || refs === undefined ? undefined : refs.source(node.refId);
+    return paperHeading({
+      override: node.title,
+      sourceTitle: source?.title ?? '',
+      url: source?.url ?? null,
+      doi: source?.doi ?? null,
+    }).title;
+  }
+  if (node.kind === 'note') {
+    const note = node.refId === null || refs === undefined ? undefined : refs.note(node.refId);
+    return note?.title ?? node.title ?? 'Untitled note';
+  }
+  if (node.kind === 'text') return titleFromBody(node.body);
+  return groupHeading(node.title);
+}
+
+/** The group title a card's `Remove from group` control names, or ''. */
+function parentTitleOf(node: BoardNode, nodes: readonly BoardNode[]): string {
+  if (node.parent === undefined) return '';
+  const parent = nodes.find((candidate) => candidate.id === node.parent);
+  return parent !== undefined && parent.kind === 'group' ? groupHeading(parent.title) : '';
+}
+
 function paperData(
   node: BoardNode,
   refs: BoardGraphRefs | undefined,
-): Pick<BoardNodeData, 'title' | 'meta' | 'status' | 'placeholder'> {
+): Pick<BoardNodeData, 'title' | 'summary' | 'origin' | 'meta' | 'status' | 'placeholder'> {
   const source = node.refId === null || refs === undefined ? undefined : refs.source(node.refId);
   const placeholder = node.refId !== null && refs !== undefined && source === undefined;
-  const title = source?.title ?? node.title ?? 'Untitled paper';
+  const heading = paperHeading({
+    override: node.title,
+    sourceTitle: source?.title ?? '',
+    url: source?.url ?? null,
+    doi: source?.doi ?? null,
+  });
   const meta =
     source === undefined
       ? ''
@@ -86,7 +125,14 @@ function paperData(
           .filter((part) => part !== '')
           .join(', ');
 
-  return { title, meta, status: source?.status ?? null, placeholder };
+  return {
+    title: heading.title,
+    summary: abstractSnippet(source?.abstract),
+    origin: heading.origin,
+    meta,
+    status: source?.status ?? null,
+    placeholder,
+  };
 }
 
 function noteData(
@@ -106,9 +152,22 @@ function noteData(
 function nodeData(
   node: BoardNode,
   nodes: readonly BoardNode[],
+  hidden: ReadonlySet<string>,
   refs: BoardGraphRefs | undefined,
+  dropTargetId: string | null,
 ): BoardNodeData {
-  const base = { node, hiddenCount: 0, placeholder: false, status: null };
+  const base = {
+    node,
+    hiddenCount: 0,
+    placeholder: false,
+    status: null,
+    summary: '',
+    origin: '',
+    parentTitle: parentTitleOf(node, nodes),
+    childCount: 0,
+    dropTarget: false,
+    groupCandidates: [],
+  };
 
   if (node.kind === 'paper') {
     return { ...base, ...paperData(node, refs) };
@@ -121,23 +180,38 @@ function nodeData(
   }
 
   const children = descendants(nodes, node.id);
+  const groupCandidates = visualOrder(nodes)
+    .filter(
+      (candidate) =>
+        candidate.kind !== 'group' && candidate.parent !== node.id && !hidden.has(candidate.id),
+    )
+    .map((candidate) => ({
+      id: candidate.id,
+      kind: candidate.kind,
+      title: candidateTitle(candidate, refs),
+    }));
+
   return {
     ...base,
-    title: node.title ?? 'Group',
+    title: groupHeading(node.title),
     meta: `${children.length} ${children.length === 1 ? 'card' : 'cards'}`,
     hiddenCount: node.collapsed ? children.length : 0,
+    childCount: children.length,
+    dropTarget: node.id === dropTargetId,
+    groupCandidates,
   };
 }
 
 function flowNode(
   node: BoardNode,
   nodes: readonly BoardNode[],
+  hidden: ReadonlySet<string>,
   options: BoardGraphOptions,
 ): BoardFlowNode {
   const preview = options.previewGroupBox?.[node.id];
   const position =
     preview === undefined ? { x: node.x, y: node.y } : { x: preview.x, y: preview.y };
-  const data = nodeData(node, nodes, options.refs);
+  const data = nodeData(node, nodes, hidden, options.refs, options.dropTargetId ?? null);
 
   const result: BoardFlowNode = {
     id: node.id,
@@ -184,7 +258,7 @@ export function buildBoardGraph(
   return {
     flowNodes: visualOrder(nodes)
       .filter((node) => !hidden.has(node.id))
-      .map((node) => flowNode(node, nodes, options)),
+      .map((node) => flowNode(node, nodes, hidden, options)),
     flowEdges: edges
       .filter((edge) => !hidden.has(edge.from) && !hidden.has(edge.to))
       .map((edge) => flowEdge(edge, openEdgeId)),
