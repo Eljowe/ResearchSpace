@@ -17,6 +17,9 @@ tests/fixtures/pdfs/
 # OCR runtime copied from node_modules by scripts/sync-ocr-assets.mjs
 public/ocr/
 
+# pdf.js decoder WASM copied from node_modules by scripts/sync-pdfjs-assets.mjs
+public/pdfjs/
+
 test-results/
 
 # Hallmark audit artifacts and OpenChamber session files

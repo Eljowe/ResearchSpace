@@ -19,6 +19,8 @@
 
 Two runtimes already exist in Tauri (Rust shell + JS renderer); adding Python would add a third packaging and IPC surface for a capability pdf.js mostly provides. The `ingest` interface keeps that door open cheaply.
 
+pdf.js decodes JPX, JBIG2 and CCITT-G4 images and ICC profiles with WebAssembly modules it fetches at render time from the `wasmUrl` the document is opened with; the app serves them from `public/pdfjs/wasm` (filled from `node_modules/pdfjs-dist/wasm` by `scripts/sync-pdfjs-assets.mjs`, gitignored), so without that directory an image-only page above an OCR text layer renders blank. When a CSP lands, `script-src 'wasm-unsafe-eval'` is required for those decoders to instantiate.
+
 The local Ollama transport is the one LLM path that runs in the Rust process rather than the renderer, over a loopback endpoint the shell resolves; the shell can also own a private server started from the platform's bundled `ollama` binary, which it downloaded itself (section 8).
 
 Reload survival is the target, not today's behaviour: with no job runner (section 9), the import queue lives in renderer memory, so a reload loses it. Once the queue lands, a job in progress is leased and resumes or is retried, and no long-lived state lives only in JS memory.

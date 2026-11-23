@@ -8,12 +8,14 @@
     "node": ">=22"
   },
   "scripts": {
-    "predev": "node scripts/sync-ocr-assets.mjs",
+    "predev": "node scripts/sync-ocr-assets.mjs && node scripts/sync-pdfjs-assets.mjs",
     "dev": "vite",
-    "prebuild": "node scripts/sync-ocr-assets.mjs",
+    "prebuild": "node scripts/sync-ocr-assets.mjs && node scripts/sync-pdfjs-assets.mjs",
     "build": "tsc --noEmit && vite build",
     "ocr:assets": "node scripts/sync-ocr-assets.mjs",
     "ocr:assets:check": "node scripts/sync-ocr-assets.mjs --check",
+    "pdfjs:assets": "node scripts/sync-pdfjs-assets.mjs",
+    "pdfjs:assets:check": "node scripts/sync-pdfjs-assets.mjs --check",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

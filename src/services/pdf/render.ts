@@ -13,6 +13,7 @@
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.mjs?url';
 import type { LayoutItem } from '../../lib/anchor/types';
+import { PDFJS_WASM_URL } from './assets';
 import type { PdfJsHandle } from './extract';
 
 export type PdfDocument = PDFDocumentProxy;
@@ -95,7 +96,13 @@ export async function openDocument(bytes: Uint8Array): Promise<PdfDocument> {
 
   const pdfjs = await loadPdfJsModule();
   try {
-    return await pdfjs.getDocument({ data: bytes, verbosity: 0 }).promise;
+    return await pdfjs.getDocument({
+      data: bytes,
+      verbosity: 0,
+      // Decoders are fetched on the first JPX/JBIG2/CCITT image; without this
+      // pdf.js drops it and the page renders blank.
+      wasmUrl: PDFJS_WASM_URL,
+    }).promise;
   } catch (error) {
     throw new PdfRenderError(
       'E_PDF_LOAD',

@@ -8,6 +8,7 @@ export default tseslint.config(
       'src-tauri/**',
       'coverage/**',
       'public/ocr/**',
+      'public/pdfjs/**',
       '.agents/skills/hallmark/**',
       '.hallmark/**',
     ],

@@ -40,6 +40,12 @@ export interface PdfDocumentParams {
   verbosity?: number;
   /** Disable eval-based font/CMap compilation so a CSP without `unsafe-eval` works. */
   isEvalSupported?: boolean;
+  /**
+   * Directory pdf.js fetches its decoder modules from. Only image and colour
+   * decoding uses it, so extraction reads text without it; a caller that also
+   * renders (the reader) must point it at the served copy.
+   */
+  wasmUrl?: string;
 }
 
 export interface PdfLoadingTask {

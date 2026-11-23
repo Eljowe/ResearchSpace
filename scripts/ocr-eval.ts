@@ -11,6 +11,11 @@
  * build an ordinary extraction result from an empty base. Assembly is never
  * reimplemented here.
  *
+ * The pdf.js decoder modules (JPX, JBIG2, CCITT, ICC) are read from
+ * `node_modules/pdfjs-dist/wasm/`, the same files the app serves from
+ * `public/pdfjs/wasm`, so an image-only page rasterises as the webview will see
+ * it rather than as a blank sheet.
+ *
  * Accuracy has two honest references:
  *  - `--truth <file.txt>` compares against a supplied ground truth. The file is
  *    one block for the recognised pages, or form-feed (`\f`) separated pages in
@@ -46,6 +51,14 @@ import type { OcrExtractionLike } from '../src/lib/ocr/merge.ts';
 registerTsResolveHook();
 
 const PDFJS_LEGACY_BUILD = 'pdfjs-dist/legacy/build/pdf.mjs';
+/**
+ * pdf.js fetches its decoder modules (JPX, JBIG2, CCITT-G4, ICC profiles) at
+ * render time from `wasmUrl`, mirrored from `public/pdfjs/wasm` in the app. The
+ * files ship in `node_modules/pdfjs-dist/wasm/`, so point at that directory and
+ * read it from disk: without the decoders an image-only page rasterises blank
+ * and the eval would measure OCR over white pixels.
+ */
+const PDFJS_WASM_DIR = new URL('../node_modules/pdfjs-dist/wasm/', import.meta.url);
 /** Mirrors `MIN_CHARS_PER_PAGE` in `src/services/pdf/diagnostics.ts`. */
 const THIN_CHARS_PER_PAGE = 100;
 const DEFAULT_DPI = 300;
@@ -95,6 +108,10 @@ interface PdfJsModule {
     verbosity?: number;
     isEvalSupported?: boolean;
     CanvasFactory?: unknown;
+    /** Directory the decoder modules are fetched from, with a trailing slash. */
+    wasmUrl?: string;
+    /** Read CMap, font and wasm files with `fetch` even in the Node path. */
+    useWorkerFetch?: boolean;
   }): { promise: Promise<PdfDocument> };
 }
 
@@ -285,6 +302,22 @@ class NapiCanvasFactory {
 }
 
 /**
+ * pdf.js reads `wasmUrl` files through `fetch`, and Node's `fetch` rejects the
+ * `file:` scheme. Serve those reads from disk instead. Only the decoder files
+ * arrive this way, and the script exits when it is done, so the shim stays
+ * installed for the process and nothing is restored.
+ */
+function installFileFetch(): void {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (...args: Parameters<typeof fetch>): Promise<Response> => {
+    const input = args[0];
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (!url.startsWith('file:')) return originalFetch(...args);
+    return new Response(new Uint8Array(await readFile(new URL(url))));
+  };
+}
+
+/**
  * pdf.js polyfills these globals only when they are absent, from the nested
  * `@napi-rs/canvas` it resolves itself. Install the pinned module first instead,
  * so the whole render uses one canvas implementation.
@@ -461,6 +494,7 @@ async function main(): Promise<number> {
   const renderBytes = new Uint8Array(bytes);
 
   installCanvasGlobals();
+  installFileFetch();
   const pdfjs = (await import(PDFJS_LEGACY_BUILD)) as PdfJsModule;
 
   const { extractPaper } = await import('../src/services/pdf/extract.ts');
@@ -479,7 +513,14 @@ async function main(): Promise<number> {
   const { OCR_ASSETS } = await import('../src/services/ocr/assets.ts');
   const { createOcrEngine } = await import('../src/services/ocr/engine.ts');
 
-  const extraction = await extractPaper(bytes, { pdfjs });
+  const extraction = await extractPaper(bytes, {
+    // Extraction reads no images, but its own default would point pdf.js at the
+    // app's browser-relative decoder path; this handle keeps every decoder read
+    // on the directory the shim can serve.
+    pdfjs: {
+      getDocument: (params) => pdfjs.getDocument({ ...params, wasmUrl: PDFJS_WASM_DIR.href }),
+    },
+  });
   const pageCount = extraction.layout.pageCount;
   const thinPages = extraction.pages
     .filter((range) => range.charEnd - range.charStart < THIN_CHARS_PER_PAGE)
@@ -513,6 +554,11 @@ async function main(): Promise<number> {
     verbosity: 0,
     isEvalSupported: false,
     CanvasFactory: NapiCanvasFactory,
+    // The decoders are fetched while a page renders. `useWorkerFetch` keeps that
+    // read on `fetch` (where the file: shim answers); the Node default would
+    // take pdf.js's non-fetch binary factory and the shim would never run.
+    wasmUrl: PDFJS_WASM_DIR.href,
+    useWorkerFetch: true,
   });
   const document = await task.promise;
 
