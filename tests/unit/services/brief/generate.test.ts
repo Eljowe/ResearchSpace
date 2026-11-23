@@ -384,7 +384,7 @@ describe('brief generation mode', () => {
     const ready = requireReady(await generateGroundedBrief({ ...base, mode: 'auto' }));
 
     expect(counter.calls()).toBe(1);
-    expect(ready.promptVersion).toBe('brief@4');
+    expect(ready.promptVersion).toBe('brief@5');
   });
 
   it("mode: 'auto' falls back to the long path for the floor-shortfall document", async () => {

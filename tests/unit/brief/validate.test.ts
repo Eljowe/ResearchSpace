@@ -66,7 +66,7 @@ describe('validateBriefCandidate', () => {
     expect(errors.map((error) => error.path)).toContain('tldr');
   });
 
-  it.each([5, 36])('reports a %i-word quote as E_BRIEF_QUOTE', (words) => {
+  it.each([5, 61])('reports a %i-word quote as E_BRIEF_QUOTE', (words) => {
     const brief = validBrief();
     brief.sections[0]!.claims[0]!.quotes[0]!.text = quoteWithWords(words);
 
@@ -74,7 +74,7 @@ describe('validateBriefCandidate', () => {
     expect(errors.map((error) => error.code)).toContain('E_BRIEF_QUOTE');
     expect(errors.map((error) => error.line)).toContainEqual(
       expect.stringMatching(
-        new RegExp(`^E_BRIEF_QUOTE sections\\.0\\.claims\\.0\\.quotes\\.0\\.text: .*6-35 words`),
+        new RegExp(`^E_BRIEF_QUOTE sections\\.0\\.claims\\.0\\.quotes\\.0\\.text: .*6-60 words`),
       ),
     );
   });
@@ -103,7 +103,7 @@ describe('validateBriefCandidate', () => {
   it('collects every issue rather than stopping at the first', () => {
     const brief = validBrief();
     brief.sections[0]!.claims[0]!.quotes[0]!.text = quoteWithWords(5);
-    brief.sections[0]!.claims[1]!.quotes[0]!.text = quoteWithWords(36);
+    brief.sections[0]!.claims[1]!.quotes[0]!.text = quoteWithWords(61);
 
     const errors = failures(brief);
     const quoteErrors = errors.filter((error) => error.code === 'E_BRIEF_QUOTE');
@@ -284,8 +284,8 @@ describe('validateBriefCandidate v4 semantics', () => {
 describe('briefIssueLines', () => {
   it('returns at most three `path: message` lines with no quote text', () => {
     const brief = validBrief();
-    // 36 long words break both quote bounds, so two claims yield four issues.
-    const sourceText = Array.from({ length: 36 }, (_, index) => `secretquote${index}`).join(' ');
+    // 61 long words break both quote bounds, so two claims yield four issues.
+    const sourceText = Array.from({ length: 61 }, (_, index) => `secretquote${index}`).join(' ');
     brief.sections[0]!.claims[0]!.quotes[0]!.text = sourceText;
     brief.sections[0]!.claims[1]!.quotes[0]!.text = sourceText;
 
@@ -295,8 +295,8 @@ describe('briefIssueLines', () => {
     const lines = briefIssueLines(errors);
 
     expect(lines).toHaveLength(3);
-    expect(lines[0]).toBe('sections.0.claims.0.quotes.0.text: quote must be 6-35 words (got 36)');
-    expect(lines[1]).toContain('sections.0.claims.0.quotes.0.text: quote must be 6-300 characters');
+    expect(lines[0]).toBe('sections.0.claims.0.quotes.0.text: quote must be 6-60 words (got 61)');
+    expect(lines[1]).toContain('sections.0.claims.0.quotes.0.text: quote must be 6-500 characters');
     for (const line of lines) expect(line).toMatch(/^[a-z0-9_.]+: /);
     expect(lines.join('\n')).not.toContain('secretquote');
     expect(lines.join('\n')).not.toContain(sourceText);

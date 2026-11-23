@@ -1,5 +1,5 @@
 /**
- * Brief prompt assembly. The hosted prompt text lives in `prompts/brief.v4.md`;
+ * Brief prompt assembly. The hosted prompt text lives in `prompts/brief.v5.md`;
  * the local sentence-citation profile lives in `prompts/brief.local.v1.md`.
  * This module only interpolates the delimited variables documented there.
  *
@@ -9,20 +9,20 @@
 
 import briefLocalV1Raw from '../../../prompts/brief.local.v1.md?raw';
 import briefLongV1Raw from '../../../prompts/brief.long.v1.md?raw';
-import briefV4Raw from '../../../prompts/brief.v4.md?raw';
+import briefV5Raw from '../../../prompts/brief.v5.md?raw';
 import type { LocalSentenceIndex } from '../../lib/brief/citations';
 import type { TruncationEntry } from '../../lib/brief/truncation';
 import type { SectionKind } from '../../lib/text/sections';
 import { splitSentences } from '../../lib/text/sentences';
 
-export const PROMPT_VERSION = 'brief@4';
+export const PROMPT_VERSION = 'brief@5';
 
 /** Version of the local profile that asks for sentence numbers instead of quotes. */
 export const LOCAL_PROMPT_VERSION = 'brief-local@1';
 
 /**
  * Version of the per-section ("long document") profile. Its own version string
- * keeps the cache key separate from `brief@4` and `brief-local@1`.
+ * keeps the cache key separate from `brief@5` and `brief-local@1`.
  */
 export const LONG_PROMPT_VERSION = 'brief-long@1';
 
@@ -393,7 +393,7 @@ export function buildBriefPrompt(input: BuildBriefPromptInput): BriefPromptBuild
   ]);
 
   const build: BriefPromptBuild = {
-    prompt: fillTemplate(localIndex === undefined ? briefV4Raw : briefLocalV1Raw, values),
+    prompt: fillTemplate(localIndex === undefined ? briefV5Raw : briefLocalV1Raw, values),
     promptVersion: promptVersionForProfile(profile),
     truncation,
   };

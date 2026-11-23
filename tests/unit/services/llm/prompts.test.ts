@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import promptSource from '../../../../prompts/brief.v4.md?raw';
+import promptSource from '../../../../prompts/brief.v5.md?raw';
 import {
   ABSTRACT_MAX_CHARS,
   ABSTRACT_TRUNCATION_MARKER,
@@ -23,12 +23,15 @@ const sections = [
 ];
 
 describe('buildBriefPrompt', () => {
-  it('uses brief@4 and leaves no placeholder behind', () => {
-    expect(PROMPT_VERSION).toBe('brief@4');
+  it('uses brief@5 and leaves no placeholder behind', () => {
+    expect(PROMPT_VERSION).toBe('brief@5');
     const { prompt, promptVersion } = buildBriefPrompt({ source, sections });
 
-    expect(promptVersion).toBe('brief@4');
-    expect(prompt).toContain('6 to 35 words');
+    expect(promptVersion).toBe('brief@5');
+    expect(prompt).toContain('6 to 60 words');
+    expect(prompt).toContain('6 to 500 characters');
+    expect(prompt).not.toContain('6 to 35 words');
+    expect(prompt).toContain('must carry a `claims` array');
     expect(prompt).not.toContain('{{');
   });
 

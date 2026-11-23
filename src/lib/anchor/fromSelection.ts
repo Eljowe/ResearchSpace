@@ -8,7 +8,7 @@
  * never by trusting offsets from the DOM selection.
  *
  * A selection is usually longer than the resolver accepts (`resolve` caps a
- * quote at 35 words and 300 characters), so it is split into quote-sized chunks
+ * quote at 60 words and 500 characters), so it is split into quote-sized chunks
  * at sentence ends where possible, then commas, then word boundaries. Each
  * chunk is resolved on its own and the chunks are stitched back into one range
  * only when they are contiguous in the document. A single chunk the text layer
@@ -17,6 +17,7 @@
  * of the chunks must, before an anchor is trusted.
  */
 
+import { QUOTE_MAX_CHARS, QUOTE_MAX_WORDS } from '../text/quoteBounds';
 import { resolveQuote } from './resolve';
 import type { AnchorMatch, AnchorMethod, AnchorRect, DocIndex } from './types';
 
@@ -31,9 +32,6 @@ export interface SelectionAnchorOptions {
   pageHint?: number;
 }
 
-/** The resolver's own ceiling: a longer quote can never match. */
-const MAX_CHUNK_WORDS = 35;
-const MAX_CHUNK_CHARS = 300;
 /** Whitespace or punctuation between chunks that still counts as contiguous. */
 const MAX_MERGE_GAP = 8;
 /** At least this many chunks (3 in 5) must resolve before an anchor is trusted. */
@@ -79,7 +77,7 @@ function collapseWhitespace(text: string): string {
 }
 
 /**
- * Split a selection into quotes the resolver accepts: at most 35 words and 300
+ * Split a selection into quotes the resolver accepts: at most 60 words and 500
  * characters each, cut at the last sentence end in the window, then the last
  * clause end, then the window's word boundary. Exported for the boundary tests.
  */
@@ -96,8 +94,8 @@ export function splitSelection(text: string): string[] {
     while (end < tokens.length) {
       const next = tokens[end];
       if (next === undefined) break;
-      if (end - start + 1 > MAX_CHUNK_WORDS) break;
-      if (next.end - first.start > MAX_CHUNK_CHARS) break;
+      if (end - start + 1 > QUOTE_MAX_WORDS) break;
+      if (next.end - first.start > QUOTE_MAX_CHARS) break;
       end += 1;
     }
 
@@ -135,9 +133,9 @@ function isContiguous(previous: AnchorMatch, next: AnchorMatch): boolean {
 /** The stored quote: the selection, whitespace-folded and cut at a word boundary. */
 function quoteForSelection(text: string): string {
   const collapsed = collapseWhitespace(text);
-  if (collapsed.length <= MAX_CHUNK_CHARS) return collapsed;
+  if (collapsed.length <= QUOTE_MAX_CHARS) return collapsed;
 
-  const head = collapsed.slice(0, MAX_CHUNK_CHARS);
+  const head = collapsed.slice(0, QUOTE_MAX_CHARS);
   const boundary = head.lastIndexOf(' ');
   return boundary > 0 ? head.slice(0, boundary) : head;
 }

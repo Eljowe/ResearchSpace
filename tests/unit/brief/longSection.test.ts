@@ -59,12 +59,12 @@ describe('validateLongSection', () => {
     if (result.ok) expect(result.value.claims.map((claim) => claim.id)).toEqual(['s7:c1', 's7:c2']);
   });
 
-  it('rejects a quote longer than 35 words as E_BRIEF_QUOTE', () => {
+  it('rejects a quote longer than 60 words as E_BRIEF_QUOTE', () => {
     const candidate = validCandidate();
     const claims = candidate['claims'] as { quotes: { text: string }[] }[];
     const first = claims[0];
     if (first === undefined) throw new Error('fixture is missing its first claim');
-    first.quotes[0] = { text: quoteWithWords(36) };
+    first.quotes[0] = { text: quoteWithWords(61) };
 
     const errors = failures(candidate);
     expect(errors.map((error) => error.code)).toContain('E_BRIEF_QUOTE');

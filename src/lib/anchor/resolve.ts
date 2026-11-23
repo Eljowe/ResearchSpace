@@ -8,13 +8,11 @@
  */
 
 import { normalize, origRangeFor } from '../text/normalize';
+import { QUOTE_MAX_CHARS, QUOTE_MAX_WORDS } from '../text/quoteBounds';
 import { distance } from './levenshtein';
 import { rectsForRange } from './rects';
 import type { AnchorMatch, AnchorMethod, DocIndex } from './types';
 
-/** Longer quotes are rejected upstream by brief validation; this is the backstop. */
-const MAX_QUOTE_CHARS = 300;
-const MAX_QUOTE_WORDS = 35;
 /** Exact occurrences considered before ranking, per ARCHITECTURE 7.1. */
 const MAX_EXACT_OCCURRENCES = 50;
 /** Fuzzy seeds evaluated per resolution, per ARCHITECTURE 7.2. */
@@ -54,9 +52,10 @@ function tokenize(text: string): Token[] {
   return tokens;
 }
 
+/** Backstop for quotes brief validation already caps at the same bounds. */
 function isOverlong(rawQuote: string, normalizedQuote: string): boolean {
-  if (rawQuote.length > MAX_QUOTE_CHARS) return true;
-  return tokenize(normalizedQuote).length > MAX_QUOTE_WORDS;
+  if (rawQuote.length > QUOTE_MAX_CHARS) return true;
+  return tokenize(normalizedQuote).length > QUOTE_MAX_WORDS;
 }
 
 function collapseWhitespace(text: string): string {

@@ -2,10 +2,10 @@
  * The brief contract. Every brief crosses an LLM boundary, so it is parsed
  * with these schemas before anything is stored or rendered.
  *
- * Rules encoded here are mirrored in `prompts/brief.v4.md` and enforced again
+ * Rules encoded here are mirrored in `prompts/brief.v5.md` and enforced again
  * by `validateBriefCandidate`:
- * - a claim carries one or more quotes, each a verbatim span of 6-35 words
- *   and 6-300 characters (longer quotes are rejected, never truncated),
+ * - a claim carries one or more quotes, each a verbatim span of 6-60 words
+ *   and 6-500 characters (longer quotes are rejected, never truncated),
  * - claim ids are unique across the whole brief,
  * - `tldr` is at most 60 words, a section summary at most 80,
  * - at most 8 terms and 5 open questions,
@@ -15,15 +15,21 @@
  */
 
 import { z } from 'zod';
+import {
+  QUOTE_MAX_CHARS,
+  QUOTE_MAX_WORDS,
+  QUOTE_MIN_CHARS,
+  QUOTE_MIN_WORDS,
+} from '../text/quoteBounds';
 import { wordCount } from '../text/sentences';
 
 export const CLAIM_KINDS = ['method', 'result', 'claim', 'limitation'] as const;
 
-/** Quote bounds, mirrored in the prompt and by the anchor resolver. */
-export const QUOTE_MIN_WORDS = 6;
-export const QUOTE_MAX_WORDS = 35;
-export const QUOTE_MIN_CHARS = 6;
-export const QUOTE_MAX_CHARS = 300;
+/**
+ * Quote bounds, mirrored in the prompt and by the anchor resolver. Defined in
+ * `../text/quoteBounds` so the resolver enforces the same numbers.
+ */
+export { QUOTE_MAX_CHARS, QUOTE_MAX_WORDS, QUOTE_MIN_CHARS, QUOTE_MIN_WORDS };
 
 export const TLDR_MAX_WORDS = 60;
 export const SUMMARY_MAX_WORDS = 80;
@@ -141,7 +147,12 @@ export const tagSchema = z.string().trim().min(1).max(60);
 export const briefSectionSchema = z.object({
   sectionId: z.string().min(1),
   summary: boundedWords(SUMMARY_MAX_WORDS, 'section summary'),
-  claims: z.array(claimSchema),
+  /**
+   * Defaults to `[]` so a model that omits the key for a section with nothing
+   * quotable still produces a valid brief. After parsing the field is always a
+   * required array, so every `BriefSection` consumer can iterate it directly.
+   */
+  claims: z.array(claimSchema).default([]),
 });
 
 /**

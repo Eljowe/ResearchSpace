@@ -20,6 +20,11 @@ function issueMessages(brief: unknown): string[] {
   return parsed.success ? [] : parsed.error.issues.map((issue) => issue.message);
 }
 
+/** A six-word quote padded to exactly `chars` characters, to test the char cap alone. */
+function quoteWithChars(chars: number): string {
+  return `a a a a a ${'b'.repeat(chars - 10)}`;
+}
+
 describe('brief schema', () => {
   it('accepts a grounded brief', () => {
     const parsed = briefSchema.safeParse(validBrief());
@@ -29,28 +34,47 @@ describe('brief schema', () => {
     }
   });
 
-  it.each([5, 36])('rejects a quote of %i words', (words) => {
+  it.each([5, 61])('rejects a quote of %i words', (words) => {
     const brief = validBrief();
     firstClaim(brief).quotes[0]!.text = quoteWithWords(words);
 
     const messages = issueMessages(brief);
-    expect(messages).toContainEqual(expect.stringMatching(/quote must be 6-35 words/));
+    expect(messages).toContainEqual(expect.stringMatching(/quote must be 6-60 words/));
   });
 
-  it.each([6, 35])('accepts a quote of exactly %i words', (words) => {
+  it.each([6, 59, 60])('accepts a quote of exactly %i words', (words) => {
     const brief = validBrief();
     firstClaim(brief).quotes[0]!.text = quoteWithWords(words);
 
     expect(briefSchema.safeParse(brief).success).toBe(true);
   });
 
-  it('rejects a quote longer than 300 characters', () => {
+  it.each([499, 500])('accepts a quote of %i characters', (chars) => {
     const brief = validBrief();
-    firstClaim(brief).quotes[0]!.text = `${quoteWithWords(20)} ${'x'.repeat(300)}`;
+    firstClaim(brief).quotes[0]!.text = quoteWithChars(chars);
+
+    expect(briefSchema.safeParse(brief).success).toBe(true);
+  });
+
+  it('rejects a quote longer than 500 characters', () => {
+    const brief = validBrief();
+    firstClaim(brief).quotes[0]!.text = quoteWithChars(501);
 
     expect(issueMessages(brief)).toContainEqual(
-      expect.stringMatching(/quote must be 6-300 characters/),
+      expect.stringMatching(/quote must be 6-500 characters/),
     );
+  });
+
+  it('defaults a section with no claims key to an empty claims array', () => {
+    const candidate: Record<string, unknown> = { ...validBrief() };
+    const sections = candidate['sections'] as Array<Record<string, unknown>>;
+    const first = sections[0];
+    if (first === undefined) throw new Error('fixture has no first section');
+    delete first['claims'];
+
+    const parsed = briefSchema.safeParse(candidate);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.sections[0]?.claims).toEqual([]);
   });
 
   it('rejects a claim with no quotes', () => {

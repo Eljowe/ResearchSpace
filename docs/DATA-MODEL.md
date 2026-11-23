@@ -177,7 +177,7 @@ CREATE TABLE briefs (
   id                 TEXT PRIMARY KEY,
   source_id          TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
   content_hash       TEXT NOT NULL,
-  prompt_version     TEXT NOT NULL,              -- brief@4 (hosted) / brief-local@1 (local)
+  prompt_version     TEXT NOT NULL,              -- brief@5 (hosted) / brief-local@1 (local)
   model              TEXT NOT NULL,              -- anthropic/claude-...
   status             TEXT NOT NULL DEFAULT 'queued'
                        CHECK (status IN ('queued','running','ready','failed','stale')),

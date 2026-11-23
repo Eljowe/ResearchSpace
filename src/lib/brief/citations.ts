@@ -63,7 +63,7 @@ function firstWords(words: readonly string[], maxWords: number): string[] {
 
 /**
  * Fit one sentence into the quote bounds: at least 6 words and 6 characters, at
- * most 35 words and 300 characters. Words are joined with single spaces and
+ * most 60 words and 500 characters. Words are joined with single spaces and
  * trailing words are dropped to meet the character bound while at least six
  * words remain. Returns null when no valid quote can be cut.
  */

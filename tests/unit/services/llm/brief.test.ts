@@ -129,7 +129,7 @@ describe('generateBrief', () => {
     const result = await generateBrief(provider, { source, sections });
 
     expect(requests[1]?.user).toContain(
-      'E_BRIEF_QUOTE sections.0.claims.0.quotes.0.text: quote must be 6-35 words (got 5)',
+      'E_BRIEF_QUOTE sections.0.claims.0.quotes.0.text: quote must be 6-60 words (got 5)',
     );
     expect(result.ok).toBe(true);
   });

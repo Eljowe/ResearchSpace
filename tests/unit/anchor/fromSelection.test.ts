@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { anchorFromSelection, splitSelection } from '../../../src/lib/anchor/fromSelection';
+import { QUOTE_MAX_CHARS, QUOTE_MAX_WORDS } from '../../../src/lib/brief/schema';
 import { buildDoc } from './helpers';
 
 const SENTENCES = [
@@ -12,9 +13,9 @@ function words(count: number, prefix: string): string[] {
   return Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`);
 }
 
-/** A 35-word run ending in a full stop: one full quote's worth. */
-function passage(prefix: string): string {
-  return [...words(34, prefix), `${prefix}done.`].join(' ');
+/** A run ending in a full stop: one passage the chunker treats as a sentence. */
+function passage(prefix: string, count = 35): string {
+  return [...words(count - 1, prefix), `${prefix}done.`].join(' ');
 }
 
 function wordCount(text: string): number {
@@ -96,8 +97,8 @@ describe('anchorFromSelection', () => {
     expect(result.message).not.toContain('Could not locate');
   });
 
-  it('anchors an 80-word selection by merging its chunks', () => {
-    const long = words(80, 'w').join(' ');
+  it('anchors a 150-word selection by merging its chunks', () => {
+    const long = words(150, 'w').join(' ');
     const longDoc = buildDoc([long]);
 
     const result = anchorFromSelection(longDoc, long);
@@ -117,41 +118,43 @@ describe('anchorFromSelection', () => {
   it.each([
     {
       label: 'sentence ends',
-      text: Array.from({ length: 5 }, () => 'alpha beta gamma delta epsilon zeta eta theta.').join(
+      text: Array.from({ length: 10 }, () => 'alpha beta gamma delta epsilon zeta eta theta.').join(
         ' ',
       ),
     },
-    { label: 'commas', text: `${words(20, 'c').join(', ')} ${words(20, 'd').join(', ')}` },
+    { label: 'commas', text: `${words(40, 'c').join(', ')} ${words(40, 'd').join(', ')}` },
     { label: 'bare words', text: words(80, 'e').join(' ') },
   ])('keeps every chunk within the quote limits for $label', ({ text }) => {
     const chunks = splitSelection(text);
 
     expect(chunks.length).toBeGreaterThan(1);
     for (const chunk of chunks) {
-      expect(wordCount(chunk)).toBeLessThanOrEqual(35);
-      expect(chunk.length).toBeLessThanOrEqual(300);
+      expect(wordCount(chunk)).toBeLessThanOrEqual(QUOTE_MAX_WORDS);
+      expect(chunk.length).toBeLessThanOrEqual(QUOTE_MAX_CHARS);
     }
     expect(chunks.join(' ')).toBe(text.replace(/\s+/gu, ' ').trim());
   });
 
   it('cuts at a sentence end when the window holds one', () => {
     const sentence = 'alpha beta gamma delta epsilon zeta eta theta.';
-    const selection = Array.from({ length: 5 }, () => sentence).join(' ');
+    const selection = Array.from({ length: 9 }, () => sentence).join(' ');
 
     const chunks = splitSelection(selection);
 
     expect(chunks).toHaveLength(2);
     expect(chunks[0]?.endsWith('.')).toBe(true);
     expect(chunks[1]?.endsWith('.')).toBe(true);
-    expect(wordCount(chunks[0] ?? '')).toBeLessThanOrEqual(35);
+    expect(wordCount(chunks[0] ?? '')).toBeLessThanOrEqual(QUOTE_MAX_WORDS);
   });
 
   it('skips an unresolvable chunk in the middle and marks the anchor partial', () => {
     const head = passage('h');
     const tail = passage('t');
+    // A whole sentence the text layer does not contain, long enough to fill a
+    // chunk by itself so the head still ends its chunk at the full stop.
+    const missing = passage('z', 60);
     const middleDoc = buildDoc([`${head} ${tail}`]);
-    // "No." is in the selection but not in the extracted text layer.
-    const selection = `${head} No. ${tail}`;
+    const selection = `${head} ${missing} ${tail}`;
 
     expect(splitSelection(selection)).toHaveLength(3);
     const result = anchorFromSelection(middleDoc, selection);
@@ -161,7 +164,7 @@ describe('anchorFromSelection', () => {
     expect(result.partial).toBe(true);
     expect(result.anchor.charStart).toBe(0);
     expect(result.anchor.charEnd).toBe(middleDoc.docText.length);
-    expect(result.anchor.quote.length).toBeLessThanOrEqual(300);
+    expect(result.anchor.quote.length).toBeLessThanOrEqual(QUOTE_MAX_CHARS);
   });
 
   it('fails when the first chunk cannot be located', () => {
@@ -189,7 +192,7 @@ describe('anchorFromSelection', () => {
   });
 
   it('stores a quote truncated at a word boundary', () => {
-    const long = words(80, 'w').join(' ');
+    const long = words(160, 'w').join(' ');
     const longDoc = buildDoc([long]);
 
     const result = anchorFromSelection(longDoc, long);
@@ -197,7 +200,7 @@ describe('anchorFromSelection', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const { quote } = result.anchor;
-    expect(quote.length).toBeLessThanOrEqual(300);
+    expect(quote.length).toBeLessThanOrEqual(QUOTE_MAX_CHARS);
     expect(long.startsWith(quote)).toBe(true);
     expect(long.charAt(quote.length)).toBe(' ');
   });

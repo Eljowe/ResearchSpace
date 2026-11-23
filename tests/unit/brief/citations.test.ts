@@ -80,42 +80,42 @@ describe('fitSentenceQuote', () => {
     expect(fitSentenceQuote(words(6))).toBe(words(6));
   });
 
-  it('keeps a 35-word sentence unchanged', () => {
-    expect(fitSentenceQuote(words(35))).toBe(words(35));
+  it('keeps a 60-word sentence unchanged', () => {
+    expect(fitSentenceQuote(words(60))).toBe(words(60));
   });
 
-  it('truncates a 36-word sentence to its first 35 words', () => {
-    expect(fitSentenceQuote(words(36))).toBe(words(35));
+  it('truncates a 61-word sentence to its first 60 words', () => {
+    expect(fitSentenceQuote(words(61))).toBe(words(60));
   });
 
-  it('trims a 400-character sentence to at most 300 characters', () => {
-    const source = words(40, 'abcdefghij');
-    expect(source.length).toBeGreaterThan(400);
+  it('trims a 600-character sentence to at most 500 characters', () => {
+    const source = words(60, 'abcdefghij');
+    expect(source.length).toBeGreaterThan(600);
 
     const quote = fitSentenceQuote(source);
     expect(quote).not.toBeNull();
     if (quote === null) return;
-    expect(quote.length).toBeLessThanOrEqual(300);
+    expect(quote.length).toBeLessThanOrEqual(500);
     expect(quote.split(' ').length).toBeGreaterThanOrEqual(6);
     expect(source.startsWith(quote)).toBe(true);
   });
 
-  it('keeps a quote of exactly 300 characters', () => {
-    const source = sentenceOfLengths([50, 50, 50, 50, 50, 45]);
-    expect(source.length).toBe(300);
+  it('keeps a quote of exactly 500 characters', () => {
+    const source = sentenceOfLengths([100, 80, 80, 80, 80, 75]);
+    expect(source.length).toBe(500);
 
     expect(fitSentenceQuote(source)).toBe(source);
   });
 
-  it('drops trailing words to fit 300 characters, stopping at six words', () => {
-    const source = sentenceOfLengths([50, 50, 50, 50, 50, 45, 5]);
-    const expected = sentenceOfLengths([50, 50, 50, 50, 50, 45]);
+  it('drops trailing words to fit 500 characters, stopping at six words', () => {
+    const source = sentenceOfLengths([100, 80, 80, 80, 80, 75, 5]);
+    const expected = sentenceOfLengths([100, 80, 80, 80, 80, 75]);
 
     expect(fitSentenceQuote(source)).toBe(expected);
   });
 
-  it('returns null when six words still exceed 300 characters', () => {
-    expect(fitSentenceQuote(sentenceOfLengths([50, 50, 50, 50, 50, 46]))).toBeNull();
+  it('returns null when six words still exceed 500 characters', () => {
+    expect(fitSentenceQuote(sentenceOfLengths([100, 80, 80, 80, 80, 81]))).toBeNull();
   });
 
   it('trims surrounding whitespace and joins with single spaces', () => {
@@ -209,12 +209,12 @@ describe('resolveCitedQuotes', () => {
     expect(claimsOf(result)).toHaveLength(0);
   });
 
-  it('trims a cited sentence longer than 35 words', () => {
-    const index = indexOf('s1', [words(36, 'a')]);
+  it('trims a cited sentence longer than 60 words', () => {
+    const index = indexOf('s1', [words(61, 'a')]);
 
     const result = resolveCitedQuotes(makeCandidate('s1', [makeClaim([1])]), index);
 
-    expect(quoteTexts(onlyClaim(result))).toEqual([words(35, 'a')]);
+    expect(quoteTexts(onlyClaim(result))).toEqual([words(60, 'a')]);
   });
 
   it('keeps a claim without cites untouched', () => {

@@ -138,7 +138,7 @@ Neither `exactOptionalPropertyTypes` nor a server-state library (`@tanstack/reac
 
 **Add a job kind (planned; no runner yet).** There is no `src-tauri/src/jobs/` module and nothing claims a job, so this recipe describes the shape once the queue lands: add the kind to the `jobs.kind` CHECK (new migration), a handler in `src-tauri/src/jobs/handlers/`, registration in the runner, progress events, a cancellation test, and a UI state for failure. Until then, a new long-running task is a command or a renderer path, not a job.
 
-**Change a prompt.** `brief@4` is the current version. Copy `prompts/brief.vN.md` to `prompts/brief.v(N+1).md`, bump `PROMPT_VERSION` in `src/services/llm/prompts.ts`, update `docs/BRIEF.md`, and include the metric delta in the PR body. Run the unit brief suites (`tests/unit/brief/`, `tests/unit/services/llm/brief.test.ts`, `tests/unit/services/llm/prompts.test.ts`), `npm run eval:brief` and `npm run eval:anchors`, and include both eval outputs in the PR body. `npm run eval:brief-live` runs one paper against a live endpoint and needs credentials. Never edit a released prompt in place; cache keys depend on the version string.
+**Change a prompt.** `brief@5` is the current version. Copy `prompts/brief.vN.md` to `prompts/brief.v(N+1).md`, bump `PROMPT_VERSION` in `src/services/llm/prompts.ts`, update `docs/BRIEF.md`, and include the metric delta in the PR body. Run the unit brief suites (`tests/unit/brief/`, `tests/unit/services/llm/brief.test.ts`, `tests/unit/services/llm/prompts.test.ts`), `npm run eval:brief` and `npm run eval:anchors`, and include both eval outputs in the PR body. `npm run eval:brief-live` runs one paper against a live endpoint and needs credentials. Never edit a released prompt in place; cache keys depend on the version string.
 
 ## 8. Prompt and cache rules
 
@@ -146,7 +146,7 @@ Neither `exactOptionalPropertyTypes` nor a server-state library (`@tanstack/reac
 - The local prompt profile uses `brief-local@N` (`brief-local@1` today), stored on local brief rows and in their cache key; changing either prompt file bumps its own version, so one family's change cannot silently reuse the other's cache.
 - The brief cache key is `(contentHash, promptVersion, model)`. Changing the prompt without bumping the version invalidates trust in the evals, not just the cache.
 - Prompt text lives in `prompts/`, not in TS template literals. Variable interpolation is documented at the top of each prompt file.
-- The grounding rule is part of the prompt and the validator: claims must carry verbatim quotes of at most 35 words; quotes are rejected if longer.
+- The grounding rule is part of the prompt and the validator: claims must carry verbatim quotes of at most 60 words and 500 characters; a quote is rejected if either bound is exceeded.
 
 ## 9. Secrets, PDFs, and personal data
 

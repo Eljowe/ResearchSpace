@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findAllExact, resolveQuote } from '../../../src/lib/anchor/resolve';
+import { QUOTE_MAX_CHARS, QUOTE_MAX_WORDS } from '../../../src/lib/brief/schema';
 import { sampleArticle, sampleArticleText } from '../../../src/db/seed';
 import { buildStubDocument } from '../../../src/features/reader/stubDoc';
 import { buildDoc } from './helpers';
@@ -87,19 +88,25 @@ describe('resolveQuote exact pass', () => {
     expect(resolveQuote(doc, '   \n\t ')).toBeNull();
   });
 
-  it('rejects quotes over 300 characters or 35 words', () => {
-    expect(resolveQuote(doc, 'a'.repeat(301))).toBeNull();
-    const thirtySixWords = Array.from({ length: 36 }, (_, index) => `w${index}`).join(' ');
-    expect(resolveQuote(doc, thirtySixWords)).toBeNull();
+  it('rejects quotes over the brief schema caps', () => {
+    expect(resolveQuote(doc, 'a'.repeat(QUOTE_MAX_CHARS + 1))).toBeNull();
+    const tooManyWords = Array.from({ length: QUOTE_MAX_WORDS + 1 }, (_, index) => `w${index}`);
+    expect(resolveQuote(doc, tooManyWords.join(' '))).toBeNull();
   });
 
-  it('still accepts a quote at the 35-word boundary', () => {
-    const thirtyFiveWords = Array.from({ length: 35 }, (_, index) => `w${index}`);
-    const boundaryDoc = buildDoc([thirtyFiveWords.join(' ')]);
-    const match = resolveQuote(boundaryDoc, thirtyFiveWords.join(' '));
+  it('still accepts a quote at the brief schema caps', () => {
+    const boundaryWords = Array.from({ length: QUOTE_MAX_WORDS }, (_, index) => `w${index}`);
+    const wordBoundaryDoc = buildDoc([boundaryWords.join(' ')]);
+    const wordMatch = resolveQuote(wordBoundaryDoc, boundaryWords.join(' '));
 
-    expect(match?.method).toBe('exact');
-    expect(match?.charStart).toBe(0);
+    expect(wordMatch?.method).toBe('exact');
+    expect(wordMatch?.charStart).toBe(0);
+
+    const charBoundaryDoc = buildDoc(['a'.repeat(QUOTE_MAX_CHARS)]);
+    const charMatch = resolveQuote(charBoundaryDoc, 'a'.repeat(QUOTE_MAX_CHARS));
+
+    expect(charMatch?.method).toBe('exact');
+    expect(charMatch?.charEnd).toBe(QUOTE_MAX_CHARS);
   });
 });
 
