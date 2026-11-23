@@ -24,6 +24,7 @@
     "eval:anchors": "node tests/evals/resolve.eval.ts",
     "eval:reanchor": "node tests/evals/reanchor.eval.ts",
     "eval:brief-live": "node scripts/live-brief.ts",
+    "eval:ocr": "node scripts/ocr-eval.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
@@ -49,6 +50,7 @@
     "zod": "^4.0.10"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "1.2.0",
     "@playwright/test": "^1.65.1",
     "@tauri-apps/cli": "^2.12.6",
     "@types/react": "^19.1.9",

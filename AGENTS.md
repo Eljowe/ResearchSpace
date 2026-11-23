@@ -50,7 +50,7 @@ Milestones in brackets record when a command arrived; a row marked `(not install
 | `npm run eval:anchors` | Run the anchor fixture eval and print metrics [M0.5] |
 | `npm run eval:reanchor` | Run the reanchor fixture eval: re-found rate, orphans, latency |
 | `npm run eval:brief` (not installed) | Planned brief regression against recorded LLM responses. It is not in `package.json`; the only brief script today is `npm run eval:brief-live`, which runs one paper against a live endpoint and needs credentials [M2] |
-| `npm run eval:ocr <pdf>` (not installed) | Planned OCR eval: thin-page count, characters recognised, and word accuracy against a supplied ground-truth text [M8-06] |
+| `npm run eval:ocr <pdf>` | OCR eval over one PDF: thin pages, characters recognised, chars/second, ms/page, and word and character accuracy against a supplied ground truth or the PDF's own text layer, plus the anchor resolve rate over sampled reference sentences [M8-06] |
 | `cargo test --manifest-path src-tauri/Cargo.toml` | Rust tests [M0] |
 | `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings` | Rust lint [M0] |
 
