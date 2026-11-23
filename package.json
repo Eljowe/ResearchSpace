@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Desktop-first reading and sense-making workspace for academic papers.",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

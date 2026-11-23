@@ -1,0 +1,111 @@
+# Continuous integration: every push to main and every pull request.
+#
+# Two independent jobs, mirroring the definition of done in AGENTS.md section 10:
+# the Node job covers the TypeScript app (lint, typecheck, unit/integration
+# tests, production build, then browser-mode Playwright e2e), and the Rust job
+# covers the Tauri shell on the same Linux system dependencies as release.yml.
+# Artefacts and traces are uploaded only on failure, which is when they help.
+
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    name: Node (lint, typecheck, tests, build, e2e)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit and integration tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      # The browser-mode e2e suite starts its own Vite server; only Chromium is
+      # needed, and --with-deps installs the Ubuntu libraries it links against.
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser e2e
+        run: npm run test:e2e
+
+      - name: Upload Playwright results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  rust:
+    name: Rust (test, clippy)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # The same list as release.yml: the official Tauri v2 Linux prerequisites
+      # plus libdbus-1-dev (keyring's secret-service backend), cmake and
+      # build-essential (rustls' aws-lc-sys builds with CMake and a C compiler).
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libdbus-1-dev \
+            cmake \
+            build-essential \
+            curl \
+            wget \
+            file
+
+      - name: Test
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings

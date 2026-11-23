@@ -117,12 +117,17 @@ function near(actual: number, expected: number, tolerance = 1.5): boolean {
 }
 
 test('dragging a card keeps the other cards visible and commits on release', async ({ page }) => {
+  // The board route is a lazy chunk and this is the first board spec of the run,
+  // so a cold Vite server can still be transforming it when the default 5 s
+  // assertion budget expires. Give the initial paint room, as the reader and
+  // settings specs do, and keep the rest of the test on normal budgets.
+  test.setTimeout(120_000);
   const errors = trackPageErrors(page);
 
   await page.goto('/#/board');
 
   const nodes = page.locator('.react-flow__node');
-  await expect(page.locator('.board-flow')).toBeVisible();
+  await expect(page.locator('.board-flow')).toBeVisible({ timeout: 60_000 });
   await expect(nodes.first()).toBeVisible();
 
   const before = await nodes.count();
