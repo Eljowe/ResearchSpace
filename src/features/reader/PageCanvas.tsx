@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnchorRect, LayoutItem } from '../../lib/anchor/types';
 import {
   buildTextLayerItems,
   renderPageToCanvas,
   type PdfDocument,
 } from '../../services/pdf/render';
+import type { ExtractionResult } from '../../services/pdf/schema';
 import { AnchorOverlay } from './AnchorOverlay';
 import { AnnotationLayer, type AnnotationPaint } from './AnnotationLayer';
+import { selectTextLayerItems } from './textLayer';
 
 export interface PageSize {
   width: number;
@@ -23,6 +25,11 @@ export interface TextSelectionSnapshot {
 export interface PageCanvasProps {
   doc: PdfDocument;
   pageNumber: number;
+  /**
+   * The document's extraction, replaced after an OCR pass. Only pages marked
+   * `origin: 'ocr'` read their text layer from it; null until one exists.
+   */
+  extraction?: ExtractionResult | null;
   scale: number;
   /** CSS size of the page box; measured from the extracted page layout. */
   width: number;
@@ -58,6 +65,7 @@ function pixelRatio(): number {
 export function PageCanvas({
   doc,
   pageNumber,
+  extraction = null,
   scale,
   width,
   height,
@@ -71,7 +79,7 @@ export function PageCanvas({
 }: PageCanvasProps) {
   const pageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [textItems, setTextItems] = useState<LayoutItem[]>([]);
+  const [liveItems, setLiveItems] = useState<LayoutItem[]>([]);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [textError, setTextError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
@@ -109,11 +117,11 @@ export function PageCanvas({
 
     buildTextLayerItems(doc, pageNumber)
       .then((items) => {
-        if (active) setTextItems(items);
+        if (active) setLiveItems(items);
       })
       .catch((error: unknown) => {
         if (!active) return;
-        setTextItems([]);
+        setLiveItems([]);
         setTextError(error instanceof Error ? error.message : String(error));
       });
 
@@ -121,6 +129,19 @@ export function PageCanvas({
       active = false;
     };
   }, [doc, pageNumber]);
+
+  /**
+   * Which layer supplies the spans. The live pdf.js runs are exact, so the
+   * extraction is only read for a page marked `origin: 'ocr'`, whose live layer
+   * is empty; there it is the recognised cache. Deriving this instead of
+   * rebuilding inside the effect above keeps a replaced extraction (every
+   * identity change the caller makes) from repeating the pdf.js read, and an
+   * OCR page with no items simply renders none.
+   */
+  const textItems = useMemo(
+    () => selectTextLayerItems({ page: pageNumber, live: liveItems, extraction }).items,
+    [pageNumber, liveItems, extraction],
+  );
 
   /**
    * Report a finished selection only when it ends inside this page. A selection
