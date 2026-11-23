@@ -6,6 +6,7 @@
 //! writes files without exposing partial content.
 
 pub mod atomic;
+pub mod extraction;
 pub mod paths;
 
 pub use paths::{source_dir, source_file, validate_segment, SOURCES_DIR};

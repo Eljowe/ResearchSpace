@@ -11,6 +11,7 @@ pub mod briefs;
 pub mod diagnostics;
 pub mod duplicates;
 pub mod export;
+pub mod extraction;
 pub mod import;
 pub mod import_queue;
 pub mod local_llm;
@@ -43,6 +44,10 @@ pub use briefs::{
 pub use diagnostics::pdf_density_check;
 pub use duplicates::{source_duplicates_scan, DuplicateScanRow, SourceDuplicatesScanResult};
 pub use export::{export_save, sources_csl_list, ExportSaveResult};
+pub use extraction::{
+    extraction_cache_read, extraction_cache_write, ExtractionCacheRead, ExtractionCacheWrite,
+    MissReason,
+};
 pub use import::{import_pdf, ImportResult};
 pub use import_queue::{import_url, UrlImportResult, UrlPdfStatus};
 pub use local_llm::{

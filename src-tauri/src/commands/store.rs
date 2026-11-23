@@ -42,7 +42,7 @@ pub fn store_delete(app: tauri::AppHandle, id: String) -> Result<(), CommandErro
     Ok(())
 }
 
-fn open_store(app: &tauri::AppHandle) -> Result<Store, CommandError> {
+pub(crate) fn open_store(app: &tauri::AppHandle) -> Result<Store, CommandError> {
     let data_dir = app.path().app_data_dir().map_err(|error| {
         CommandError::internal(format!("Cannot resolve the app data directory: {error}"))
     })?;

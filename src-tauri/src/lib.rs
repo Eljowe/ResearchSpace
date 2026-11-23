@@ -75,6 +75,8 @@ pub fn run() {
             commands::duplicates::source_duplicates_scan,
             commands::export::export_save,
             commands::export::sources_csl_list,
+            commands::extraction::extraction_cache_read,
+            commands::extraction::extraction_cache_write,
             commands::import::import_pdf,
             commands::import_queue::import_url,
             commands::local_llm::local_llm_complete,

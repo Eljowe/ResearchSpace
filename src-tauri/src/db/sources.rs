@@ -51,6 +51,42 @@ pub fn find_source_id_by_content_hash(
     Ok(source_id)
 }
 
+/// What the extraction cache needs from a `sources` row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceContentHash {
+    /// No live source has this id.
+    Unknown,
+    /// The row exists but has no `content_hash`: a metadata-only import has no
+    /// file to extract, so it cannot have an extraction cache.
+    Absent,
+    /// The original PDF's SHA-256.
+    Hash(String),
+}
+
+/// Reads one live source's `content_hash` for the extraction cache key.
+///
+/// An empty string counts as absent, matching the import path that only writes
+/// a hash when bytes were stored.
+pub fn find_live_source_content_hash(
+    connection: &Connection,
+    source_id: &str,
+) -> Result<SourceContentHash, DbError> {
+    let stored: Option<Option<String>> = connection
+        .query_row(
+            "SELECT content_hash FROM sources
+              WHERE id = :id AND deleted_at IS NULL",
+            named_params! { ":id": source_id },
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    Ok(match stored {
+        None => SourceContentHash::Unknown,
+        Some(Some(hash)) if !hash.is_empty() => SourceContentHash::Hash(hash),
+        Some(_) => SourceContentHash::Absent,
+    })
+}
+
 /// Inserts the `sources` and `source_files` rows in one transaction.
 ///
 /// The row starts with no metadata (`metadata_incomplete = 1`,

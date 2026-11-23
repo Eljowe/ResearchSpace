@@ -34,11 +34,17 @@ export type ExtractedItem = z.infer<typeof extractedItemSchema>;
 /**
  * A page's slice of `docText`, end-exclusive. Distinct from the anchor layer's
  * `PageText`, which carries the page's raw text rather than its range.
+ *
+ * `origin` records which layer produced the page's text once OCR lands (TASKS
+ * M8-03): `text` for pdf.js, `ocr` for a recognised page. It stays optional so
+ * records written before OCR, and every existing caller and fixture, keep
+ * parsing; absent means `text`.
  */
 export const pageTextSchema = z.object({
   page: z.number().int().positive(),
   charStart: z.number().int().nonnegative(),
   charEnd: z.number().int().nonnegative(),
+  origin: z.enum(['text', 'ocr']).optional(),
 });
 
 export type PageText = z.infer<typeof pageTextSchema>;

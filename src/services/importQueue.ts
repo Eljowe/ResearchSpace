@@ -32,7 +32,8 @@ import {
 } from '../features/library/importQueueModel';
 import { importPdf, importPdfInBrowser } from './import';
 import { checkPdfDensity, isLikelyScanned, type PdfCounts } from './pdf/diagnostics';
-import { extractPaper } from './pdf/extract';
+import { loadExtraction } from './pdf/extractionCache';
+import { createPdfJsExtractor } from './pdf/extractor';
 import { loadPdfJsHandle } from './pdf/render';
 import type { ExtractionResult } from './pdf/schema';
 import { indexSourceBody } from './search';
@@ -60,9 +61,10 @@ export interface ImportQueueDeps {
   importUrl?: (url: string) => Promise<UrlImportResult>;
   /**
    * One extraction per successful import, reused for the density warning and
-   * the search body. Defaults to extracting the PDF and calling
-   * `pdf_density_check`; a thrown error is swallowed (diagnostics and indexing
-   * must never turn a successful import into a failure).
+   * the search body. Defaults to loading the extraction cache (writing it on a
+   * miss) and calling `pdf_density_check`; a thrown error is swallowed
+   * (diagnostics and indexing must never turn a successful import into a
+   * failure).
    */
   analyze?: (sourceId: string, file: PickedFile | undefined) => Promise<ImportAnalysis | undefined>;
   /**
@@ -157,6 +159,7 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
   let disposed = false;
 
   /** One extraction after an import: the density warning and the body text. */
+  const extractor = createPdfJsExtractor();
   const analyzeImport =
     deps.analyze ??
     (async (
@@ -167,7 +170,14 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
         const bytes = file?.bytes ?? (await byteStore.read(sourceId));
         if (bytes.byteLength === 0) return undefined;
         const pdfjs = await loadPdfJsHandle();
-        const extraction = await extractPaper(bytes, { pdfjs });
+        // The cache makes the second import of the same paper cheap, and a
+        // written entry is what the reader opens later.
+        const { extraction } = await loadExtraction({
+          sourceId,
+          bytes,
+          extractor,
+          extractOptions: { pdfjs },
+        });
         const density = await checkPdfDensity(sourceId, countsOf(extraction));
         return {
           text: extraction.docText,
