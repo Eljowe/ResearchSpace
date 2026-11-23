@@ -1,8 +1,13 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './app/App';
+import { shellModeFor } from './lib/layout/breakpoints';
 import './styles/tokens.css';
 import './styles/base.css';
+
+// Before the first render, so the shell never paints in the wrong width mode
+// and then jumps. The hook in `app/useShellMode.ts` keeps it current.
+document.documentElement.dataset.shell = shellModeFor(window.innerWidth);
 
 const container = document.getElementById('root');
 if (container === null) {

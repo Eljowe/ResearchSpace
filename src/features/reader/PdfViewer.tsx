@@ -75,7 +75,7 @@ export interface PdfViewerProps {
   initialPage?: number;
   /** localStorage key for scroll memory, e.g. `reader.scroll.<sourceId>`. */
   memoryKey?: string;
-  status?: ReactNode;
+  status?: string;
   onOpenFile?: (file: File) => void;
   onPageChange?: (page: number) => void;
 }

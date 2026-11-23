@@ -14,6 +14,7 @@ import {
 import { AppRoutes } from './router';
 import { waitForFirstContent } from './firstPaint';
 import { documentTitleFor, useDocumentTitle } from './documentTitle';
+import { useShellMode } from './useShellMode';
 import SplashPage from '../features/splash/SplashPage';
 import { ProjectChip } from '../features/projects/ProjectSwitcher';
 import { ModelSwitcher } from '../features/settings/ModelSwitcher';
@@ -64,6 +65,10 @@ function Shell() {
   const searchRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
+
+  // Mirrors the width mode onto <html data-shell>; the CSS for the rail and
+  // topbar keys off it, and a resize re-renders the shell.
+  useShellMode();
 
   useEffect(() => {
     let active = true;

@@ -269,7 +269,9 @@ export function ModelSwitcher({ settings }: ModelSwitcherProps) {
         }}
       >
         <span className="dot" aria-hidden="true" />
-        {status === null ? 'Checking models…' : status.text}
+        <span className="topbar__status__label">
+          {status === null ? 'Checking models…' : status.text}
+        </span>
         <span className="topbar__status__caret" aria-hidden="true">
           ▾
         </span>

@@ -24,7 +24,8 @@ export interface PdfToolbarProps {
   scale: number;
   /** Disables zoom and fit controls when no document is loaded. */
   disabled?: boolean;
-  status?: ReactNode;
+  /** The extraction status line; its full text also rides on the `title`. */
+  status?: string;
   find?: PdfFindBarProps | undefined;
   onOpenFile?: (file: File) => void;
   onFitWidth?: () => void;
@@ -237,13 +238,19 @@ export function PdfToolbar({
         </button>
       )}
 
+      {onOpenFile !== undefined ? <PdfOpenFileButton onOpenFile={onOpenFile} /> : null}
+
       {status !== undefined ? (
-        <span className="pdf-toolbar__status" role="status">
+        /*
+         * The status sits last so it shares whatever row `Open PDF` lands on:
+         * a zero basis always fits, so a wrapped button never comes up alone
+         * and the status takes the row's leftover width. The title keeps every
+         * word of the text the row may ellipsize.
+         */
+        <span className="pdf-toolbar__status" role="status" title={status}>
           {status}
         </span>
       ) : null}
-
-      {onOpenFile !== undefined ? <PdfOpenFileButton onOpenFile={onOpenFile} /> : null}
     </div>
   );
 }

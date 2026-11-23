@@ -21,6 +21,7 @@ import { resolveQuote } from '../../lib/anchor/resolve';
 import type { AnchorMatch, DocIndex } from '../../lib/anchor/types';
 import { anchorsForClaim } from '../../lib/brief/coverage';
 import type { BriefValidationError } from '../../lib/brief/validate';
+import { READER_BREAKPOINTS, shellModeFor } from '../../lib/layout/breakpoints';
 import { detectSections, type SectionNode } from '../../lib/text/sections';
 import { truncateWords } from '../../lib/text/sentences';
 import {
@@ -116,12 +117,19 @@ import { generateDisabledReason, providerChipLabel, briefPromptTitle } from './b
 import { findInText, nextIndex } from './findModel';
 import { announcementFor, jumpScrollTarget } from './jumpTarget';
 import {
+  AUXILIARY_PANE_BREAKPOINT,
   BRIEF_WIDTH,
+  NOTES_WIDTH,
+  PANE_HANDLE_WIDTH,
   RAIL_WIDTH,
+  auxiliaryPanesInline,
   clampPaneWidth,
+  documentMinWidth,
   fitAuxiliaryPanes,
-  readPaneWidths,
-  writePaneWidths,
+  fitPaneWidths,
+  readPaneState,
+  readerBudget,
+  writePaneState,
   type AuxiliaryPane,
 } from './paneLayout';
 import { ReadingStatusChip } from './ReadingStatusChip';
@@ -1311,8 +1319,24 @@ function ReaderArticle() {
   // stored brief back after extraction.
   const briefStore = useMemo(() => createBriefStore(), []);
 
-  const [paneWidths, setPaneWidths] = useState(readPaneWidths);
-  const [briefOpen, setBriefOpen] = useState(false);
+  const [paneState, setPaneState] = useState(readPaneState);
+  /**
+   * The brief is a column at and above the overlay breakpoint, where it opens
+   * by default. Below it the brief floats over the document, so a fresh
+   * small-window load must present the paper, not the overlay: it starts closed.
+   * This is session state, not persisted, and a resize across the breakpoint
+   * leaves whatever the user chose alone (they have the toggle).
+   */
+  const [briefOpen, setBriefOpen] = useState(() => window.innerWidth >= READER_BREAKPOINTS.overlay);
+  /** The glyph-mode annotations flyout; not persisted. */
+  const [annotationsOpen, setAnnotationsOpen] = useState(false);
+  /**
+   * Measured width of `.reader__body`. Only the effective widths come from it;
+   * the user's stored widths in `paneState` are never overwritten.
+   */
+  const [bodyWidth, setBodyWidth] = useState(() => window.innerWidth);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const shellMode = shellModeFor(viewportWidth);
   /** `?` sheet; non-modal, so the panes behind it keep working. */
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
@@ -1321,6 +1345,32 @@ function ReaderArticle() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  // The plan's pane widths fit the space the body actually has, not the window:
+  // the shell rail and toolbar already took theirs. A missing element (first
+  // paint, a detached test render) falls back to the window width.
+  useEffect(() => {
+    const element = bodyRef.current;
+    if (element === null) {
+      const measure = (): void => setBodyWidth(window.innerWidth);
+      measure();
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      setBodyWidth(entry === undefined ? window.innerWidth : entry.contentRect.width);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // The flyout only exists in glyph mode; leaving it behind would reopen on a
+  // later narrow window.
+  useEffect(() => {
+    if (shellMode === 'full') setAnnotationsOpen(false);
+  }, [shellMode]);
 
   // A narrow window fits one auxiliary pane: a resize closes the older one,
   // while opening a pane goes through the toggles below.
@@ -1333,6 +1383,27 @@ function ReaderArticle() {
     if (fitted.brief !== briefOpen) setBriefOpen(fitted.brief);
     if (fitted.notes !== notesOpen) setNotesOpen(fitted.notes);
   }, [briefOpen, notesOpen, viewportWidth]);
+
+  /**
+   * The toolbar's Sections toggle. The button stays mounted while the rail is
+   * hidden, so focus stays on it after the rail closes.
+   */
+  const handleToggleRail = useCallback(() => {
+    setPaneState((previous) => {
+      const next = { ...previous, railCollapsed: !previous.railCollapsed };
+      writePaneState(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleAnnotations = useCallback(() => {
+    // In the glyph modes the flyout takes the slot the brief floats in, so
+    // opening it yields the brief instead of stacking two opaque panels (and
+    // leaving a sliver of the lower one visible). The toggle state stays
+    // honest: the Brief button flips with the pane it controls.
+    if (!annotationsOpen && shellMode !== 'full') setBriefOpen(false);
+    setAnnotationsOpen((open) => !open);
+  }, [annotationsOpen, shellMode]);
 
   const handleToggleBrief = useCallback(() => {
     const open = !briefOpen;
@@ -1408,8 +1479,13 @@ function ReaderArticle() {
     }
     lastAuxPaneOpened.current = 'notes';
     pendingComposerFocus.current = true;
-    setNotesOpen(true);
-  }, [focusNoteComposer, notesOpen]);
+    // Fit both panes in one update, as the toggle does: a second render that
+    // closes the brief afterwards would remount the margin and drop the focus
+    // the effect below just placed.
+    const fitted = fitAuxiliaryPanes({ brief: briefOpen, notes: true }, viewportWidth, 'notes');
+    setBriefOpen(fitted.brief);
+    setNotesOpen(fitted.notes);
+  }, [briefOpen, focusNoteComposer, notesOpen, viewportWidth]);
 
   useEffect(() => {
     if (!notesOpen || !pendingComposerFocus.current) return;
@@ -2422,38 +2498,78 @@ function ReaderArticle() {
 
   /* ----------------------------------------------------------- pane widths */
 
+  /**
+   * The widths the body can afford right now. The stored values stay in
+   * `paneState`: a narrow window shrinks the panes for this layout only, and
+   * growing the window again brings the user's choice back. Only inline panes
+   * count against the document: in `narrow`/`tight` the brief and notes float
+   * over the document, so they must not starve it.
+   */
+  const budget = readerBudget(shellMode, {
+    widths: paneState,
+    briefOpen,
+    notesOpen,
+    railCollapsed: paneState.railCollapsed,
+  });
+  const fittedPanes = fitPaneWidths(
+    budget.inline,
+    bodyWidth - budget.handles * PANE_HANDLE_WIDTH,
+    documentMinWidth(shellMode),
+  );
+  const auxInline = auxiliaryPanesInline(shellMode);
+
+  const annotationsFlyoutOpen = shellMode !== 'full' && annotationsOpen;
+
   const handleRailChange = useCallback((value: number) => {
-    setPaneWidths((previous) => ({
+    setPaneState((previous) => ({
       ...previous,
       rail: clampPaneWidth(value, RAIL_WIDTH.min, RAIL_WIDTH.max),
     }));
   }, []);
 
   const handleRailCommit = useCallback((value: number) => {
-    setPaneWidths((previous) => {
+    setPaneState((previous) => {
       const next = {
         ...previous,
         rail: clampPaneWidth(value, RAIL_WIDTH.min, RAIL_WIDTH.max),
       };
-      writePaneWidths(next);
+      writePaneState(next);
       return next;
     });
   }, []);
 
   const handleBriefChange = useCallback((value: number) => {
-    setPaneWidths((previous) => ({
+    setPaneState((previous) => ({
       ...previous,
       brief: clampPaneWidth(value, BRIEF_WIDTH.min, BRIEF_WIDTH.max),
     }));
   }, []);
 
   const handleBriefCommit = useCallback((value: number) => {
-    setPaneWidths((previous) => {
+    setPaneState((previous) => {
       const next = {
         ...previous,
         brief: clampPaneWidth(value, BRIEF_WIDTH.min, BRIEF_WIDTH.max),
       };
-      writePaneWidths(next);
+      writePaneState(next);
+      return next;
+    });
+  }, []);
+
+  const handleNotesChange = useCallback((value: number) => {
+    setPaneState((previous) => ({
+      ...previous,
+      notes: clampPaneWidth(value, NOTES_WIDTH.min, NOTES_WIDTH.max),
+    }));
+  }, []);
+
+  const handleNotesCommit = useCallback((value: number) => {
+    setPaneState((previous) => {
+      const next = {
+        ...previous,
+        notes: clampPaneWidth(value, NOTES_WIDTH.min, NOTES_WIDTH.max),
+      };
+      writePaneState(next);
       return next;
     });
   }, []);
@@ -2502,6 +2618,12 @@ function ReaderArticle() {
         event.preventDefault();
         setSelection(null);
         setSelectionError(null);
+        return;
+      }
+
+      if (event.key === 'Escape' && annotationsFlyoutOpen) {
+        event.preventDefault();
+        setAnnotationsOpen(false);
         return;
       }
 
@@ -2607,6 +2729,7 @@ function ReaderArticle() {
   }, [
     activeClaimId,
     activeId,
+    annotationsFlyoutOpen,
     briefClaims,
     briefOpen,
     closeFind,
@@ -2641,10 +2764,35 @@ function ReaderArticle() {
 
   /* --------------------------------------------------------------- render */
 
+  /*
+   * The effective widths the body can afford. `--reader-doc-min` is the floor
+   * the document keeps (the fitted document width follows from the pane
+   * widths); the stored widths in `paneState` are what the handles edit and
+   * what persistence holds.
+   */
   const readerStyle = {
-    '--reader-rail-width': `${paneWidths.rail}px`,
-    '--reader-brief-width': `${paneWidths.brief}px`,
+    '--reader-rail-width': `${fittedPanes.rail}px`,
+    '--reader-brief-width': `${auxInline ? fittedPanes.brief : budget.overlay.brief}px`,
+    '--reader-notes-width': `${auxInline ? fittedPanes.notes : budget.overlay.notes}px`,
+    '--reader-doc-min': `${documentMinWidth(shellMode)}px`,
   } as CSSProperties;
+
+  const annotationInspector = (
+    <AnnotationInspector
+      annotations={annotations}
+      hasDocument={documentView === 'stub' || documentView === 'pdf'}
+      selectedId={selectedAnnotationId}
+      filterColor={annotationFilter}
+      loading={annotationsLoading}
+      error={annotationError}
+      variant={annotationsFlyoutOpen ? 'flyout' : 'inline'}
+      onFilterColor={setAnnotationFilter}
+      onSelect={handleAnnotationSelect}
+      onUpdate={handleUpdateAnnotation}
+      onDelete={handleDeleteAnnotation}
+      onLocateManually={handleLocateManually}
+    />
+  );
 
   const fallbackTitle =
     sourceId === undefined
@@ -2661,8 +2809,10 @@ function ReaderArticle() {
     <div
       className={[
         'reader',
-        briefOpen ? 'reader--brief-open' : '',
+        briefOpen ? 'reader--brief-open' : 'reader--brief-closed',
         notesOpen ? 'reader--notes-open' : '',
+        viewportWidth < AUXILIARY_PANE_BREAKPOINT ? 'reader--single-aux' : '',
+        paneState.railCollapsed ? 'reader--rail-collapsed' : '',
       ]
         .filter((name) => name.length > 0)
         .join(' ')}
@@ -2677,31 +2827,53 @@ function ReaderArticle() {
           {title}
         </span>
         <span className="toolbar__spacer" />
-        <button
-          type="button"
-          className="btn btn--ghost btn--sm reader-toolbar__brief-toggle"
-          aria-expanded={briefOpen}
-          aria-controls="reader-brief"
-          onClick={handleToggleBrief}
-        >
-          Brief
-        </button>
-        <button
-          type="button"
-          className="btn btn--ghost btn--sm"
-          aria-expanded={notesOpen}
-          aria-controls="reader-notes"
-          onClick={handleToggleNotes}
-        >
-          Notes
-        </button>
+        <div className="toolbar-group reader-toolbar__panes" role="group" aria-label="Reader panes">
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            aria-expanded={!paneState.railCollapsed}
+            aria-controls="reader-rail"
+            onClick={handleToggleRail}
+          >
+            Sections
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            aria-expanded={briefOpen}
+            aria-controls="reader-brief"
+            onClick={handleToggleBrief}
+          >
+            Brief
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            aria-expanded={notesOpen}
+            aria-controls="reader-notes"
+            onClick={handleToggleNotes}
+          >
+            Notes
+          </button>
+          {shellMode === 'full' ? null : (
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              aria-expanded={annotationsOpen}
+              aria-controls="reader-annotations"
+              onClick={handleToggleAnnotations}
+            >
+              Annotations
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="sr-only" role="status" aria-live="polite">
         {announcement}
       </div>
 
-      <div className="reader__body" style={readerStyle}>
+      <div className="reader__body" style={readerStyle} ref={bodyRef}>
         <SectionRail
           sections={railSections}
           currentId={activeSectionId}
@@ -2714,21 +2886,9 @@ function ReaderArticle() {
           }
           annotationCount={annotations.length}
           annotationCounts={annotationCounts}
-          annotationPanel={
-            <AnnotationInspector
-              annotations={annotations}
-              hasDocument={documentView === 'stub' || documentView === 'pdf'}
-              selectedId={selectedAnnotationId}
-              filterColor={annotationFilter}
-              loading={annotationsLoading}
-              error={annotationError}
-              onFilterColor={setAnnotationFilter}
-              onSelect={handleAnnotationSelect}
-              onUpdate={handleUpdateAnnotation}
-              onDelete={handleDeleteAnnotation}
-              onLocateManually={handleLocateManually}
-            />
-          }
+          annotationPanel={shellMode === 'full' ? annotationInspector : undefined}
+          glyph={shellMode !== 'full'}
+          collapsed={paneState.railCollapsed}
           readingStatus={readingStatus}
           backlinkCount={backlinkRows.length}
           onSelect={handleSectionSelect}
@@ -2741,15 +2901,17 @@ function ReaderArticle() {
           }
         />
 
-        <ResizeHandle
-          className="resize-handle--rail"
-          value={paneWidths.rail}
-          min={RAIL_WIDTH.min}
-          max={RAIL_WIDTH.max}
-          label="Resize section rail"
-          onChange={handleRailChange}
-          onCommit={handleRailCommit}
-        />
+        {paneState.railCollapsed ? null : (
+          <ResizeHandle
+            className="resize-handle--rail"
+            value={paneState.rail}
+            min={RAIL_WIDTH.min}
+            max={RAIL_WIDTH.max}
+            label="Resize section rail"
+            onChange={handleRailChange}
+            onCommit={handleRailCommit}
+          />
+        )}
 
         <section
           id="reader-brief"
@@ -3072,7 +3234,7 @@ function ReaderArticle() {
 
         <ResizeHandle
           className="resize-handle--brief"
-          value={paneWidths.brief}
+          value={paneState.brief}
           min={BRIEF_WIDTH.min}
           max={BRIEF_WIDTH.max}
           label="Resize brief"
@@ -3314,6 +3476,19 @@ function ReaderArticle() {
         </section>
 
         {notesOpen ? (
+          <ResizeHandle
+            className="resize-handle--notes"
+            direction="left"
+            value={paneState.notes}
+            min={NOTES_WIDTH.min}
+            max={NOTES_WIDTH.max}
+            label="Resize notes margin"
+            onChange={handleNotesChange}
+            onCommit={handleNotesCommit}
+          />
+        ) : null}
+
+        {notesOpen ? (
           <ReaderNotesPanel
             key={effectiveSourceId}
             sourceId={effectiveSourceId}
@@ -3322,6 +3497,17 @@ function ReaderArticle() {
             onClose={() => setNotesOpen(false)}
             onBacklinksChanged={handleBacklinksChanged}
           />
+        ) : null}
+
+        {annotationsFlyoutOpen ? (
+          <div
+            className="reader-annotations"
+            id="reader-annotations"
+            role="region"
+            aria-label="Annotations"
+          >
+            {annotationInspector}
+          </div>
         ) : null}
       </div>
 

@@ -285,6 +285,12 @@ export default function Library() {
   const [sort, setSort] = useState<LibrarySort>(initialView.sort);
   const [order, setOrder] = useState<LibrarySortOrder>(initialView.order);
 
+  // Below the full shell the project list is a disclosure, closed on first
+  // paint so the list owns the whole width. The state is deliberately not
+  // persisted: a resize back to full shows the sidebar through CSS, and a
+  // fresh narrow load starts with the list.
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
   const [desktopRows, setDesktopRows] = useState<SourceListRow[] | null>(null);
   const [listState, setListState] = useState<ListState>('idle');
   const [listError, setListError] = useState<string | null>(null);
@@ -1129,6 +1135,15 @@ export default function Library() {
         <div className="page__actions">
           <button
             type="button"
+            className="btn library-filters-toggle"
+            aria-expanded={filtersOpen}
+            aria-controls="library-filters"
+            onClick={() => setFiltersOpen((open) => !open)}
+          >
+            Projects and filters
+          </button>
+          <button
+            type="button"
             className="btn"
             onClick={handleFindDuplicates}
             disabled={duplicateBusy}
@@ -1278,7 +1293,11 @@ export default function Library() {
         </div>
 
         <div className="library-layout">
-          <div className="card library-sidebar">
+          <div
+            id="library-filters"
+            className="card library-sidebar"
+            data-open={filtersOpen ? 'true' : 'false'}
+          >
             <div className="library-sidebar__block">
               <ProjectSelect />
             </div>

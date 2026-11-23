@@ -19,6 +19,8 @@ export interface AnnotationInspectorProps {
   filterColor: AnnotationColor | 'all';
   loading?: boolean;
   error?: ReaderErrorView | null;
+  /** Inline in the rail, or the glyph-mode flyout that fills its own frame. */
+  variant?: 'inline' | 'flyout';
   onFilterColor: (color: AnnotationColor | 'all') => void;
   onSelect: (annotation: AnnotationRecord) => void;
   onUpdate: (id: string, patch: { color?: AnnotationColor; body?: string }) => void;
@@ -44,6 +46,7 @@ export function AnnotationInspector({
   filterColor,
   loading = false,
   error = null,
+  variant = 'inline',
   onFilterColor,
   onSelect,
   onUpdate,
@@ -77,12 +80,17 @@ export function AnnotationInspector({
   return (
     <section
       aria-label="Annotations"
+      className={
+        variant === 'flyout'
+          ? 'annotation-inspector annotation-inspector--flyout'
+          : 'annotation-inspector'
+      }
       style={{
         borderTop: '1px solid var(--line)',
         display: 'grid',
         gap: 8,
         padding: '8px 10px 10px',
-        maxHeight: 340,
+        maxHeight: variant === 'flyout' ? undefined : 340,
         overflowY: 'auto',
       }}
     >

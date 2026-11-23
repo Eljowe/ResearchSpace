@@ -98,7 +98,7 @@ export default function PaperRow({
       }}
       onClick={() => onSelect(row.id)}
     >
-      <td className="library-table__cell--select" style={{ paddingTop: 8, paddingBottom: 8 }}>
+      <td className="library-table__cell--select">
         <input
           type="checkbox"
           className="library-table__check"
@@ -108,10 +108,7 @@ export default function PaperRow({
           onClick={(event) => event.stopPropagation()}
         />
       </td>
-      <td
-        className="table__title-cell library-table__cell--title"
-        style={{ paddingTop: 8, paddingBottom: 8 }}
-      >
+      <td className="table__title-cell library-table__cell--title">
         <Link
           className="source-title truncate"
           to={`/reader/${row.id}`}
@@ -130,26 +127,21 @@ export default function PaperRow({
           </span>
         </div>
       </td>
-      <td className="library-table__cell--authors" style={{ paddingTop: 8, paddingBottom: 8 }}>
+      <td className="library-table__cell--authors">
         <div className="source-authors truncate" title={row.authors}>
           {authorLine(row.authors)}
         </div>
       </td>
-      <td
-        className="cell-num library-table__cell--year"
-        style={{ paddingTop: 8, paddingBottom: 8 }}
-      >
-        {row.year ?? '—'}
-      </td>
-      <td className="library-table__cell--venue" style={{ paddingTop: 8, paddingBottom: 8 }}>
+      <td className="cell-num library-table__cell--year">{row.year ?? '—'}</td>
+      <td className="library-table__cell--venue">
         <div className="truncate" title={row.container ?? 'Unknown venue'}>
           {row.container ?? '—'}
         </div>
       </td>
-      <td className="library-table__cell--status" style={{ paddingTop: 8, paddingBottom: 8 }}>
+      <td className="library-table__cell--status">
         <ReadingStatusChip status={row.readingStatus} />
       </td>
-      <td className="library-table__cell--tags" style={{ paddingTop: 8, paddingBottom: 8 }}>
+      <td className="library-table__cell--tags">
         <div
           className="tag-row library-row__tags"
           title={row.tags.length > 0 ? row.tags.join(', ') : 'No tags'}
@@ -168,7 +160,7 @@ export default function PaperRow({
           )}
         </div>
       </td>
-      <td className="library-table__cell--metadata" style={{ paddingTop: 8, paddingBottom: 8 }}>
+      <td className="library-table__cell--metadata">
         <div className="form-row library-row__actions" style={{ gap: 4, flexWrap: 'nowrap' }}>
           <button
             type="button"

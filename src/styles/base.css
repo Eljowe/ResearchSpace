@@ -2,8 +2,8 @@
  * Critique: the shell was a generic dark tool; Studio's cool proof paper, blue-black ink rules and one cadmium orange give a work tool the apparatus of a print studio without moving anything.
  * Hallmark · waive 39b · .btn--sm, .chip, .icon-btn stand 30–32px on pointer-dense desktops; rail rows and primary actions carry the 44px hit target
  * Hallmark · waive 24b · feature sections keep their measured 1–3px offsets; this pass changes material (colour, faces, radii, rules), not the spacing grid
- * Hallmark · dismissed F25 · desktop app window minimum 1100px; phone widths never render
- * Hallmark · dismissed 34 · the desktop window never goes below 1100px, so the 320/375/414 widths never render; the shell's 502px minimum cannot scroll a real window, and clipping it is the honest state
+ * Hallmark · dismissed F25 · supported window minimum 640x480; widths below 640 (phone widths) still never render
+ * Hallmark · dismissed 34 · the desktop window stops at 640x480, so the 320/375/414 widths never render; the shell has explicit rules for every supported size from 640 up, and keeps its tightest layout below that rather than a phone one
  * Sweep 2026-11-22 · static 0 FAIL / 78 REFLEX / 0 WARN · render 0 FAIL / 85 REFLEX / 2 WARN (F25 at 375px) · 15 shots at library, reader, settings
  */
 /* Base + shared component styles. Tokens live in tokens.css. */
@@ -378,15 +378,22 @@ button.topbar__status:hover {
   overflow: hidden;
 }
 
+/*
+ * The head wraps instead of squeezing: on a narrow window the title block and
+ * the action cluster each take a full line rather than shrinking the title or
+ * pushing the last action past the window edge.
+ */
 .page__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
-  gap: 16px;
+  gap: 12px 16px;
   padding: 20px 28px 16px;
   border-bottom: 1px solid var(--line-strong);
 }
 
 .page__head-main {
+  flex: 1 1 220px;
   min-width: 0;
 }
 
@@ -399,15 +406,24 @@ button.topbar__status:hover {
   line-height: 1.04;
 }
 
+/* Two lines at most: a long subtitle never grows the head past the actions. */
 .page__sub {
+  display: -webkit-box;
+  max-height: 3.1em;
+  overflow: hidden;
   margin-top: 8px;
   color: var(--muted);
   font-size: 14px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .page__actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
+  max-width: 100%;
   gap: 8px;
   margin-left: auto;
 }
@@ -776,6 +792,7 @@ button.topbar__status:hover {
 
 .doi-form {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -811,17 +828,6 @@ button.topbar__status:hover {
   border-radius: var(--radius-lg);
   overflow: hidden;
   background: var(--panel);
-}
-
-/* The library's seven-column list needs a full row before the metadata
-   inspector can sit beside it; below that the inspector drops underneath
-   instead of covering the Year and Venue columns. */
-.page__body div:has(> .table-wrap) {
-  flex-basis: 900px !important;
-}
-
-.page__body div:has(> .table-wrap) + aside[aria-label='Metadata inspector'] {
-  margin-left: auto;
 }
 
 .table {
@@ -2100,6 +2106,7 @@ button.topbar__status:hover {
 /* --------------------------------------------------------------- notes */
 
 .notes {
+  position: relative;
   display: flex;
   height: 100%;
   overflow: hidden;
@@ -2233,6 +2240,9 @@ button.topbar__status:hover {
   flex: 1;
   width: 100%;
   min-height: 260px;
+  /* A tall window must not push the save state and footnote out of reach:
+     the textarea stops growing here and the editor's own scroll takes over. */
+  max-height: 60vh;
   padding: 14px 16px;
   border: 1px solid var(--line-field);
   border-radius: var(--radius-md);
@@ -2266,6 +2276,37 @@ button.topbar__status:hover {
   margin-top: 18px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
+}
+
+/* --------------------------------------------------- notes width modes */
+
+/*
+ * The same ladder as the shell (`lib/layout/breakpoints.ts` reaches the DOM as
+ * `<html data-shell>`). Compact keeps a narrower column; below 900 the list
+ * becomes a drawer beside the editor, so the editor keeps at least 320 px and
+ * the drawer never covers its tools (Cite, the save state).
+ *
+ * The drawer is closed by default - the JSX decides, because a closed drawer
+ * must not be focusable. Its head and search stay put while
+ * `.notes__list-scroll` scrolls the rows.
+ */
+:root[data-shell='compact'] .notes__list {
+  width: 260px;
+  flex-basis: 260px;
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight']) .notes__list {
+  display: none;
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight']) .notes__list--open {
+  display: flex;
+  /* Leave the editor its 320 px floor even where the shell is tight. */
+  width: min(300px, 82vw, calc(100% - 320px));
+  flex: 0 0 auto;
+  overflow: hidden;
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
 }
 
 /* -------------------------------------------------------------- search */
@@ -2464,18 +2505,7 @@ button.topbar__status:hover {
 
 /* ------------------------------------------------------------- responsive */
 
-@media (max-width: 1180px) {
-  .grounding {
-    display: none;
-  }
-}
-
 @media (max-width: 940px) {
-  .brief {
-    width: 300px;
-    flex-basis: 300px;
-  }
-
   .doi-form .input {
     width: 160px;
   }
@@ -2483,9 +2513,15 @@ button.topbar__status:hover {
 
 /* ------------------------------------------------- reader shell (M2-02) */
 
+/*
+ * The toggles wrap at the narrow widths, so the toolbar must own its content
+ * height. A fixed `flex-basis` kept it at 42 px while the second row overflowed
+ * under `.reader__body`, which then swallowed the clicks on the wrapped toggles.
+ */
 .reader__toolbar {
   height: auto;
   min-height: 42px;
+  flex: 0 0 auto;
   flex-wrap: wrap;
   padding: 5px 14px;
 }
@@ -2495,8 +2531,25 @@ button.topbar__status:hover {
   color: var(--fg);
 }
 
-.reader-toolbar__brief-toggle {
-  display: none;
+/*
+ * The pane toggles wrap rather than clip at the tightest width. `.btn` already
+ * stands 30 px tall, so every toggle clears 24 x 24; the focus ring is the
+ * shared `:focus-visible` outline, restated here for the toolbar context.
+ */
+.reader-toolbar__panes {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.reader-toolbar__panes .btn {
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.reader-toolbar__panes .btn:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
 }
 
 .reader__body {
@@ -2512,6 +2565,15 @@ button.topbar__status:hover {
   min-height: 0;
   border-right: 1px solid var(--line);
   background: var(--panel);
+}
+
+/*
+ * `display: flex` above outranks the UA `[hidden]` rule, so the collapsed rail
+ * needs both selectors to disappear from layout; the toolbar toggle stays.
+ */
+.reader-rail[hidden],
+.reader-rail--collapsed {
+  display: none;
 }
 
 .reader-rail__head {
@@ -2789,7 +2851,10 @@ button.topbar__status:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  /* 5 px, not 6: at 1280 the 6 px gaps plus the page slot still put
+     `Open PDF` alone onto a second toolbar row. The controls keep their hit
+     areas; only the space between them yields. */
+  gap: 5px;
   min-height: 42px;
   padding: 4px 12px;
   border-bottom: 1px solid var(--line);
@@ -2799,7 +2864,7 @@ button.topbar__status:hover {
 }
 
 .pdf-toolbar__page {
-  min-width: 62px;
+  min-width: 48px;
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -2820,8 +2885,18 @@ button.topbar__status:hover {
   line-height: 1;
 }
 
+/*
+ * The status explains the open document, so it is the one item that yields:
+ * it takes the space left over after the controls and ellipsizes, with the full
+ * text in its `title`. `flex-basis` must be 0, not `auto`: this toolbar wraps,
+ * and a wrap container breaks the line from the base sizes BEFORE anything can
+ * shrink, so an auto basis here pushed `Open PDF` onto a row of its own. A zero
+ * basis (plus a grow) lets the line fit and the text shrink instead.
+ */
 .pdf-toolbar__status {
   max-width: min(360px, 40vw);
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
   color: var(--muted-2);
   font-size: 12px;
@@ -2953,67 +3028,113 @@ button.topbar__status:hover {
   font-size: 12px;
 }
 
-/* --------------------------------------------------- reader breakpoints */
+/* --------------------------------------------------- reader modes */
 
-@media (max-width: 1099px) {
-  .reader-rail {
-    flex-basis: 48px;
-    width: 48px;
-  }
+/*
+ * The width ladder lives in `lib/layout/breakpoints.ts` and reaches the DOM as
+ * `<html data-shell>`; no reader rule repeats a pixel width. `full` keeps the
+ * labelled, resizable rail and both auxiliary columns; `compact`, `narrow` and
+ * `tight` are the glyph strip, and `narrow`/`tight` float the auxiliary panes
+ * over the document.
+ */
 
-  .reader-rail__head {
-    justify-content: center;
-    padding: 12px 4px 6px;
-  }
-
-  .reader-rail__head .pane-title,
-  .reader-rail__head .reader-rail__title,
-  .reader-rail .section-item__label,
-  .reader-rail .section-item__page,
-  .reader-rail__footer,
-  .reader-rail__empty {
-    display: none;
-  }
-
-  .reader-rail__mark {
-    display: block;
-  }
-
-  .reader-rail .section-item {
-    justify-content: center;
-    padding-right: 2px;
-    padding-left: 2px !important;
-  }
-
-  .resize-handle--rail {
-    display: none;
-  }
+/* The JSX passes the glyph width; these rules only strip the labels. */
+:root:not([data-shell='full']) .reader-rail__head {
+  justify-content: center;
+  padding: 12px 4px 6px;
 }
 
-@media (max-width: 899px) {
-  .reader-toolbar__brief-toggle {
-    display: inline-flex;
-  }
+:root:not([data-shell='full']) .reader-rail__head .pane-title,
+:root:not([data-shell='full']) .reader-rail__head .reader-rail__title,
+:root:not([data-shell='full']) .reader-rail .section-item__label,
+:root:not([data-shell='full']) .reader-rail .section-item__page,
+:root:not([data-shell='full']) .reader-rail__footer,
+:root:not([data-shell='full']) .reader-rail__empty {
+  display: none;
+}
 
-  .reader-brief {
-    display: none;
-  }
+:root:not([data-shell='full']) .reader-rail__mark {
+  display: block;
+}
 
-  .reader--brief-open .reader-brief {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 48px;
-    z-index: 30;
-    display: flex;
-    width: min(340px, 72vw) !important;
-    flex-basis: auto !important;
-    box-shadow: var(--shadow-card);
-  }
+:root:not([data-shell='full']) .reader-rail .section-item {
+  justify-content: center;
+  padding-right: 2px;
+  padding-left: 2px !important;
+}
 
-  .resize-handle--brief {
-    display: none;
-  }
+/* The per-section annotation count stays legible in the strip. */
+:root:not([data-shell='full']) .reader-rail .section-item__badge {
+  font-size: 9.5px;
+}
+
+:root:not([data-shell='full']) .resize-handle--rail {
+  display: none;
+}
+
+/* The brief is a column in full and compact, and yields when the toggle closes it. */
+.reader--brief-closed .reader-brief,
+.reader--brief-closed .resize-handle--brief {
+  display: none;
+}
+
+/* Narrow and tight float it over the document instead. */
+:root:is([data-shell='narrow'], [data-shell='tight']) .reader-brief {
+  display: none;
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight']) .reader--brief-open .reader-brief {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--reader-rail-width, 48px);
+  z-index: 30;
+  display: flex;
+  width: min(var(--reader-brief-width, 340px), 78vw) !important;
+  flex-basis: auto !important;
+  box-shadow: var(--shadow-card);
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight']) .resize-handle--brief {
+  display: none;
+}
+
+/* The glyph-mode annotation flyout: in the body, over the document only. */
+.reader-annotations {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--reader-rail-width, 48px);
+  z-index: 31;
+  display: flex;
+  flex-direction: column;
+  width: min(320px, 78vw);
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+}
+
+/*
+ * In the glyph modes the flyout takes the brief/rail slot: the reader closes
+ * the brief when the flyout opens (`handleToggleAnnotations`), so the document
+ * keeps its full width behind it instead of being covered twice.
+ */
+.annotation-inspector--flyout {
+  flex: 1;
+  min-height: 0;
+  /*
+   * The grid fills the flyout; `align-content: start` keeps its rows at their
+   * content height. Stretching them spread the colour filters hundreds of
+   * pixels below the heading on a tall window.
+   */
+  align-content: start;
+}
+
+/* The colour filters keep a real hit target instead of crushing to a few px. */
+.annotation-inspector [role='group'][aria-label='Filter annotations by colour'] button {
+  min-width: 24px;
+  white-space: nowrap;
 }
 
 /* ------------------------------------------------------ brief pane M2-08..10 */
@@ -3692,9 +3813,9 @@ button.topbar__status:hover {
 /*
  * Hallmark · waive 34 · gate 34 reports scrollWidth 502 > viewport at 320/375/414.
  * Waived for the same reason as F25 above: this is a desktop window whose
- * minimum width is 1100px, so phone widths never render and the horizontal
- * scroll the gate measures cannot occur. No overflow-x hack is added for a
- * viewport the app does not support.
+ * supported minimum is 640x480, so the phone widths below that never render and
+ * the horizontal scroll the gate measures cannot occur. No overflow-x hack is
+ * added for a viewport the app does not support.
  */
 
 /*
@@ -3774,12 +3895,18 @@ button.topbar__status:hover {
 /* --------------------------------------- reader document measure (defect A) */
 
 /*
- * The document keeps a readable measure beside the panes. Below the 1680 px
- * auxiliary-pane breakpoint (`paneLayout.ts`) only one of the brief and the
- * notes margin is open, so the page no longer collapses to a sliver.
+ * The document keeps the floor `documentMinWidth` gives its shell mode; the
+ * fitted width it actually takes follows from the pane widths, so this only
+ * stops the page collapsing to a sliver. In narrow and tight the pane is also
+ * a horizontal scroller, so a PDF wider than the measure is panned rather than
+ * clipped.
  */
 .reader-doc {
-  min-width: 420px;
+  min-width: var(--reader-doc-min, 420px);
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight']) .reader-doc {
+  overflow-x: auto;
 }
 
 /*
@@ -3795,22 +3922,39 @@ button.topbar__status:hover {
 
 /*
  * Below the auxiliary-pane breakpoint the notes margin takes the brief's place:
- * the two never share the window with the document. The notes toggle stays in
- * the toolbar, the brief returns as soon as the margin closes, and above 1680
- * both panes keep their own columns and resize handles.
+ * the two never share the window with the document. The class is the JSX's
+ * `reader--single-aux`; the notes toggle stays in the toolbar, the brief
+ * returns as soon as the margin closes, and wider windows keep both columns
+ * and their resize handles.
  */
-@media (max-width: 1679px) {
-  .reader--notes-open .reader-brief,
-  .reader--notes-open .resize-handle--brief {
-    display: none;
-  }
+.reader--single-aux.reader--notes-open .reader-brief,
+.reader--single-aux.reader--notes-open .resize-handle--brief {
+  display: none;
+}
+
+.reader--single-aux.reader--brief-open .reader-notes,
+.reader--single-aux.reader--brief-open .resize-handle--notes {
+  display: none;
 }
 
 /*
- * The brief gives way before the document drops under its 420 px measure. The
- * persisted width and the resize handle keep their value; only a window too
- * narrow for both compresses the pane, and never below the 280 px minimum the
- * handle itself allows.
+ * The stub brief's grounding block stacks instead of disappearing: the window
+ * width never removes content. The meta pills already wrap; the head row joins
+ * them when the pane is narrow.
+ */
+.brief__grounding .brief__head-row {
+  flex-wrap: wrap;
+}
+
+.brief__grounding .grounding__meta {
+  flex-wrap: wrap;
+}
+
+/*
+ * The brief gives way before the document drops under its floor. The persisted
+ * width and the resize handle keep their value; only a window too narrow for
+ * both compresses the pane, and never below the 280 px minimum the handle
+ * itself allows.
  */
 .reader-brief {
   flex-shrink: 1;
@@ -3826,4 +3970,175 @@ button.topbar__status:hover {
 .doc__p,
 .doc__p .doc__sentence {
   text-align: start;
+}
+
+/* -------------------------------------------------- shell width modes */
+
+/*
+ * `data-shell` is written from `lib/layout/breakpoints.ts` by main.tsx before
+ * the first render and by `app/useShellMode.ts` on resize, so the numbers live
+ * in one place and never in a media query here.
+ *
+ * full    >= 1100  the shipped look: 176 px rail with labels
+ * compact 900-1099 64 px icon rail; app name stays, search shrinks
+ * narrow  720-899  56 px icon rail; name and the Ctrl K hint go
+ * tight   640-719  48 px icon rail; chip and model pill truncate
+ *
+ * Every control keeps its hit area, focus ring, title and aria-label; only the
+ * text yields, and it grows back as soon as there is room.
+ */
+
+/*
+ * The right cluster never gives up width: the search is the only thing that
+ * shrinks, so the chip and pill keep their capped, clickable boxes instead of
+ * collapsing into each other. Full mode's caps are generous enough that the
+ * shipped project and model labels are untouched.
+ */
+.topbar__right {
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.topbar__status {
+  max-width: 210px;
+}
+
+.project-chip__trigger {
+  min-width: 0;
+  max-width: 270px;
+}
+
+.project-chip__name,
+.topbar__status__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar__status .dot,
+.topbar__status__caret {
+  flex: 0 0 auto;
+}
+
+/* Icon rail: the label stays in the document for assistive tech and the
+   link's own title/aria-label, but gives up its width. */
+:root:is([data-shell='compact'], [data-shell='narrow'], [data-shell='tight']) .rail__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+:root:is([data-shell='compact'], [data-shell='narrow'], [data-shell='tight']) .rail__brand {
+  margin: 0 auto 16px;
+}
+
+:root:is([data-shell='compact'], [data-shell='narrow'], [data-shell='tight']) .rail__link {
+  justify-content: center;
+  padding: 0;
+}
+
+:root[data-shell='compact'] .rail {
+  width: 64px;
+  flex-basis: 64px;
+}
+
+:root[data-shell='compact'] .topbar {
+  gap: 16px;
+  padding: 0 16px 0 20px;
+}
+
+:root[data-shell='compact'] .topbar__search {
+  min-width: 150px;
+}
+
+:root[data-shell='compact'] .project-chip__trigger {
+  max-width: 200px;
+}
+
+:root[data-shell='compact'] .topbar__status {
+  max-width: 210px;
+}
+
+:root[data-shell='narrow'] .rail {
+  width: 56px;
+  flex-basis: 56px;
+}
+
+:root[data-shell='narrow'] .topbar {
+  gap: 12px;
+  padding: 0 14px 0 18px;
+}
+
+:root[data-shell='narrow'] .topbar__name {
+  display: none;
+}
+
+:root[data-shell='narrow'] .topbar__search {
+  min-width: 150px;
+}
+
+/* With the hint gone the input no longer reserves its 68 px. */
+:root[data-shell='narrow'] .searchbox__hint {
+  display: none;
+}
+
+:root[data-shell='narrow'] .searchbox__input {
+  padding-right: 12px;
+}
+
+:root[data-shell='narrow'] .topbar__right {
+  gap: 8px;
+}
+
+:root[data-shell='narrow'] .project-chip__trigger {
+  max-width: 170px;
+}
+
+:root[data-shell='narrow'] .topbar__status {
+  max-width: 180px;
+}
+
+:root[data-shell='tight'] .rail {
+  width: 48px;
+  flex-basis: 48px;
+}
+
+:root[data-shell='tight'] .topbar {
+  gap: 8px;
+  padding: 0 10px 0 12px;
+}
+
+:root[data-shell='tight'] .topbar__name {
+  display: none;
+}
+
+:root[data-shell='tight'] .topbar__search {
+  min-width: 140px;
+}
+
+:root[data-shell='tight'] .searchbox__hint {
+  display: none;
+}
+
+:root[data-shell='tight'] .searchbox__input {
+  padding-right: 10px;
+  padding-left: 30px;
+}
+
+:root[data-shell='tight'] .topbar__right {
+  gap: 8px;
+}
+
+:root[data-shell='tight'] .project-chip__trigger {
+  max-width: 150px;
+}
+
+:root[data-shell='tight'] .topbar__status {
+  max-width: 160px;
 }
