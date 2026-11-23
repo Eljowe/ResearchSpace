@@ -50,7 +50,7 @@ In scope:
 - Notes: Markdown editor, citation picker, passage references, backlinks, export.
 - Board: paper and note nodes, edges, groups, positions persisted.
 - References: CSL-JSON canonical, APA/Chicago/IEEE/Vancouver plus BibTeX/RIS, cited-only export.
-- Hardening: scanned-PDF detection, large-file limits, backup/restore, updater and signing, error states, accessibility pass.
+- Hardening: scanned-PDF detection with page-level OCR fallback for image-only pages (M8), large-file limits, backup/restore, updater and signing, error states, accessibility pass.
 - Splash window for startup and migration feedback (M6).
 
 ## 6. Non-goals for v1
@@ -60,7 +60,7 @@ In scope:
 | Collaboration, sharing, comments from others | Requires server identity; contradicts local-first |
 | Mobile or web app | Different PDF and file-system constraints |
 | Cloud sync | Conflict resolution is a project of its own |
-| OCR-first scanned PDFs | Heavy runtime (Tesseract/Docling); v1 detects and tells the user |
+| OCR as the default ingest path for every PDF | Rasterise-and-recognise on every import taxes digital papers for nothing; page-level fallback for image-only pages ships in M8, where a WASM engine in the renderer is not a second runtime |
 | Literature-graph discovery, citation-network exploration | Needs large indexes and a different data model |
 | Writing assistant, drafting, paraphrasing | Out of the read-verify-synthesise loop |
 | Reference-manager replacement (BibTeX library sync, browser connector) | Zotero exists; we import/export instead |

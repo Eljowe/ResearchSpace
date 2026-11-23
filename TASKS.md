@@ -122,6 +122,19 @@ Runs on the fixture set in `tests/fixtures/manifest.json` (13 papers; see M0.5-0
 
 Note: Tauri 2 two-window pattern - a frameless always-on-top splash window shown at setup, the main window hidden until the frontend emits `app:ready` after the DB check.
 
+## M8: OCR fallback for scanned PDFs
+
+| ID | Title | Files touched | Acceptance check | Depends on |
+|---|---|---|---|---|
+| M8-01 | Local OCR engine assets | `package.json`, `src/services/ocr/engine.ts`, `src/workers/ocr.worker.ts`, `scripts/sync-ocr-assets.mjs` | Engine, WASM core and `eng` traineddata resolve from the app bundle with the network disabled; one committed test image is recognised; no CDN URL appears in `dist/` | M0-01 |
+| M8-02 | Extraction cache and extractor seam | `src-tauri/src/commands/extraction.rs`, `src-tauri/src/store/extraction.rs`, `src/services/pdf/extractor.ts`, `src/services/pdf/extractionCache.ts` | A source reopens from `text.json`/`layout.json` without re-running pdf.js; the cache key is `sha256(extractorVersion + fileSha256)` and a mismatched key is rejected | M0-06 |
+| M8-03 | Page-level OCR extraction | `src/lib/ocr/{order,assemble,merge,coords}.ts`, `src/services/ocr/extractOcr.ts` | Pages under 100 chars/page are recognised, digital pages unchanged, and the merged result satisfies the extraction schema's offset invariants | M8-01, M8-02 |
+| M8-04 | Recognise-text action and provenance | `src/features/reader/ReaderPage.tsx`, `src/features/reader/PageCanvas.tsx`, `src/features/library/importQueueModel.ts`, `src/lib/errors.ts` | The banner runs OCR with page progress and cancel, recognised pages are selectable and citable, marked as OCR-derived, and the FTS body is refreshed; no copy still says OCR is unsupported | M8-03 |
+| M8-05 | Anchor and brief invalidation on mixed PDFs | `src/lib/anchor/reanchor.ts`, `src/features/reader/ReaderPage.tsx` | After recognising thin pages of a partly digital PDF, anchors after the changed pages are re-resolved or explicitly reported as orphaned, never silently shifted | M8-03 |
+| M8-06 | OCR eval and documentation | `scripts/ocr-eval.ts`, `tests/evals/`, `docs/ARCHITECTURE.md`, `docs/DATA-MODEL.md`, `docs/UX.md` | `npm run eval:ocr <pdf>` reports thin-page count, characters recognised, and word accuracy against a supplied ground-truth text; docs describe the cache, provenance and the override of `source_files.role` | M8-04 |
+
+Decision basis: a WASM OCR engine inside the renderer keeps a single PDF runtime, so what the R&D on old scans settles is recognition quality, not the engine choice.
+
 ## M7: Projects (v2)
 
 | ID | Title | Files touched | Acceptance check | Depends on |
