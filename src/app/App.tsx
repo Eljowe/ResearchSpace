@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type JSX } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type JSX,
+} from 'react';
 import { HashRouter, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BoardIcon,
   LibraryIcon,
   MoonIcon,
   NotesIcon,
+  PanelLeftIcon,
   ReaderIcon,
   SearchIcon,
   SettingsIcon,
@@ -13,6 +22,7 @@ import {
 } from '../components/Icons';
 import { AppRoutes } from './router';
 import { waitForFirstContent } from './firstPaint';
+import { applyRailState, readRailCollapsed, writeRailCollapsed } from './railCollapse';
 import { documentTitleFor, useDocumentTitle } from './documentTitle';
 import { useShellMode } from './useShellMode';
 import SplashPage from '../features/splash/SplashPage';
@@ -60,15 +70,30 @@ function nextAnimationFrame(): Promise<void> {
 
 function Shell() {
   const [theme, setTheme] = useState<Theme>(readTheme);
+  const [railCollapsed, setRailCollapsed] = useState(readRailCollapsed);
   const [query, setQuery] = useState('');
   const [llmSettings, setLlmSettings] = useState<LlmSettings | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const railRef = useRef<HTMLElement>(null);
+  const railToggleRef = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
 
   // Mirrors the width mode onto <html data-shell>; the CSS for the rail and
   // topbar keys off it, and a resize re-renders the shell.
   useShellMode();
+
+  // The rail's collapse lives on <html data-rail> for the CSS, in storage for
+  // the next launch, and in this state for the toggle. A layout effect keeps
+  // the attribute in step before paint; if focus was inside the rail, it moves
+  // to the toggle rather than falling into a hidden subtree.
+  useLayoutEffect(() => {
+    applyRailState(railCollapsed);
+    writeRailCollapsed(railCollapsed);
+    if (railCollapsed && railRef.current?.contains(document.activeElement)) {
+      railToggleRef.current?.focus();
+    }
+  }, [railCollapsed]);
 
   useEffect(() => {
     let active = true;
@@ -152,7 +177,7 @@ function Shell() {
 
   return (
     <div className="app">
-      <aside className="rail" aria-label="Primary">
+      <aside className="rail" id="app-rail" ref={railRef} aria-label="Primary">
         <div className="rail__brand" aria-hidden="true">
           rS
         </div>
@@ -192,6 +217,19 @@ function Shell() {
 
       <div className="main">
         <header className="topbar">
+          <button
+            ref={railToggleRef}
+            type="button"
+            className="topbar__rail-toggle"
+            onClick={() => setRailCollapsed((collapsed) => !collapsed)}
+            aria-controls="app-rail"
+            aria-expanded={!railCollapsed}
+            title={railCollapsed ? 'Show navigation' : 'Hide navigation'}
+            aria-label={railCollapsed ? 'Show navigation' : 'Hide navigation'}
+          >
+            <PanelLeftIcon size={18} />
+          </button>
+
           <div className="topbar__name">
             researchSpace <span>alpha</span>
           </div>

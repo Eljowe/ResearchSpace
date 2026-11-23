@@ -85,6 +85,15 @@ export function ArchiveIcon({ size, className }: IconProps) {
   );
 }
 
+export function PanelLeftIcon({ size, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M9 3v18" />
+    </Base>
+  );
+}
+
 export function SearchIcon({ size, className }: IconProps) {
   return (
     <Base size={size} className={className}>

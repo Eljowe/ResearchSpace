@@ -165,3 +165,184 @@ test('shell screenshots at the three reported sizes', async ({ page }) => {
     await page.screenshot({ path: `${SHOT_DIR}/${shot.name}`, animations: 'disabled' });
   }
 });
+
+/**
+ * The top-bar control must collapse the shell rail at every width, survive a
+ * reload, keep focus on itself, and stay independent of the reader's own
+ * section rail. These are the keys the tests below deliberately change.
+ */
+const RAIL_STORAGE_KEY = 'researchSpace.railCollapsed';
+const READER_PANES_KEY = 'researchSpace.reader.panes.v1';
+
+const RAIL_VIEWPORTS: readonly { width: number; height: number; shell: string }[] = [
+  { width: 1440, height: 900, shell: 'full' },
+  { width: 640, height: 480, shell: 'tight' },
+];
+
+async function clearRailStorage(page: Page): Promise<void> {
+  await page.evaluate(
+    (keys) => {
+      for (const key of keys) window.localStorage.removeItem(key);
+    },
+    [RAIL_STORAGE_KEY, READER_PANES_KEY],
+  );
+}
+
+/** The toggle's accessible name flips with the state; the class does not. */
+function railToggle(page: Page) {
+  return page.locator('.topbar__rail-toggle');
+}
+
+for (const viewport of RAIL_VIEWPORTS) {
+  test(`the navigation rail collapses, persists and keeps focus at ${viewport.width}x${viewport.height}`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
+    page.on('console', (message) => {
+      if (message.type() === 'error') errors.push(`console.error: ${message.text()}`);
+    });
+
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await page.goto('/#/');
+    await waitForShellReady(page);
+    await expect(page.locator('html')).toHaveAttribute('data-shell', viewport.shell);
+
+    const toggle = railToggle(page);
+    const rail = page.locator('#app-rail');
+    const content = page.locator('.content');
+
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-controls', 'app-rail');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(toggle).toHaveAccessibleName('Hide navigation');
+    await expect(rail).toBeVisible();
+
+    const railBox = await rail.boundingBox();
+    const openBox = await content.boundingBox();
+    expect(railBox, 'the rail has no box').not.toBeNull();
+    expect(openBox, 'the content has no box').not.toBeNull();
+    const railWidth = railBox?.width ?? 0;
+    const openWidth = openBox?.width ?? 0;
+    expect(railWidth, 'the rail has no width to give up').toBeGreaterThanOrEqual(48);
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toHaveAccessibleName('Show navigation');
+    await expect(page.locator('html')).toHaveAttribute('data-rail', 'collapsed');
+    await expect(rail).toBeHidden();
+    await expect
+      .poll(() => page.evaluate((key) => window.localStorage.getItem(key), RAIL_STORAGE_KEY))
+      .toBe('true');
+
+    const collapsedWidth = (await content.boundingBox())?.width ?? 0;
+    expect(
+      Math.abs(collapsedWidth - openWidth - railWidth),
+      `content grew by ${(collapsedWidth - openWidth).toFixed(1)}px, not the rail's ${railWidth}px`,
+    ).toBeLessThanOrEqual(2);
+
+    await page.reload();
+    await waitForShellReady(page);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(rail).toBeHidden();
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(toggle).toHaveAccessibleName('Hide navigation');
+    await expect(rail).toBeVisible();
+    const restoredWidth = (await content.boundingBox())?.width ?? 0;
+    expect(Math.abs(restoredWidth - openWidth)).toBeLessThanOrEqual(2);
+
+    await page.reload();
+    await waitForShellReady(page);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(rail).toBeVisible();
+
+    // The button is a real focus stop: Enter toggles and focus stays on it.
+    await toggle.focus();
+    await expect(toggle).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(rail).toBeHidden();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toBeFocused();
+    const focusStayed = await page.evaluate(
+      () => document.activeElement?.classList.contains('topbar__rail-toggle') ?? false,
+    );
+    expect(focusStayed, 'focus left the toggle for the hidden rail').toBe(true);
+
+    await clearRailStorage(page);
+    expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);
+  });
+}
+
+test('the shell rail and the reader section rail toggle independently', async ({ page }) => {
+  test.setTimeout(90_000);
+
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(`console.error: ${message.text()}`);
+  });
+
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto('/#/reader/src-001');
+  await expect(page.locator('html')).toHaveAttribute('data-app-ready', 'true');
+  await expect(page.locator('.reader-doc .doc__title')).toBeVisible();
+
+  const toggle = railToggle(page);
+  const appRail = page.locator('#app-rail');
+  const sections = page
+    .locator('.reader__toolbar')
+    .getByRole('button', { name: 'Sections', exact: true });
+  const readerRail = page.locator('#reader-rail');
+
+  await expect(sections).toHaveAttribute('aria-expanded', 'true');
+  await expect(readerRail).toBeVisible();
+
+  // Collapsing the shell rail leaves the reader's own section rail alone.
+  await toggle.click();
+  await expect(appRail).toBeHidden();
+  await expect(readerRail).toBeVisible();
+  await expect(sections).toHaveAttribute('aria-expanded', 'true');
+
+  await sections.click();
+  await expect(sections).toHaveAttribute('aria-expanded', 'false');
+  await expect(readerRail).toBeHidden();
+
+  // Restoring the shell rail must not resurrect the section rail.
+  await toggle.click();
+  await expect(appRail).toBeVisible();
+  await expect(readerRail).toBeHidden();
+
+  await sections.click();
+  await expect(sections).toHaveAttribute('aria-expanded', 'true');
+  await expect(readerRail).toBeVisible();
+
+  await clearRailStorage(page);
+  expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('shell screenshots at 1440x900 with the rail expanded and collapsed', async ({ page }) => {
+  test.setTimeout(60_000);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#/');
+  await waitForShellReady(page);
+  await expect(page.locator('.topbar__status')).toBeVisible();
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  await page.screenshot({
+    path: `${SHOT_DIR}/shell-rail-expanded-1440x900.png`,
+    animations: 'disabled',
+  });
+
+  await railToggle(page).click();
+  await expect(page.locator('#app-rail')).toBeHidden();
+  await page.screenshot({
+    path: `${SHOT_DIR}/shell-rail-collapsed-1440x900.png`,
+    animations: 'disabled',
+  });
+
+  await clearRailStorage(page);
+});

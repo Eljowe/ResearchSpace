@@ -23,7 +23,7 @@
 | Splash | `/splash` (its own window) | Startup progress until the database opens |
 | Import dialog | overlay on Library | Drop zone and Browse, PDF paths list, URL tab, queue |
 
-The shell is constant: the rail carries the app mark and the primary nav (Library, Reader, Board, Notes, Search, Settings); the top bar holds the app name, the search field, the project chip and the model menu. There is no separate settings button. `Ctrl+K` focuses the search field.
+The shell is constant: the rail carries the app mark and the primary nav (Library, Reader, Board, Notes, Search, Settings); the top bar holds the app name, the search field, the project chip and the model menu. There is no separate settings button. `Ctrl+K` focuses the search field. The rail collapses from the panel button that leads the top bar, reachable at every width, and the choice is remembered across launches; the reader's section rail has its own `Sections` toggle and is independent of it.
 
 The shell has four width modes, and the 640x480 window minimum lands in the tightest: `full` at 1100 px and up (the shipped look), `compact` at 900-1099 (the rail becomes icons, the app name stays and the search shrinks), `narrow` at 720-899 (the app name and the `Ctrl+K` hint go), and `tight` at 640-719 (the shortest icon rail; the project chip and model pill truncate to their caps). Every control keeps its hit area, focus ring, title and accessible name; only text gives way, and it grows back when there is room. Widths below 640 (phone widths) never render.
 
