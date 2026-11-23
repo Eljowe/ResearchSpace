@@ -48,7 +48,7 @@ test('projects scope the library and restore every paper on "All projects"', asy
   await page.goto('/#/');
 
   await createProject(page, 'Thesis');
-  await expect(page.getByText('This project has no papers yet')).toBeVisible();
+  await expect(page.getByText('No papers in “Thesis” yet.')).toBeVisible();
 
   await chooseProject(page, 'All projects');
   for (const title of PAPERS) {
@@ -65,7 +65,7 @@ test('projects scope the library and restore every paper on "All projects"', asy
   await expect(page.locator('tbody tr.library-row')).toHaveCount(6);
 
   await createProject(page, 'Grant');
-  await expect(page.getByText('This project has no papers yet')).toBeVisible();
+  await expect(page.getByText('No papers in “Grant” yet.')).toBeVisible();
   await expect(page.locator('tbody tr.library-row')).toHaveCount(0);
 
   expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);

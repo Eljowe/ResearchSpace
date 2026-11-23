@@ -14,8 +14,6 @@ import {
   unarchiveProject as unarchiveProjectThroughStore,
 } from '../../src/features/projects/projectStore';
 import { archivedProjects, visibleProjects } from '../../src/features/projects/ProjectSwitcher';
-import { listCollections, resetBrowserCollections } from '../../src/services/collections';
-import { createCollection } from '../../src/services/collections';
 import { resetBrowserNotes } from '../../src/services/notes';
 import { createNote, listNotes } from '../../src/services/notes';
 import {
@@ -38,7 +36,6 @@ import { listSources } from '../../src/services/sources';
 beforeEach(() => {
   resetBrowserProjects();
   resetBrowserNotes();
-  resetBrowserCollections();
   resetBrowserActiveProject();
   resetProjectsStore();
 });
@@ -188,23 +185,6 @@ describe('scoped browser queries', () => {
     expect(thesisNotes.length).toBeGreaterThan(1);
     expect((await listNotes(grant.id)).map((note) => note.id)).not.toContain(created.id);
     expect((await listNotes()).map((note) => note.id)).toContain(created.id);
-  });
-
-  it('files new collections under the active project and keeps unfiled ones shared', async () => {
-    const thesis = await createProject('Thesis');
-    const shared = await createCollection({ name: 'Shared', parentId: null });
-    const filed = await createCollection({
-      name: 'Chapter 1',
-      parentId: null,
-      projectId: thesis.id,
-    });
-
-    const scoped = await listCollections(thesis.id);
-    expect(scoped.map((collection) => collection.id).sort()).toEqual([shared.id, filed.id].sort());
-    expect((await listCollections()).map((collection) => collection.id).sort()).toEqual(
-      [shared.id, filed.id].sort(),
-    );
-    expect(await listCollections('missing')).toEqual([shared]);
   });
 
   it('stamps and filters board nodes by project with unfiled nodes always visible', () => {

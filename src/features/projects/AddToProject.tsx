@@ -6,7 +6,14 @@
  * The same menu backs the inspector, a library row and the empty-state picker.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { repository } from '../../db/memory';
 import { describeError } from '../../lib/errors';
 import type { Source } from '../../lib/db/types';
@@ -21,21 +28,94 @@ function errorText(caught: unknown): string {
   return describeError(caught);
 }
 
+/** A long project name truncates instead of widening the menu past this width. */
+const MENU_MIN_WIDTH = 220;
+const MENU_MAX_WIDTH = 'min(320px, calc(100vw - 32px))';
+const MENU_MAX_HEIGHT = 420;
+/** Even on a short viewport the scrollport keeps room for a few rows. */
+const MENU_MIN_HEIGHT = 160;
+/** Gap between the panel and the viewport edge on every side. */
+const MENU_EDGE_GAP = 8;
+/** Gap between the panel and the trigger. */
+const MENU_TRIGGER_GAP = 8;
+/** Above the top bar's own menus, which sit at 70. */
+const MENU_Z_INDEX = 80;
+
+interface MenuPosition {
+  top: number;
+  left: number;
+  maxHeight: number;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+interface VisibleBounds {
+  top: number;
+  bottom: number;
+}
+
+/**
+ * The viewport clipped by every ancestor that hides or scrolls its overflow.
+ * `.table-wrap` (hidden) and `.library-inspector` (auto) both cut the trigger
+ * when a scroll moves it out of sight, which closes the panel.
+ */
+function visibleBounds(element: HTMLElement): VisibleBounds {
+  let top = 0;
+  let bottom = window.innerHeight;
+  let node = element.parentElement;
+  while (node !== null) {
+    const style = window.getComputedStyle(node);
+    if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+      const rect = node.getBoundingClientRect();
+      top = Math.max(top, rect.top);
+      bottom = Math.min(bottom, rect.bottom);
+    }
+    node = node.parentElement;
+  }
+  return { top, bottom };
+}
+
+/** A detached, hidden, or scrolled-away trigger takes its panel with it. */
+function triggerInView(trigger: HTMLElement): boolean {
+  if (!trigger.isConnected) return false;
+  const rect = trigger.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return false;
+  const bounds = visibleBounds(trigger);
+  return rect.bottom > bounds.top && rect.top < bounds.bottom;
+}
+
 export interface AddToProjectButtonProps {
   sourceId: string;
   /** Accessible label for the trigger, usually naming the paper. */
   label?: string;
+  /** Tooltip for the trigger, such as "Add <title> to a project". */
+  title?: string;
+  /**
+   * Visible trigger text. A project-scoped library says "Add to another
+   * project" because the row is already inside the active project.
+   */
+  triggerText?: string;
   /** The inspector shows "In 2 projects"; rows stay compact. */
   showCount?: boolean;
   compact?: boolean;
+  /**
+   * Menu side: `'end'` anchors the panel's right edge to the trigger, so a
+   * trigger at the right of its box opens the panel inward instead of clipping.
+   */
+  align?: 'start' | 'end';
   onAdded?: () => void;
 }
 
 export function AddToProjectButton({
   sourceId,
   label,
+  title,
+  triggerText = 'Add to project',
   showCount = false,
   compact = false,
+  align = 'start',
   onAdded,
 }: AddToProjectButtonProps) {
   const state = useProjects();
@@ -43,8 +123,12 @@ export function AddToProjectButton({
   const [creating, setCreating] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [returnFocus, setReturnFocus] = useState(false);
   const [projectCount, setProjectCount] = useState<number | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [menuPosition, setMenuPosition] = useState<MenuPosition | null>(null);
   const options = visibleProjects(state);
 
   useEffect(() => {
@@ -70,16 +154,163 @@ export function AddToProjectButton({
   useEffect(() => {
     if (!open) return undefined;
     const handlePointerDown = (event: PointerEvent): void => {
-      if (rootRef.current !== null && event.target instanceof Node) {
-        if (!rootRef.current.contains(event.target)) {
-          setOpen(false);
-          setCreating(false);
-        }
-      }
+      if (!(event.target instanceof Node)) return;
+      const root = rootRef.current;
+      const panel = panelRef.current;
+      if (root?.contains(event.target) === true) return;
+      if (panel?.contains(event.target) === true) return;
+      setOpen(false);
+      setCreating(false);
     };
     document.addEventListener('pointerdown', handlePointerDown);
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setOpen(false);
+      setCreating(false);
+      triggerRef.current?.focus();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [open]);
+
+  /** Opening moves focus into the menu, so the tab order and Escape work. */
+  useEffect(() => {
+    if (!open) return;
+    const panel = panelRef.current;
+    if (panel === null) return;
+    const first = panel.querySelector<HTMLElement>('[role="menuitem"]');
+    first?.focus();
+  }, [open]);
+
+  // A chosen project closes the menu and unmounts the focused item. Focus goes
+  // back to the trigger once `busy` clears, because a disabled button cannot
+  // take focus while the save is still in flight.
+  useEffect(() => {
+    if (!returnFocus || busy) return;
+    setReturnFocus(false);
+    triggerRef.current?.focus();
+  }, [returnFocus, busy]);
+
+  /*
+   * The panel is portalled to `document.body`, so no ancestor can clip it. It is
+   * measured once per open (and on resize or any scroll) against the trigger's
+   * viewport rect, then pinned with fixed coordinates. The first render is
+   * hidden at the origin until the layout effect has the measurement, so the
+   * stale-position frame is never painted and no render measures the DOM.
+   */
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuPosition(null);
+      return undefined;
+    }
+
+    const place = (): void => {
+      const trigger = triggerRef.current;
+      const panel = panelRef.current;
+      if (trigger === null || panel === null) return;
+      if (!triggerInView(trigger)) {
+        setOpen(false);
+        setCreating(false);
+        return;
+      }
+
+      const rect = trigger.getBoundingClientRect();
+      const panelRect = panel.getBoundingClientRect();
+      const panelWidth =
+        panelRect.width > 0 ? panelRect.width : Math.min(320, window.innerWidth - 32);
+      const measuredHeight = panelRect.height > 0 ? panelRect.height : MENU_MAX_HEIGHT;
+      const roomBelow = window.innerHeight - rect.bottom;
+      const roomAbove = rect.top;
+      // Flip above only when the panel does not fit below and above is roomier.
+      const above =
+        rect.bottom + MENU_TRIGGER_GAP + measuredHeight > window.innerHeight - MENU_EDGE_GAP &&
+        roomAbove > roomBelow;
+      const maxHeight = clamp(
+        (above ? roomAbove : roomBelow) - 2 * MENU_EDGE_GAP,
+        MENU_MIN_HEIGHT,
+        MENU_MAX_HEIGHT,
+      );
+      const height = Math.min(measuredHeight, maxHeight);
+      const rawLeft = align === 'end' ? rect.right - panelWidth : rect.left;
+      const left = clamp(rawLeft, MENU_EDGE_GAP, window.innerWidth - panelWidth - MENU_EDGE_GAP);
+      const rawTop = above
+        ? Math.max(MENU_EDGE_GAP, rect.top - MENU_TRIGGER_GAP - height)
+        : rect.bottom + MENU_TRIGGER_GAP;
+      const top = clamp(rawTop, MENU_EDGE_GAP, window.innerHeight - height - MENU_EDGE_GAP);
+
+      setMenuPosition((current) =>
+        current !== null &&
+        current.top === top &&
+        current.left === left &&
+        current.maxHeight === maxHeight
+          ? current
+          : { top, left, maxHeight },
+      );
+    };
+
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open, align, creating, options.length]);
+
+  /**
+   * The menu's own item list, in DOM order: project rows plus "New project…".
+   * Escape stays on the document listener below so it also works from the
+   * inline create form; arrows and Home/End only move between menu items.
+   */
+  const moveFocus = (direction: 1 | -1 | 'first' | 'last'): void => {
+    const panel = panelRef.current;
+    if (panel === null) return;
+    const items = Array.from(panel.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    if (items.length === 0) return;
+
+    const currentIndex = items.findIndex((item) => item === document.activeElement);
+    let nextIndex = 0;
+    if (direction === 'first') nextIndex = 0;
+    else if (direction === 'last') nextIndex = items.length - 1;
+    else if (currentIndex === -1) nextIndex = direction === 1 ? 0 : items.length - 1;
+    else nextIndex = (currentIndex + direction + items.length) % items.length;
+    items[nextIndex]?.focus();
+  };
+
+  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    // The inline create form owns its own keys, including its inputs' arrows.
+    if (
+      event.target instanceof HTMLElement &&
+      event.target.closest('input, textarea, select, form') !== null
+    ) {
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      moveFocus(1);
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveFocus(-1);
+      return;
+    }
+    if (event.key === 'Home') {
+      event.preventDefault();
+      moveFocus('first');
+      return;
+    }
+    if (event.key === 'End') {
+      event.preventDefault();
+      moveFocus('last');
+    }
+  };
 
   const add = (projectId: string, projectName: string): void => {
     if (busy) return;
@@ -91,6 +322,7 @@ export function AddToProjectButton({
         setFeedback(membership.added ? `Added to ${projectName}.` : 'Already in project.');
         setOpen(false);
         setCreating(false);
+        setReturnFocus(true);
         await refreshProjects();
         onAdded?.();
       })
@@ -105,18 +337,21 @@ export function AddToProjectButton({
   return (
     <div ref={rootRef} style={{ position: 'relative', display: 'inline-flex', gap: 6 }}>
       <button
+        ref={triggerRef}
         type="button"
         className="btn btn--sm"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={label ?? 'Add to project'}
+        aria-label={label ?? triggerText}
+        title={title}
+        style={compact ? { paddingInline: 8 } : undefined}
         disabled={busy}
         onClick={() => {
           setOpen((current) => !current);
           setFeedback(null);
         }}
       >
-        {compact ? '+ Project' : 'Add to project'}
+        {triggerText}
       </button>
 
       {showCount && projectCount !== null && projectCount > 0 ? (
@@ -125,71 +360,92 @@ export function AddToProjectButton({
         </span>
       ) : null}
 
-      {open ? (
-        <div
-          role="menu"
-          aria-label="Add to project"
-          style={{
-            position: 'absolute',
-            top: 'calc(100% + 4px)',
-            left: 0,
-            zIndex: 60,
-            display: 'grid',
-            gap: 2,
-            minWidth: 220,
-            padding: 6,
-            border: '1px solid var(--line-strong)',
-            borderRadius: 'var(--radius-md)',
-            background: 'var(--panel)',
-            boxShadow: 'var(--shadow-card)',
-          }}
-        >
-          {options.length === 0 ? (
-            <p className="field__hint" style={{ margin: 0, padding: '2px 4px' }}>
-              No projects yet.
-            </p>
-          ) : (
-            options.map((project) => (
-              <button
-                key={project.id}
-                type="button"
-                role="menuitem"
-                className="chip"
-                style={{ justifyContent: 'space-between' }}
-                disabled={busy}
-                onClick={() => add(project.id, project.name)}
-              >
-                <span>{project.name}</span>
-                <span className="field__hint" style={{ margin: 0 }}>
-                  {project.sourceCount}
-                </span>
-              </button>
-            ))
-          )}
-
-          {creating ? (
-            <div style={{ padding: 4 }}>
-              <NewProjectForm compact onCancel={() => setCreating(false)} />
-            </div>
-          ) : (
-            <button
-              type="button"
-              role="menuitem"
-              className="chip"
-              style={{ justifyContent: 'flex-start' }}
-              onClick={() => setCreating(true)}
+      {open
+        ? createPortal(
+            <div
+              ref={panelRef}
+              role="menu"
+              aria-label="Add to project"
+              onKeyDown={handleMenuKeyDown}
+              style={{
+                position: 'fixed',
+                top: menuPosition?.top ?? 0,
+                left: menuPosition?.left ?? 0,
+                visibility: menuPosition === null ? 'hidden' : 'visible',
+                zIndex: MENU_Z_INDEX,
+                display: 'grid',
+                gap: 2,
+                width: 'max-content',
+                minWidth: MENU_MIN_WIDTH,
+                maxWidth: MENU_MAX_WIDTH,
+                maxHeight: menuPosition?.maxHeight ?? MENU_MAX_HEIGHT,
+                overflowY: 'auto',
+                padding: 6,
+                border: '1px solid var(--line-strong)',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--panel)',
+                boxShadow: 'var(--shadow-card)',
+              }}
             >
-              New project…
-            </button>
-          )}
-        </div>
-      ) : null}
+              {options.length === 0 ? (
+                <p className="field__hint" style={{ margin: 0, padding: '2px 4px' }}>
+                  No projects yet.
+                </p>
+              ) : (
+                options.map((project) => (
+                  <button
+                    key={project.id}
+                    type="button"
+                    role="menuitem"
+                    className="chip"
+                    style={{ justifyContent: 'space-between', minWidth: 0 }}
+                    disabled={busy}
+                    onClick={() => add(project.id, project.name)}
+                  >
+                    <span
+                      title={project.name}
+                      style={{
+                        flex: '1 1 auto',
+                        minWidth: 0,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {project.name}
+                    </span>
+                    <span className="field__hint" style={{ margin: 0, flex: '0 0 auto' }}>
+                      {project.sourceCount}
+                    </span>
+                  </button>
+                ))
+              )}
+
+              {creating ? (
+                <div style={{ padding: 4 }}>
+                  <NewProjectForm compact onCancel={() => setCreating(false)} />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="chip"
+                  style={{ justifyContent: 'flex-start' }}
+                  onClick={() => setCreating(true)}
+                >
+                  New project…
+                </button>
+              )}
+            </div>,
+            document.body,
+          )
+        : null}
 
       {feedback === null ? null : (
         <span
           role="status"
           className="field__hint"
-          style={{ margin: 0, alignSelf: 'center', color: 'var(--fg-muted)' }}
+          style={{ margin: 0, alignSelf: 'center', color: 'var(--muted)' }}
         >
           {feedback}
         </span>

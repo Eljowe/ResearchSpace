@@ -3,10 +3,10 @@ import { expect, test, type Page } from '@playwright/test';
 /**
  * Archiving is reversible from the UI (TASKS M7-04 follow-up).
  *
- * The rail's project section archives the active project with inline
- * disclosure, then lists it under "Archived" with a Restore action. Restoring
- * puts it back in the select without re-selecting it, and the section leaves
- * when nothing is archived.
+ * A rail project row archives itself from its archive icon with an inline
+ * confirm, then lists the project under the collapsed "Archived" disclosure
+ * with a Restore action. Restoring puts it back in the list without
+ * re-selecting it, and the disclosure leaves when nothing is archived.
  */
 
 function trackPageErrors(page: Page): string[] {
@@ -30,25 +30,28 @@ test('archived projects are listed and can be restored', async ({ page }) => {
   await createProject(page, 'Thesis');
 
   const rail = page.getByRole('region', { name: 'Project' });
-  const select = rail.getByRole('combobox', { name: 'Project' });
-  await expect(rail.getByRole('button', { name: 'Archive', exact: true })).toBeVisible();
-  await expect(select.locator('option', { hasText: 'Thesis' })).toHaveCount(1);
+  const thesisRow = rail.getByRole('button', { name: 'Thesis', exact: true });
+  await expect(thesisRow).toBeVisible();
+  await expect(rail.getByRole('button', { name: 'Archive Thesis', exact: true })).toBeVisible();
 
-  await rail.getByRole('button', { name: 'Archive', exact: true }).click();
+  await rail.getByRole('button', { name: 'Archive Thesis', exact: true }).click();
   await rail
     .getByRole('group', { name: 'Archive Thesis' })
     .getByRole('button', { name: 'Archive', exact: true })
     .click();
 
-  const archived = rail.getByRole('group', { name: 'Archived projects' });
+  const disclosure = rail.locator('details.project-list__archived');
+  await expect(disclosure).toBeVisible();
+  await disclosure.locator('summary').click();
+  const archived = disclosure.getByRole('group', { name: 'Archived projects' });
   await expect(archived).toBeVisible();
   await expect(archived.getByRole('button', { name: 'Restore Thesis' })).toBeVisible();
-  await expect(select.locator('option', { hasText: 'Thesis' })).toHaveCount(0);
+  await expect(thesisRow).toHaveCount(0);
 
   await archived.getByRole('button', { name: 'Restore Thesis' }).click();
 
-  await expect(rail.getByRole('group', { name: 'Archived projects' })).toHaveCount(0);
-  await expect(select.locator('option', { hasText: 'Thesis' })).toHaveCount(1);
+  await expect(rail.locator('details.project-list__archived')).toHaveCount(0);
+  await expect(thesisRow).toBeVisible();
   // Restoring does not re-activate the project.
   await expect(page.getByRole('button', { name: 'Project: All projects' })).toBeVisible();
 

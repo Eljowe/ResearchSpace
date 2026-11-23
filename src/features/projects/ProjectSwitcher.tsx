@@ -1,13 +1,13 @@
 /**
  * Project switchers (TASKS M7-04, UX section 3.1).
  *
- * One menu drives both controls: the rail `<select>` above Collections and the
- * global chip in the top bar. "All projects" is the default; archived projects
- * are never selectable and leave the list as soon as they are archived. If the
- * active project was archived, the store falls back to "All projects". Every
- * switch is announced in a live region and persisted through the settings
- * service by `projectStore`. Rename and archive act on the active project with
- * inline disclosure rather than a modal.
+ * The rail list in the library sidebar and the global chip in the top bar read
+ * the same store. "All projects" is the default; archived projects are never
+ * selectable and leave the list as soon as they are archived. If the active
+ * project was archived, the store falls back to "All projects". Every switch
+ * is announced in a live region and persisted through the settings service by
+ * `projectStore`. Rename and archive act on one row at a time with inline
+ * disclosure rather than a modal.
  */
 
 import {
@@ -19,6 +19,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
+import { ArchiveIcon, PencilIcon } from '../../components/Icons';
 import { describeError } from '../../lib/errors';
 import { PROJECT_NAME_MAX_LENGTH, type ProjectRecord } from '../../services/contracts';
 import { createProject } from '../../services/projects';
@@ -283,15 +284,103 @@ export function ProjectActions({ project }: { project: ProjectRecord }) {
   );
 }
 
-/** The rail-mounted native select, above Collections in the library sidebar. */
+interface RowError {
+  id: string;
+  message: string;
+}
+
+/**
+ * The rail-mounted project list in the library sidebar.
+ *
+ * Each row is a select button plus two quiet icon buttons (rename, archive)
+ * that sit beside it rather than inside it, so Tab reaches the row and then
+ * its actions. Rename and archive swap the row's own content for an inline
+ * editor or a one-line confirm; only one row is ever open.
+ */
 export function ProjectSelect() {
   const state = useProjects();
   const [creating, setCreating] = useState(false);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [archivingId, setArchivingId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [rowError, setRowError] = useState<RowError | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
-  const active = activeProjectOf(state);
   const options = visibleProjects(state);
   const archived = archivedProjects(state);
+
+  const closeRowActions = (): void => {
+    setRenamingId(null);
+    setArchivingId(null);
+    setRowError(null);
+  };
+
+  const selectProject = (id: string | null): void => {
+    setCreating(false);
+    closeRowActions();
+    void setActiveProject(id);
+  };
+
+  const beginRename = (project: ProjectRecord): void => {
+    if (busy) return;
+    setCreating(false);
+    setArchivingId(null);
+    setRowError(null);
+    setRenameValue(project.name);
+    setRenamingId(project.id);
+  };
+
+  const cancelRename = (): void => {
+    setRenamingId(null);
+    setRowError(null);
+  };
+
+  const commitRename = (project: ProjectRecord): void => {
+    const trimmed = renameValue.trim();
+    if (busy) return;
+    if (trimmed.length === 0 || trimmed === project.name) {
+      cancelRename();
+      return;
+    }
+
+    setBusy(true);
+    setRowError(null);
+    void renameProject(project.id, trimmed)
+      .then(() => {
+        setRenamingId(null);
+      })
+      .catch((caught: unknown) => {
+        setRowError({ id: project.id, message: errorText(caught) });
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  };
+
+  const beginArchive = (project: ProjectRecord): void => {
+    if (busy) return;
+    setCreating(false);
+    setRenamingId(null);
+    setRowError(null);
+    setArchivingId(project.id);
+  };
+
+  const confirmArchive = (project: ProjectRecord): void => {
+    if (busy) return;
+    setBusy(true);
+    setRowError(null);
+    void archiveProject(project.id)
+      .then(() => {
+        setArchivingId(null);
+      })
+      .catch((caught: unknown) => {
+        setRowError({ id: project.id, message: errorText(caught) });
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  };
 
   const restore = (id: string): void => {
     if (restoringId !== null) return;
@@ -307,82 +396,271 @@ export function ProjectSelect() {
   };
 
   return (
-    <section aria-label="Project" style={{ display: 'grid', gap: 6 }}>
-      <label className="field__label" htmlFor="library-project-select">
-        Project
-      </label>
-      <select
-        id="library-project-select"
-        className="input"
-        value={state.activeId ?? ''}
-        onChange={(event) => {
-          setCreating(false);
-          void setActiveProject(event.target.value === '' ? null : event.target.value);
-        }}
-      >
-        <option value="">All projects</option>
-        {options.map((project) => (
-          <option key={project.id} value={project.id}>
-            {projectLabel(project)}
-          </option>
-        ))}
-      </select>
+    <section aria-label="Project" className="project-section">
+      <h2 className="project-list__heading">Project</h2>
+
+      {state.status === 'loading' ? (
+        <p className="field__hint" style={{ margin: 0 }}>
+          Loading projects…
+        </p>
+      ) : null}
+
+      {state.status === 'failed' ? (
+        <div role="alert" style={{ display: 'grid', gap: 6 }}>
+          <p className="field__hint" style={{ margin: 0 }}>
+            {state.error ?? 'Projects could not be loaded.'}
+          </p>
+          <button
+            type="button"
+            className="btn btn--sm"
+            onClick={() => void refreshProjects()}
+            style={{ justifySelf: 'start' }}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+
+      {state.status === 'ready' ? (
+        <div className="project-list">
+          <div
+            className={
+              state.activeId === null
+                ? 'project-list__row project-list__row--active'
+                : 'project-list__row'
+            }
+          >
+            <button
+              type="button"
+              className="project-list__select"
+              aria-pressed={state.activeId === null}
+              onClick={() => selectProject(null)}
+            >
+              <span className="project-list__name">All projects</span>
+            </button>
+          </div>
+
+          {options.map((project) => {
+            const isActive = state.activeId === project.id;
+            const error = rowError?.id === project.id ? rowError.message : null;
+
+            if (renamingId === project.id) {
+              return (
+                <div key={project.id} className="project-list__row project-list__row--open">
+                  <form
+                    className="project-list__edit"
+                    aria-label={`Rename ${project.name}`}
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      commitRename(project);
+                    }}
+                  >
+                    <input
+                      className="project-list__input"
+                      aria-label={`Rename ${project.name}`}
+                      value={renameValue}
+                      maxLength={PROJECT_NAME_MAX_LENGTH}
+                      autoComplete="off"
+                      autoFocus
+                      disabled={busy}
+                      onChange={(event) => setRenameValue(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') {
+                          event.preventDefault();
+                          cancelRename();
+                        }
+                      }}
+                      onBlur={(event) => {
+                        const form = event.currentTarget.form;
+                        if (
+                          form !== null &&
+                          event.relatedTarget instanceof Node &&
+                          form.contains(event.relatedTarget)
+                        ) {
+                          return;
+                        }
+                        commitRename(project);
+                      }}
+                    />
+                    <div className="project-list__edit-actions">
+                      <button
+                        type="submit"
+                        className="project-list__mini"
+                        disabled={busy || renameValue.trim().length === 0}
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        className="project-list__mini"
+                        onClick={cancelRename}
+                        disabled={busy}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                  {error === null ? null : (
+                    <p className="project-list__error" role="alert">
+                      {error}
+                    </p>
+                  )}
+                </div>
+              );
+            }
+
+            if (archivingId === project.id) {
+              return (
+                <div key={project.id} className="project-list__row project-list__row--open">
+                  <div
+                    className="project-list__confirm"
+                    role="group"
+                    aria-label={`Archive ${project.name}`}
+                  >
+                    <p>Archive “{project.name}”? Its papers stay in the library.</p>
+                    <div className="project-list__confirm-actions">
+                      <button
+                        type="button"
+                        className="project-list__mini"
+                        onClick={() => confirmArchive(project)}
+                        disabled={busy}
+                      >
+                        {busy ? 'Archiving…' : 'Archive'}
+                      </button>
+                      <button
+                        type="button"
+                        className="project-list__mini"
+                        onClick={closeRowActions}
+                        disabled={busy}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    {error === null ? null : (
+                      <p className="project-list__error" role="alert">
+                        {error}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={project.id}
+                className={
+                  isActive ? 'project-list__row project-list__row--active' : 'project-list__row'
+                }
+              >
+                <button
+                  type="button"
+                  className="project-list__select"
+                  aria-pressed={isActive}
+                  title={projectLabel(project)}
+                  onClick={() => selectProject(project.id)}
+                >
+                  <span className="project-list__name">{projectLabel(project)}</span>
+                  <span className="project-list__count" aria-hidden="true">
+                    {project.sourceCount}
+                  </span>
+                </button>
+                <span className="project-list__actions">
+                  <button
+                    type="button"
+                    className="project-list__icon"
+                    aria-label={`Rename ${project.name}`}
+                    title={`Rename ${project.name}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      beginRename(project);
+                    }}
+                  >
+                    <PencilIcon size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="project-list__icon"
+                    aria-label={`Archive ${project.name}`}
+                    title={`Archive ${project.name}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      beginArchive(project);
+                    }}
+                  >
+                    <ArchiveIcon size={16} />
+                  </button>
+                </span>
+              </div>
+            );
+          })}
+
+          {options.length === 0 && !creating ? (
+            <p className="project-list__empty">
+              No projects yet. Group papers into a project to scope the library.
+            </p>
+          ) : null}
+
+          {creating ? (
+            <div className="project-list__new-form">
+              <NewProjectForm
+                compact
+                onCreated={() => setCreating(false)}
+                onCancel={() => setCreating(false)}
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="project-list__new"
+              onClick={() => {
+                closeRowActions();
+                setCreating(true);
+              }}
+            >
+              <span aria-hidden="true">+</span> New project
+            </button>
+          )}
+
+          {archived.length === 0 ? null : (
+            <details className="project-list__archived">
+              <summary>Archived ({archived.length})</summary>
+              <div
+                role="group"
+                aria-label="Archived projects"
+                className="project-list__archived-list"
+              >
+                {archived.map((project) => (
+                  <div key={project.id} className="project-list__row">
+                    <span className="project-list__name project-list__archived-name">
+                      {projectLabel(project)}
+                    </span>
+                    <button
+                      type="button"
+                      className="project-list__mini"
+                      aria-label={`Restore ${project.name}`}
+                      onClick={() => restore(project.id)}
+                      disabled={restoringId !== null}
+                    >
+                      {restoringId === project.id ? 'Restoring…' : 'Restore'}
+                    </button>
+                  </div>
+                ))}
+                {restoreError === null ? null : (
+                  <p className="project-list__error" role="alert">
+                    {restoreError}
+                  </p>
+                )}
+              </div>
+            </details>
+          )}
+        </div>
+      ) : null}
 
       {state.notice === null ? null : (
         <p className="field__hint" role="status" style={{ margin: 0 }}>
           {state.notice}
         </p>
-      )}
-
-      {archived.length === 0 ? null : (
-        <div role="group" aria-label="Archived projects" style={{ display: 'grid', gap: 4 }}>
-          <p className="field__label" style={{ margin: 0 }}>
-            Archived
-          </p>
-          {archived.map((project) => (
-            <div key={project.id} className="form-row" style={{ gap: 6, alignItems: 'center' }}>
-              <span
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {projectLabel(project)}
-              </span>
-              <button
-                type="button"
-                className="btn btn--sm"
-                aria-label={`Restore ${project.name}`}
-                onClick={() => restore(project.id)}
-                disabled={restoringId !== null}
-              >
-                {restoringId === project.id ? 'Restoring…' : 'Restore'}
-              </button>
-            </div>
-          ))}
-          {restoreError === null ? null : (
-            <p className="field__hint" role="alert" style={{ margin: 0, color: 'var(--danger)' }}>
-              {restoreError}
-            </p>
-          )}
-        </div>
-      )}
-
-      {active !== undefined && !creating ? <ProjectActions project={active} /> : null}
-
-      {creating ? (
-        <NewProjectForm
-          compact
-          onCreated={() => setCreating(false)}
-          onCancel={() => setCreating(false)}
-        />
-      ) : (
-        <button type="button" className="btn btn--sm" onClick={() => setCreating(true)}>
-          New project
-        </button>
       )}
 
       <span className="sr-only" aria-live="polite">
@@ -393,7 +671,7 @@ export function ProjectSelect() {
 }
 
 /**
- * The global top-bar chip. It opens the same project list as the rail select
+ * The global top-bar chip. It opens the same project list as the rail list
  * and carries the listbox keyboard contract: arrows move, Enter selects, Esc
  * closes and returns focus to the trigger.
  */
@@ -493,7 +771,7 @@ export function ProjectChip() {
         ref={triggerRef}
         type="button"
         className="chip"
-        aria-haspopup="listbox"
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Project: ${active === undefined ? 'All projects' : projectLabel(active)}`}
         onClick={() => {
@@ -521,10 +799,13 @@ export function ProjectChip() {
       </button>
 
       {open ? (
+        // Rename, archive and new-project are commands beside the project
+        // choices, so the panel is a non-modal dialog: the choices keep a strict
+        // listbox and arrow keys keep moving real DOM focus between its options.
         <div
           ref={menuRef}
-          role="listbox"
-          aria-label="Projects"
+          role="dialog"
+          aria-label="Project menu"
           tabIndex={-1}
           onKeyDown={handleMenuKeyDown}
           style={{
@@ -544,32 +825,34 @@ export function ProjectChip() {
             boxShadow: 'var(--shadow-card)',
           }}
         >
-          <button
-            type="button"
-            role="option"
-            aria-selected={state.activeId === null}
-            className={state.activeId === null ? 'chip chip--active' : 'chip'}
-            style={{ justifyContent: 'flex-start' }}
-            onClick={() => choose(null)}
-          >
-            All projects
-          </button>
-          {options.map((project) => (
+          <div role="listbox" aria-label="Projects" style={{ display: 'grid', gap: 2 }}>
             <button
-              key={project.id}
               type="button"
               role="option"
-              aria-selected={state.activeId === project.id}
-              className={state.activeId === project.id ? 'chip chip--active' : 'chip'}
-              style={{ justifyContent: 'space-between' }}
-              onClick={() => choose(project.id)}
+              aria-selected={state.activeId === null}
+              className={state.activeId === null ? 'chip chip--active' : 'chip'}
+              style={{ justifyContent: 'flex-start' }}
+              onClick={() => choose(null)}
             >
-              <span>{project.name}</span>
-              <span className="field__hint" style={{ margin: 0 }}>
-                {project.sourceCount}
-              </span>
+              All projects
             </button>
-          ))}
+            {options.map((project) => (
+              <button
+                key={project.id}
+                type="button"
+                role="option"
+                aria-selected={state.activeId === project.id}
+                className={state.activeId === project.id ? 'chip chip--active' : 'chip'}
+                style={{ justifyContent: 'space-between' }}
+                onClick={() => choose(project.id)}
+              >
+                <span>{project.name}</span>
+                <span className="field__hint" style={{ margin: 0 }}>
+                  {project.sourceCount}
+                </span>
+              </button>
+            ))}
+          </div>
 
           {active !== undefined && !creating ? (
             <div style={{ padding: 4 }}>

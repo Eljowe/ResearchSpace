@@ -6,8 +6,8 @@
  * module-level store keeps the same rows for the session; it starts empty,
  * matching a fresh library rather than inventing demo projects.
  *
- * A project scopes the library, notes, collections and board without copying a
- * paper: membership is a join row, so one paper may sit in several projects.
+ * A project scopes the library, notes and board without copying a paper:
+ * membership is a join row, so one paper may sit in several projects.
  * Archived projects stay readable and keep their memberships; only the default
  * switcher list hides them.
  */

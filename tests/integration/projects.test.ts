@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   PROJECT_NAME_MAX_LENGTH,
-  collectionsListPayloadSchema,
   commandResultSchemas,
   notesListPayloadSchema,
   projectArchivePayloadSchema,
@@ -202,7 +201,7 @@ describe('project-scoped list payloads', () => {
     expect(sourcesListPayloadSchema.safeParse({ projectId: '   ' }).success).toBe(false);
   });
 
-  it('accepts an optional project scope on search, notes and collections', () => {
+  it('accepts an optional project scope on search and notes', () => {
     expect(searchAllPayloadSchema.parse({ query: 'attention' })).toEqual({ query: 'attention' });
     expect(searchAllPayloadSchema.parse({ query: 'attention', projectId: 'prj-1' })).toEqual({
       query: 'attention',
@@ -215,12 +214,6 @@ describe('project-scoped list payloads', () => {
     expect(notesListPayloadSchema.parse({ projectId: ' prj-1 ' })).toEqual({ projectId: 'prj-1' });
     expect(notesListPayloadSchema.safeParse({ projectId: '' }).success).toBe(false);
     expect(notesListPayloadSchema.safeParse({ projectId: '   ' }).success).toBe(false);
-
-    expect(collectionsListPayloadSchema.parse({})).toEqual({});
-    expect(collectionsListPayloadSchema.parse({ projectId: 'prj-1' })).toEqual({
-      projectId: 'prj-1',
-    });
-    expect(collectionsListPayloadSchema.safeParse({ projectId: '  ' }).success).toBe(false);
   });
 
   it('leaves the unfiltered calls byte-for-byte compatible', () => {
@@ -231,6 +224,5 @@ describe('project-scoped list payloads', () => {
       order: 'asc',
     });
     expect(notesListPayloadSchema.parse({ projectId: undefined })).toEqual({});
-    expect(collectionsListPayloadSchema.parse({ projectId: undefined })).toEqual({});
   });
 });
