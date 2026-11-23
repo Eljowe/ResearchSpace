@@ -8,8 +8,12 @@
     "node": ">=22"
   },
   "scripts": {
+    "predev": "node scripts/sync-ocr-assets.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/sync-ocr-assets.mjs",
     "build": "tsc --noEmit && vite build",
+    "ocr:assets": "node scripts/sync-ocr-assets.mjs",
+    "ocr:assets:check": "node scripts/sync-ocr-assets.mjs --check",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -35,11 +39,13 @@
     "@citation-js/plugin-csl": "^0.7.22",
     "@tauri-apps/api": "^2.12.5",
     "@tauri-apps/plugin-dialog": "^2.8.4",
+    "@tesseract.js-data/eng": "1.0.0",
     "@xyflow/react": "^12.12.1",
     "pdfjs-dist": "^5.7.284",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "react-router-dom": "^7.7.1",
+    "tesseract.js": "7.0.0",
     "zod": "^4.0.10"
   },
   "devDependencies": {

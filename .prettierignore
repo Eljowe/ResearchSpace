@@ -14,6 +14,10 @@ tests/fixtures/http/*.json
 # Vendored CSL styles keep the upstream citation-style-language bytes.
 src/lib/export/csl-styles/*.csl
 
+# OCR runtime copied from node_modules by scripts/sync-ocr-assets.mjs; it is
+# generated, gitignored, and not ours to reformat.
+public/ocr/
+
 # Installed agent skills ship their own formatting; they are not our source.
 .agents/skills/**
 .hallmark/

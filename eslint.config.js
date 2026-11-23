@@ -7,6 +7,7 @@ export default tseslint.config(
       'node_modules/**',
       'src-tauri/**',
       'coverage/**',
+      'public/ocr/**',
       '.agents/skills/hallmark/**',
       '.hallmark/**',
     ],

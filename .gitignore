@@ -14,6 +14,9 @@ src-tauri/gen/
 !.env.example
 tests/fixtures/pdfs/
 
+# OCR runtime copied from node_modules by scripts/sync-ocr-assets.mjs
+public/ocr/
+
 test-results/
 
 # Hallmark audit artifacts and OpenChamber session files
