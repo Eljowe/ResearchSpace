@@ -94,13 +94,13 @@ The drop zone reads "Drop PDFs here, or browse". On desktop, Browse opens the na
 |   attention.pdf        copying...        [cancel]            |
 |   10.48550/arXiv.1706.03762  metadata...  [cancel]           |
 |   resnet.pdf           done   [Open]                         |
-|   scanned.pdf          needs attention: no text layer        |
+|   scanned.pdf          likely scanned - no text layer         |
 +--------------------------------------------------------------+
 ```
 
 Drop feedback is explicit: a drop with no PDFs reports "Only PDF files can be imported; N dropped items were skipped." If drag-and-drop registration fails, the dialog says "Drag and drop could not start on this system — use Browse… instead." Paths are checked for an absolute-path prefix, a `.pdf` extension, and the 200 MB cap only, so a non-ASCII path such as `wickström.pdf` imports normally.
 
-Import states per item: `queued`, `copying`, `hashing`, `metadata`, `extracting` (with page progress), `indexing`, `done`, `duplicate` (with Open existing), `needs_attention` (encrypted/scanned/corrupt), `failed` (retry). Rows never disappear on failure; they stay with an action.
+Import states per item: `queued`, `copying`, `hashing`, `metadata`, `extracting` (with page progress), `indexing`, `done`, `duplicate` (with Open existing), `needs_attention` (encrypted/scanned/corrupt), `failed` (retry). Rows never disappear on failure; they stay with an action. A successful import whose text layer is thin carries the warning chip `likely scanned - no text layer`, never a failure: the row is `done`, opens normally, and the reader offers to recognise the pages (section 5.5). A document over 800 pages carries `large document - over 800 pages, extraction may take longer` instead.
 
 ## 5. Reader
 
@@ -171,6 +171,19 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 - Clicking a row expands an inline editor with the same 800 ms autosave as the Notes screen, `Ctrl+Enter` to save now, and `Esc` or Close to flush and collapse. Leaving the panel or opening another paper flushes the latest edit; a failed save keeps the editor open with Retry.
 - Loading, empty ("No notes on this paper yet") and failed states stay inside the margin; the failed state offers Retry, and the rest of the reader remains usable.
 - A passage cited from the document pane reaches this paper's notes through the note that carries its marker, and the note's Cited passages row jumps back to the anchored passage. The margin count refreshes after a save.
+
+### 5.5 Recognising text
+
+A paper whose pages carry little or no text is still readable; it is only search, anchors and briefs that need text. The brief pane says so and offers the fix, and nothing is recognised until the user asks.
+
+- Warning: `E_PDF_NO_TEXT` with the counts, "Likely scanned: this PDF has N characters over M pages, under the 100 characters per page this build needs." and the hint "Search, anchors and briefs need a text layer. Recognise text to add one from the page images." One primary action, `Recognise text`. The document keeps rendering and scrolling throughout.
+- Disabled reason: the action is disabled when the page images are not held for the file ("The page images are unavailable for this file.") or when every page already has text ("Every page already has a text layer."). The reason is written under the button and repeated as its tooltip, never a silent disabled state.
+- Running: the action becomes `Cancel`, a progress bar shows the page fraction, and a status line reads "Recognising page N of T". Pages run one at a time, so Cancel takes effect at the next page boundary: the page in progress finishes and its result is discarded.
+- Done: the warning is replaced by the provenance note "Text recognised from page images on N of M pages. Digital pages keep their own text layer." No thin page is left, so the action and the warning both disappear; the recognised pages keep their own selectable text layer and become citable like any other.
+- Cancelled: "Text recognition cancelled after N of T pages", or "Text recognition cancelled" before the first page. Nothing is applied, the previous text stays, and the warning and action return.
+- Failed: "Text recognition failed on page N: <sentence>" with `Try again`. A cache write that fails after a successful run adds "The extraction could not be cached; it will be recomputed next time." and the recognised text stays for this session.
+- Brief stale: when a ready brief predates the new text, one neutral line says "The text changed after recognition, so the saved brief may need regenerating." The brief is not regenerated on its own, and existing highlights are not re-anchored yet (`docs/ARCHITECTURE.md` section 5.1; M8-05 remains open).
+- Keyboard and announcements: the action is an ordinary tab stop with visible focus; every state change is announced through the status line, so start, page progress, completion, cancellation and failure reach a screen reader without polling the bar.
 
 ## 6. Claim row
 

@@ -85,6 +85,14 @@ CREATE INDEX ix_source_files_source ON source_files(source_id);
 
 A duplicate hash violates `ux_source_files_hash`; the import flow catches it and offers open/merge. `rel_path` is relative to the app data dir and is validated on read.
 
+### extraction cache
+
+`sources/<id>/text.json` and `sources/<id>/layout.json` are one cache entry: files beside the PDF, not tables and not `source_files` rows. Each is an envelope `{ "extractHash", "extractorVersion", "payload" }`; `text.json`'s payload is `docText`, the per-page ranges and warnings, and `layout.json`'s is the page boxes and one item per line. The key is `sha256(extractorVersion + "\0" + sources.content_hash)`, computed in Rust (`src-tauri/src/store/extraction.rs`); `layout.json` is written first and `text.json` last, so `text.json` is the commit marker, and a lookup that finds a missing, stale, malformed or over-cap half is a whole miss.
+
+Each page range carries `origin: 'text' | 'ocr'`; absent means `text`. `text` is pdf.js's own text layer, `ocr` a page recognised from its image. OCR produces text and layout in the same shape, not a new PDF: `source_files.role = 'ocr'` and `'converted'` exist in the CHECK and stay unused, and `sources.content_hash` remains the original PDF's SHA-256, never a hash of the recognised text.
+
+The key includes `extractorVersion` because ordering and assembly are part of the result: a recognised page replaces its slice, digital pages shift, and `docText` changes with them. A change to `src/lib/ocr/{order,assemble,merge}.ts` (the `OCR_PIPELINE_VERSION` part) or to the pdf.js extractor must invalidate every entry rather than serve text assembled by another pipeline.
+
 ### sections
 ```sql
 CREATE TABLE sections (

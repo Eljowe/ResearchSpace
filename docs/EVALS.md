@@ -134,6 +134,12 @@ Hosted providers remain on `brief@3`; only local uses `brief-local@1`. This is o
 
 Recorded outputs are never hand-edited to make a test pass. If a prompt changes, new recordings are captured for the new `PROMPT_VERSION`; old recordings stay under the old version for comparison.
 
+**The OCR eval.** `npm run eval:ocr <pdf>` (`scripts/ocr-eval.ts`) measures recognition on one real PDF, offline and without writing anything: pdf.js rasterises each selected page at 300 dpi through `@napi-rs/canvas`, the app's own engine recognises the bitmap, and `assembleOcrPage` / `mergeOcrPages` build the extraction — assembly is never reimplemented in the harness. It reports the page count and thin pages, characters recognised, characters per second, milliseconds per page, an approximate engine start time, WER and CER, and the anchor resolve report over 20 deterministically sampled reference sentences (can a sentence from the reference still be located in the recognised text?). Both sides of every comparison go through the app's `normalize()`, so the numbers describe what anchors and briefs actually see. `--max-pages` (default 5) bounds a run, and a poor score exits 0: this is a measurement, not a gate. No text is printed.
+
+Accuracy has two references, and the printed line says which one was used. `--truth <file.txt>` compares against a supplied ground truth, one block for the selected pages or `\f`-separated pages in the same order; `--compare-text-layer` compares against the same page's pdf.js text, which on a digital fixture measures exactly the OCR-versus-native gap. No scanned fixture is committed yet, so `--compare-text-layer` is a ceiling, not the scan case: it reads two renderings of a digital page, and the first `--truth` run against a real scan is still to be recorded.
+
+**Recorded OCR baseline (E01, 2026-11-23).** Two pages at 300 dpi with `--compare-text-layer`: WER 0.102 (107/1048 words), CER 0.050 (358/7138 characters), anchors 17/20 (13 exact, 4 fuzzy, 3 orphan), 817 characters per second and 3,979 ms per page. One digital paper and two pages, so it fixes an order of magnitude, not the scan case.
+
 ## 6. Prompt versioning and regression workflow
 
 1. Change prompt text only by creating `prompts/brief.v(N+1).md` and bumping `PROMPT_VERSION` to `brief@N+1`.

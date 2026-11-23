@@ -62,17 +62,22 @@ Cross-boundary types are defined once: TS in `src/db/types.ts` and `src/services
 PDF file/DOI/arXiv
    -> import command (Rust): validate, hash, copy to sources/<id>/original.pdf, insert source
    -> `job ingest.metadata` in the target flow: Crossref/arXiv or manual, CSL-JSON, cite key
-   -> import/extract (renderer):
+   -> import/extract (renderer), once per PDF:
         pdf.js worker -> items + per-page text
-        assemble docText + char ranges
+        per-page decision: a page under 100 characters is thin
+        optional OCR of thin pages (only when the user asks)
+        merge: recognised pages replace their own slice, digital pages shift
         normalize -> segments
         detect sections
         source_fts_body_set (Rust): sources/<id>/search-body.txt + source_fts.body
+        extraction cache (Rust): sources/<id>/text.json + layout.json
    -> `job brief.generate` / `job brief.anchor` in the target flow: LLM -> zod -> brief.json, then anchors rows -> coverage
    -> UI: reader, click-to-jump, annotations, notes, board, export
 ```
 
 The `job` labels are the design of section 9. No job runner exists yet: the import command and the renderer's import queue run these steps inline, and a brief is generated in the renderer, with no `jobs` row written.
+
+Extraction is cached, not repeated: a stored paper opens from `text.json`/`layout.json` and pdf.js runs only when the cache misses or its key is stale, so a second open never re-parses the PDF. The import queue writes the same entry, and the density warning and the search body read that one extraction instead of a second one.
 
 ## 5. Ingest pipeline
 
@@ -80,14 +85,22 @@ The `job` labels are the design of section 9. No job runner exists yet: the impo
 2. **Identity.** `id = uuidv7()`. Move temp file to `sources/<id>/original.pdf` atomically (`rename` on the same volume). Insert `sources` + `source_files`.
 3. **Duplicate check.** SHA-256 match -> stop and offer "Open existing / Import anyway as copy". DOI match on a different hash -> link as another `source_files` row or merge (user choice).
 4. **Metadata.** Try PDF `/Info` and XMP; scan page 1-2 text for DOI/arXiv patterns; call Crossref (`https://api.crossref.org/works/<doi>`) or arXiv Atom. Normalise into CSL-JSON, derive searchable columns, generate `cite_key`. On failure, insert with `title = filename`, flag `metadata_incomplete`, open the edit form.
-5. **Extraction.** `extractPdf` in a worker: `getDocument({ data, disableAutoFetch: false })`; per page `getTextContent()`. For each item compute bbox from `Util.transform(viewport.transform, item.transform)` and `item.width/height`, convert to top-left PDF points. Items keep `str`, page, bbox, font name, font size.
+5. **Extraction.** `loadExtraction` (`src/services/pdf/extractionCache.ts`) reads the source's `text.json`/`layout.json` first; only on a miss does `extractPdf` run in a worker: `getDocument({ data, disableAutoFetch: false })`; per page `getTextContent()`. For each item compute bbox from `Util.transform(viewport.transform, item.transform)` and `item.width/height`, convert to top-left PDF points. Items keep `str`, page, bbox, font name, font size. The parsed result is written back through the cache, so the next open reads it instead. The per-page decision is each page's own range length: under 100 characters (`MIN_CHARS_PER_PAGE`) the page is thin, the same count `E_PDF_NO_TEXT` reports, and a thin page is what the OCR action later offers to recognise.
 6. **Assembly.** Sort items by page, then y, then x. Join within a line with a space when the horizontal gap exceeds `0.25 * avgCharWidth`; start a new line when `abs(y - lastY) > 0.5 * fontSize`; join lines with `\n`, inserting a dehyphenation marker when the line ends in `-` and the next starts lowercase. The assembled `docText` is the original coordinate system for all char offsets.
 7. **Normalisation.** `normalize(docText)` produces `norm` plus a segment map back to original offsets (section 6).
 8. **Sections.** `detectSections({ items, docText, norm, segments })` uses font-size/weight outliers and numbering patterns, returns a tree of ranges in original offsets. Fallback: one section per page.
-9. **Persist.** The import queue extracts once (density check and search body share the result) and, only when the job was a fresh `imported` outcome, calls `source_fts_body_set`. That Rust command strips control characters, caps the text at 8 MiB, writes the durable copy to `sources/<id>/search-body.txt`, and updates `source_fts.body`; it never rewrites `sources`. The structured `text.json`/`layout.json` cache and `sections` rows are part of the reader design but are **not written by today's import path**; opening a PDF re-extracts it. When they land they are the cache in section 12, not the search copy. On each launch, after `app:ready`, `sources_fts_backfill` re-reads `search-body.txt` for every live source and re-indexes it, without re-opening PDFs. This heals a body stored by an earlier session; a paper imported before `search-body.txt` existed has no copy and stays title/abstract-only.
+9. **Persist.** The import queue extracts once (density check, search body and cache share the result) and, only when the job was a fresh `imported` outcome, calls `source_fts_body_set`. That Rust command strips control characters, caps the text at 8 MiB, writes the durable copy to `sources/<id>/search-body.txt`, and updates `source_fts.body`; it never rewrites `sources`. The same extraction is written to the structured cache, `sources/<id>/text.json` and `layout.json` (section 12), and the reader opens from those files instead of re-parsing the PDF. `sections` are still detected in the renderer per open and are not persisted. On each launch, after `app:ready`, `sources_fts_backfill` re-reads `search-body.txt` for every live source and re-indexes it, without re-opening PDFs. This heals a body stored by an earlier session; a paper imported before `search-body.txt` existed has no copy and stays title/abstract-only.
 10. **Finish.** Set source status `ready` (or `needs_attention` with warnings) and emit `source:updated`; releasing a job belongs to the planned queue (section 9), which does not run yet.
 
-Extraction warnings are user-visible: `low_text` (< 100 chars/page average), `encrypted`, `no_text_layer` (likely scanned), `partial` (some pages failed), `timeout`.
+Extraction warnings are user-visible: `low_text` (< 100 chars/page average), `encrypted`, `no_text_layer` (likely scanned), `partial` (some pages failed), `timeout`. `no_text_layer` is a warning, not a failure: the paper stays readable, the reader shows the character and page counts, and "Recognise text" adds a text layer from the page images (section 11).
+
+### 5.1 OCR stage
+
+Text recognition is a user action, never part of import: it renders each thin page, recognises it, and replaces only that page's slice of the extraction. The engine is tesseract.js 7 inside a renderer worker (`src/workers/ocr.worker.ts`, driven by `src/services/ocr/engine.ts`); its runtime is copied from `node_modules` into `public/ocr/` by `scripts/sync-ocr-assets.mjs` before dev and build — 14.1 MiB in total: the worker, three LSTM WASM core variants and `eng.traineddata.gz` (2.95 MB) — so nothing is fetched at runtime. Pages rasterise at 300 dpi (an A4 page near 8.7 Mpx) and take roughly 4 s each on a dense page on the reference machine. One page is processed at a time; cancellation is checked between pages, and because tesseract cannot stop mid-page the page in flight finishes and its result is discarded. A cancelled or failed run applies nothing, and a finished one replaces the session's extraction and is written back to the cache, so the next open does not re-recognise.
+
+**Contracts.** Within a page, words joined by one space make a line and lines joined by `\n` make the page text; pages joined by `\n` make `docText`, the pdf.js extractor's own rule. Geometry is one `LayoutItem` per line in PDF points with a top-left origin, converted from the bitmap by dividing by the dpi scale and clamped to the page box; word boxes stay page-local and separate, for the selectable text layer. A recognised page's range records `origin: 'ocr'`; digital pages keep `origin: 'text'` and their items, shifted by the changed page lengths.
+
+**Known limits.** Reading order is two-column only when one gutter is confident on both sides; a full-width block crossing both columns makes the page ambiguous and forces the whole page to top-down order, which interleaves the two columns. And highlights whose stored rects come after a recognised page are not re-anchored yet (M8-05 remains open): their offsets move with `docText` while their rects do not, so they can point at the wrong words until that task lands.
 
 ## 6. Text model and normalisation
 
@@ -289,7 +302,7 @@ WHERE id = (
 | Hash | Input | Used for |
 |---|---|---|
 | `fileSha256` | PDF bytes | Duplicate detection, integrity, re-extraction trigger |
-| `extractHash` | extractor id + version + fileSha256 | Cache `text.json`/`layout.json` |
+| `extractHash` | `sha256(extractorVersion + NUL + fileSha256)` | Cache `text.json`/`layout.json` (section 12) |
 | `contentHash` | normalised text + section ranges | Brief cache, anchor validity |
 | `promptVersion` | `brief@N` (hosted) or `brief-local@N` (local) | Cache key |
 
@@ -306,7 +319,7 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_IO` | Read/write/copy failure, disk full | No | Check disk, retry |
 | `E_PDF_ENCRYPTED` | Password-protected PDF | No | Remove protection externally |
 | `E_PDF_CORRUPT` | pdf.js parse failure | No | Re-download |
-| `E_PDF_NO_TEXT` | < 100 chars/page, likely scanned | No | Warning; v1 does not OCR |
+| `E_PDF_NO_TEXT` | < 100 chars/page, likely scanned | No | Warning; "Recognise text" adds a text layer from the page images, and the paper stays readable |
 | `E_PDF_TIMEOUT` | Extraction > 5 min | 1 | Try again, or split file |
 | `E_METADATA_NOT_FOUND` | No DOI/Crossref/arXiv hit | Yes (later) | Add details manually |
 | `E_METADATA_RATE_LIMIT` | 429 from Crossref/arXiv | Yes, backoff | Automatic |
@@ -325,7 +338,7 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_NOT_FOUND` | Command or target does not exist; includes an unknown IPC command in browser mode | No | Check the target; a bug if the command should exist |
 | `E_INTERNAL` | Unparseable payload or invariant break; never exposes content | No | Bug; logged locally |
 
-Each error is `{ code, message, details? }`; there is no `retryable` field, so the third column above describes the intended handling, not the payload. The command layer implemented today emits `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, `E_INTERNAL`, `E_METADATA_UPSTREAM`, `E_PDF_CORRUPT` (URL import rejects a response that is not a readable PDF), and `E_PDF_NO_TEXT` (the density check flags fewer than 100 characters per page as likely scanned; `src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
+Each error is `{ code, message, details? }`; there is no `retryable` field, so the third column above describes the intended handling, not the payload. The command layer implemented today emits `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, `E_INTERNAL`, `E_METADATA_UPSTREAM`, `E_PDF_CORRUPT` (URL import rejects a response that is not a readable PDF), and `E_PDF_NO_TEXT` (the density check flags fewer than 100 characters per page as likely scanned, and the reader offers "Recognise text" instead of treating it as a failed import; `src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
 
 **Local provider outcomes.** The Rust transport reports expected local states as structured outcomes rather than errors: `notRunning`, `modelMissing`, `timeout`, and `upstream`. The renderer maps `notRunning`, `modelMissing`, and an unusable answer (`upstream`) to `E_LLM_UPSTREAM`, and the 600 s stop to `E_LLM_TIMEOUT`. The `modelMissing` message carries the command to run, `ollama pull <model>`, so the error is actionable without opening external docs.
 
@@ -341,8 +354,8 @@ Each error is `{ code, message, details? }`; there is no `retryable` field, so t
     01J9Z...\
       original.pdf
       search-body.txt               plain UTF-8 text layer copied into source_fts.body by source_fts_body_set
-      text.json                     planned structured extraction cache (not written yet): { version, docText, pages:[{page,text,charStart,charEnd,widthPt,heightPt}] }
-      layout.json                   planned structured extraction cache (not written yet): { version, items:[{id,page,charStart,charEnd,x,y,w,h,fontSize,fontName}] }
+      text.json                     extraction cache, text half: { extractHash, extractorVersion, payload: { extractorVersion, docText, pages, warnings } }
+      layout.json                   extraction cache, layout half: { extractHash, extractorVersion, payload: { pageCount, pages, items } }
       brief.json                    { promptVersion, model, contentHash, brief, warnings, coverage, usage }
   exports\
     2026-11-21-library.bib
@@ -356,6 +369,8 @@ Each error is `{ code, message, details? }`; there is no `retryable` field, so t
   cache\
     crossref\<doi-hash>.json        planned metadata cache (not written yet); lookups are not cached to disk today
 ```
+
+`text.json` and `layout.json` are one cache entry: both carry the same `extractHash` and `extractorVersion`, and the key is `sha256(extractorVersion + "\0" + sources.content_hash)`, where `content_hash` is the original PDF's SHA-256, computed in Rust. The caps apply to the serialised envelope: 16 MiB for `text.json`, 64 MiB for `layout.json`. `layout.json` is written first and `text.json` last, so `text.json` is the commit marker; a crash between them leaves a miss. A hit needs both halves, both parse, their hashes agree, and that hash is the expected one; anything else is a whole miss that the next extraction overwrites. Rust treats `payload` as opaque JSON; the renderer's zod schemas own it.
 
 ```
 %LOCALAPPDATA%\researchSpace\       (Tauri appLocalDataDir)
@@ -400,7 +415,7 @@ Paths are always derived from ids, never from user filenames. Deletion is soft i
 
 ## 15. Interfaces meant to change
 
-- `PdfExtractor` (`src/services/pdf/extractor.ts`): `id`, `version`, `extract(bytes, opts): Promise<ExtractionResult>`. Future `DoclingExtractor` is spawned by Rust; renderer calls it through a command with the same result shape. Downstream code never learns which extractor ran.
+- `PdfExtractor` (`src/services/pdf/extractor.ts`): `id`, `version`, `extract(bytes, opts): Promise<ExtractionResult>`. It exists: `createPdfJsExtractor()` is the pdf.js implementation at `pdfjs-dist@5.v1`, and `loadExtraction` takes its `version` for the cache key. A future `DoclingExtractor` is spawned by Rust; renderer calls it through a command with the same result shape. The OCR stage is not another extractor: it merges into the pdf.js result and composes the version `pdfjs-dist@5.v1+ocr:tesseract/v1`, so recognised text never reuses a pdf.js cache entry.
 - `LlmProvider`: adding a provider touches one file, the registry, the settings schema and EVALS, plus a keychain account only when the provider is keyed; Local (Ollama) is keyless and runs in the Rust shell.
 - `renderX(items: CslItem[])`: exporters are pure and registered, so a new citation style or RIS is additive.
 - `AnchorResolver`: a pure function over `DocIndex`; swapping fuzzy scoring does not affect storage as long as `AnchorMatch` is stable.
