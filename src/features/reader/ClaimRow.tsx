@@ -9,6 +9,7 @@
 import { useId, useMemo } from 'react';
 import { claimGrounding, type ClaimAnchor } from '../../lib/brief/coverage';
 import type { Claim } from '../../lib/brief/schema';
+import { claimQuantities } from './briefView';
 
 export interface ClaimRowProps {
   claim: Claim;
@@ -44,6 +45,7 @@ export function ClaimRow({ claim, number, anchors, active, onActivate }: ClaimRo
 
   const grounding = claimGrounding(claim.quotes.length, anchors);
   const primaryQuote = quoteMarks[0];
+  const quantities = claimQuantities(claim);
 
   return (
     <div className="claim-row" data-claim-row={claim.id}>
@@ -84,6 +86,21 @@ export function ClaimRow({ claim, number, anchors, active, onActivate }: ClaimRo
           </span>
           <span className="claim__meta">
             <span className={`kind kind--${claim.kind}`}>{claim.kind}</span>
+            {quantities.metric.length === 0 ? null : (
+              <span className="claim-quantity" title="Metric, copied from the quote">
+                {quantities.metric}
+              </span>
+            )}
+            {quantities.value.length === 0 ? null : (
+              <span className="claim-quantity" title="Value, copied from the quote">
+                {quantities.value}
+              </span>
+            )}
+            {quantities.comparison.length === 0 ? null : (
+              <span className="claim-quantity" title="Comparison, copied from the quote">
+                {quantities.comparison}
+              </span>
+            )}
             <span className={`claim-row__grounding claim-row__grounding--${grounding}`}>
               {GROUNDING_LABEL[grounding]}
             </span>

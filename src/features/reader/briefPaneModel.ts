@@ -55,6 +55,28 @@ export function briefSectionLabel(
   return `Section ${index + 1}`;
 }
 
+export interface BriefPromptTitleInput {
+  /** The route-matched library title, or null when the row is missing. */
+  overviewTitle: string | null;
+  /** True when the open PDF is a locally picked file, not the routed paper. */
+  detached: boolean;
+  /** The open file's name; the honest fallback. */
+  fileName: string;
+}
+
+/**
+ * The title the brief prompt names the paper by. A filename would weaken the
+ * overview, the tags and the grounding check, so the route-matched library
+ * title wins whenever there is one. A detached file is not that paper, and a
+ * missing row has no title, so both fall back to the file name. The UI title is
+ * separate and unaffected.
+ */
+export function briefPromptTitle(input: BriefPromptTitleInput): string {
+  if (input.detached) return input.fileName;
+  const title = input.overviewTitle?.trim();
+  return title !== undefined && title.length > 0 ? title : input.fileName;
+}
+
 const PHASE_TEXT: Record<BriefGenerationPhase, string> = {
   prompt: 'Building the prompt from the detected sections',
   model: 'Asking the provider for a grounded brief',

@@ -48,9 +48,23 @@ import {
   phaseIndex,
   phaseText,
 } from './briefPaneModel';
+import {
+  BRIEF_KIND_FILTERS,
+  briefSkippedNotice,
+  briefTruncationNotice,
+  emptyFilterMessage,
+  filterSections,
+  isMockBrief,
+  kindCounts,
+  overviewFields,
+  perSectionActionLabel,
+  tagChips,
+  type BriefFilterKind,
+} from './briefView';
 import { ClaimRow } from './ClaimRow';
 import { CoverageBadge } from './CoverageBadge';
 import './brief-progress.css';
+import './brief-view.css';
 
 export type BriefPaneState =
   | { status: 'empty'; disabledReason: string | null }
@@ -115,6 +129,11 @@ export interface BriefPaneProps {
   regenerateFailure?: BriefRegenerateFailure;
   onGenerate: () => void;
   /**
+   * The explicit section-by-section run, offered only when a limitation notice
+   * has something to report. Absent when the reader has no such path.
+   */
+  onGeneratePerSection?: () => void;
+  /**
    * Explicit switch to the local model, offered only when the configured
    * provider has no usable key. Absent when the reader has no local path.
    */
@@ -173,12 +192,19 @@ export function BriefPane({
   sectionTitles,
   regenerateFailure,
   onGenerate,
+  onGeneratePerSection,
   onUseLocalModel,
   onClaimActivate,
   onRegenerateSection,
 }: BriefPaneProps) {
   const [ack, setAck] = useState<PrivacyAck>(() => readAck(window.localStorage));
   const [ackOpen, setAckOpen] = useState(false);
+  /**
+   * The active kind filter. It lasts for the session (UX 5.2), narrows claim
+   * rows only, and leaves jump-to-claim, the active claim, the section rail and
+   * the coverage badge untouched.
+   */
+  const [kindFilter, setKindFilter] = useState<BriefFilterKind>('all');
   /**
    * The brief that was ready before a whole-brief re-run. A re-run replaces the
    * pane state, so this keeps the claims on screen while the provider resolves;
@@ -230,7 +256,54 @@ export function BriefPane({
     provenance.model.length === 0 || provenance.model === provenance.label
       ? provenance.label
       : `${provenance.label}, ${provenance.model}`;
-  let claimNumber = 0;
+
+  /**
+   * The brief@4 view: counts and the filtered sections, plus the at-a-glance
+   * fields and tag chips (both empty for a brief@3 record). Claim numbers come
+   * from the whole brief so filtering never renumbers a row.
+   */
+  const counts = kindCounts({ sections: ready?.brief.sections ?? [] });
+  const visibleSections = ready === null ? [] : filterSections(ready.brief, kindFilter);
+  const visibleBySection = new Map(
+    visibleSections.map((section) => [section.sectionId, section] as const),
+  );
+  const visibleClaimCount = visibleSections.reduce(
+    (total, section) => total + section.claims.length,
+    0,
+  );
+  const glanceFields = ready === null ? [] : overviewFields(ready.brief);
+  const contribution = glanceFields.find((field) => field.key === 'contribution');
+  const glanceDetails = glanceFields.filter((field) => field.key !== 'contribution');
+  const tags = ready === null ? [] : tagChips(ready.brief.tags);
+  const truncationNotice =
+    ready === null ? null : briefTruncationNotice(ready.brief, sectionTitles);
+  const skippedNotice = ready === null ? null : briefSkippedNotice(ready.brief, sectionTitles);
+  /**
+   * The section-by-section run is an offer, not a notice: it appears only when
+   * a truncation or skipped notice has something to report, and it names the
+   * calls it will spend.
+   */
+  const limitationCount = (truncationNotice?.count ?? 0) + (skippedNotice?.count ?? 0);
+  const perSectionAction =
+    ready === null || onGeneratePerSection === undefined || limitationCount === 0
+      ? null
+      : perSectionActionLabel(ready.brief);
+  const mockBrief = ready !== null && isMockBrief(ready.model);
+  const liveClaimCount =
+    visibleClaimCount === counts.all
+      ? `${visibleClaimCount} claim${visibleClaimCount === 1 ? '' : 's'} shown.`
+      : `${visibleClaimCount} of ${counts.all} claims shown.`;
+
+  const claimNumbers = new Map<string, number>();
+  if (ready !== null) {
+    let position = 0;
+    for (const section of ready.brief.sections) {
+      for (const claim of section.claims) {
+        position += 1;
+        claimNumbers.set(claim.id, position);
+      }
+    }
+  }
 
   function requestGenerate(): void {
     if (providerResolving) return;
@@ -408,6 +481,50 @@ export function BriefPane({
           </div>
         ) : null}
 
+        {/*
+          The brief@4 at-a-glance block and tags. Both are absent on a brief@3
+          record, which then shows the TL;DR straight after the meta line.
+        */}
+        {ready !== null && glanceFields.length > 0 ? (
+          <section className="brief-glance" aria-label="At a glance">
+            {contribution === undefined ? null : (
+              <p className="brief-glance__contribution">{contribution.value}</p>
+            )}
+            {glanceDetails.length > 0 ? (
+              <dl className="brief-glance__list">
+                {glanceDetails.map((field) => (
+                  <div key={field.key} className="brief-glance__field">
+                    <dt>{field.label}</dt>
+                    <dd>{field.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+          </section>
+        ) : null}
+
+        {tags.length > 0 ? (
+          <div className="brief-tags">
+            <span className="brief-tags__label">Tags</span>
+            <span className="brief-tags__list">
+              {tags.map((chip) => (
+                <span
+                  key={chip.tag}
+                  className={chip.studyType === null ? 'brief-tag' : 'brief-tag brief-tag--study'}
+                  title={
+                    chip.studyType === null
+                      ? 'Copied from the paper title or abstract.'
+                      : 'Study type from the brief overview; a term tag is copied from the title or abstract.'
+                  }
+                >
+                  {chip.studyType === null ? null : <span className="sr-only">Study type: </span>}
+                  {chip.label}
+                </span>
+              ))}
+            </span>
+          </div>
+        ) : null}
+
         {ready !== null ? (
           <>
             <CoverageBadge
@@ -416,6 +533,43 @@ export function BriefPane({
               regeneratingSectionId={regeneratingSectionId}
               onRegenerateSection={onRegenerateSection}
             />
+            {/*
+              The input cap is a limitation, not a failure: neutral copy, no
+              amber or danger colour. It sits inside the header so it can never
+              reflow the claim list, and only renders when a section was cut.
+            */}
+            {truncationNotice !== null && truncationNotice.count > 0 ? (
+              <p className="brief-truncation" role="status">
+                {truncationNotice.line}
+              </p>
+            ) : null}
+            {/*
+              A section the per-section runner dropped after two failed
+              attempts. Its own sentence, not merged with the truncation notice:
+              the two say different things about different sections.
+            */}
+            {skippedNotice !== null && skippedNotice.count > 0 ? (
+              <p className="brief-skipped" role="status">
+                {skippedNotice.line}
+              </p>
+            ) : null}
+            {/*
+              The limitation area's action. It sits outside the two status
+              regions so hearing the notices once still leaves the button to
+              navigate to; secondary styling, no warning colour.
+            */}
+            {perSectionAction !== null && onGeneratePerSection !== undefined ? (
+              <div className="brief-per-section">
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  disabled={busy || providerResolving}
+                  onClick={onGeneratePerSection}
+                >
+                  {perSectionAction.label}
+                </button>
+              </div>
+            ) : null}
             <p className="tldr brief-pane__tldr">{ready.brief.tldr}</p>
           </>
         ) : null}
@@ -620,27 +774,70 @@ export function BriefPane({
 
         {ready !== null ? (
           <>
-            {ready.brief.sections.map((section, sectionIndex) => (
-              <div className="brief-section" key={section.sectionId}>
-                <h2 className="brief-section__title">
-                  {briefSectionLabel(section.sectionId, sectionTitles, sectionIndex)}
-                </h2>
-                <p className="brief-section__summary">{section.summary}</p>
-                {section.claims.map((claim) => {
-                  claimNumber += 1;
-                  return (
+            {/*
+              The kind filter. Every section that still has a matching claim
+              keeps its heading and summary; a section losing all of them is
+              hidden. Jump-to-claim and the active row keep working because
+              claim numbers and ids come from the whole brief.
+            */}
+            <div className="brief-filter" role="group" aria-label="Filter claims by kind">
+              {BRIEF_KIND_FILTERS.map((filter) => {
+                const pressed = kindFilter === filter.id;
+                return (
+                  <button
+                    key={filter.id}
+                    type="button"
+                    className={
+                      pressed
+                        ? 'chip chip--active brief-filter__button'
+                        : 'chip brief-filter__button'
+                    }
+                    aria-pressed={pressed}
+                    onClick={() => setKindFilter(filter.id)}
+                  >
+                    {filter.label}
+                    <span className="brief-filter__count">{counts[filter.id]}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="sr-only" role="status" aria-live="polite">
+              {liveClaimCount}
+            </p>
+
+            {mockBrief ? (
+              <p className="brief-mock-note">
+                Mock provider: these claims are sentences extracted from the PDF, not a model
+                summary.
+              </p>
+            ) : null}
+
+            {visibleClaimCount === 0 ? (
+              <p className="brief-filter__empty">{emptyFilterMessage(kindFilter)}</p>
+            ) : null}
+
+            {ready.brief.sections.map((section, sectionIndex) => {
+              const visible = visibleBySection.get(section.sectionId);
+              if (visible === undefined) return null;
+              return (
+                <div className="brief-section" key={section.sectionId}>
+                  <h2 className="brief-section__title">
+                    {briefSectionLabel(section.sectionId, sectionTitles, sectionIndex)}
+                  </h2>
+                  <p className="brief-section__summary">{section.summary}</p>
+                  {visible.claims.map((claim) => (
                     <ClaimRow
                       key={claim.id}
                       claim={claim}
-                      number={claimNumber}
+                      number={claimNumbers.get(claim.id) ?? 0}
                       anchors={anchorsForClaim(ready.anchors, claim.id)}
                       active={claim.id === activeClaimId}
                       onActivate={onClaimActivate}
                     />
-                  );
-                })}
-              </div>
-            ))}
+                  ))}
+                </div>
+              );
+            })}
 
             {ready.brief.terms.length > 0 || ready.brief.openQuestions.length > 0 ? (
               <details className="brief-terms">

@@ -1,0 +1,187 @@
+/*
+ * The brief@4 additions (TASKS brief@4 reader work): the at-a-glance block,
+ * tag chips, the kind filter, quantity chips on a result claim and the mock
+ * provenance line.
+ *
+ * Only existing tokens are used: `overview` prose and tags are orientation,
+ * not a new colour role. A study-type chip is told apart from a term chip by
+ * shape and weight (solid border, inset bar), never by colour alone.
+ */
+
+/* -- at a glance --------------------------------------------------------- */
+
+.brief-glance {
+  margin-top: 10px;
+}
+
+.brief-glance__contribution {
+  margin: 0;
+  color: var(--fg);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.brief-glance__list {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0 0;
+}
+
+.brief-glance__field {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+
+.brief-glance__field dt {
+  color: var(--muted-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.brief-glance__field dd {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* -- tag chips ----------------------------------------------------------- */
+
+.brief-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.brief-tags__label {
+  color: var(--muted-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.brief-tags__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.brief-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* A study-type value, not a term copied from the title or abstract. */
+.brief-tag--study {
+  padding-left: 9px;
+  border-style: solid;
+  border-color: var(--line-strong);
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--fg);
+  font-weight: 550;
+}
+
+/* -- kind filter --------------------------------------------------------- */
+
+.brief-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 6px;
+}
+
+.brief-filter__button {
+  height: 26px;
+  padding: 0 8px;
+  gap: 5px;
+  font-size: 12.5px;
+}
+
+.brief-filter__count {
+  color: var(--muted-2);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chip--active .brief-filter__count {
+  color: var(--fg);
+}
+
+.brief-filter__empty {
+  margin: 10px 8px 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* -- input truncation ---------------------------------------------------- */
+
+/*
+ * The prompt's per-section cap. A limitation, not a failure, so it stays
+ * neutral: muted text and no warning colour. It lives inside the header.
+ */
+
+.brief-truncation {
+  margin: 6px 8px 0;
+  color: var(--muted-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* -- skipped sections ---------------------------------------------------- */
+
+/*
+ * A section the per-section runner dropped after two attempts. Same neutral
+ * treatment as the truncation notice: it is a limitation of the brief, not a
+ * failure, so no warning colour.
+ */
+
+.brief-skipped {
+  margin: 4px 8px 0;
+  color: var(--muted-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/*
+ * The per-section offer under the limitation notices. An action, not a notice:
+ * neutral secondary button, spaced like the notices it follows.
+ */
+.brief-per-section {
+  margin: 8px 8px 0;
+}
+
+/* -- mock provenance ----------------------------------------------------- */
+
+.brief-mock-note {
+  margin: 6px 8px 0;
+  color: var(--muted-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* -- result quantities --------------------------------------------------- */
+
+.claim-quantity {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
