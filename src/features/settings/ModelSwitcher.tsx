@@ -102,7 +102,16 @@ export function ModelSwitcher({ settings }: ModelSwitcherProps) {
       KEYED_PROVIDERS.forEach((id, index) => {
         if (checks[index]?.present === true) keyed.push(id);
       });
-      const localModels = isTauriRuntime() ? (await getLocalServiceStatus()).models : [];
+      // A missing or failing local service must only omit Local, not blank the
+      // whole menu: the keys and Mock stay usable without it.
+      let localModels: string[] = [];
+      if (isTauriRuntime()) {
+        try {
+          localModels = (await getLocalServiceStatus()).models;
+        } catch {
+          localModels = [];
+        }
+      }
       if (requestRef.current !== token) return;
       setAvailability({ status: 'ready', keyed, localModels });
     } catch (caught: unknown) {
@@ -237,6 +246,7 @@ export function ModelSwitcher({ settings }: ModelSwitcherProps) {
     ? modelCatalog({
         keyed: availability.keyed,
         localModels: availability.localModels,
+        localConfigured: settings.provider === 'ollama',
         opencodeBaseUrl: settings.baseUrl ?? '',
         current: { provider, model: effectiveModelLabel(provider, model) },
       })

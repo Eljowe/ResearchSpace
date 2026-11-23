@@ -20,6 +20,7 @@ function catalog(overrides: Partial<CatalogInput> = {}): CatalogGroup[] {
   return modelCatalog({
     keyed: [],
     localModels: [],
+    localConfigured: false,
     opencodeBaseUrl: '',
     current: { provider: 'mock', model: 'mock' },
     ...overrides,
@@ -88,11 +89,63 @@ describe('modelCatalog', () => {
   });
 
   it('offers only Mock when nothing else is usable', () => {
-    const groups = catalog();
+    const groups = catalog({ localConfigured: false });
 
     expect(groups.map((candidate) => candidate.label)).toEqual(['Mock (offline fixtures)']);
     expect(catalogEntryCount(groups)).toBe(1);
     expect(group(groups, 'Mock (offline fixtures)').entries[0]?.current).toBe(true);
+  });
+
+  it('offers the registry default as a not-installed Local entry when Local is configured without tags', () => {
+    const groups = catalog({ localConfigured: true });
+
+    expect(groups.map((candidate) => candidate.label)).toEqual([
+      'Local (Ollama)',
+      'Mock (offline fixtures)',
+    ]);
+    expect(group(groups, 'Local (Ollama)').entries).toEqual([
+      {
+        provider: 'ollama',
+        model: 'qwen3:4b',
+        label: 'qwen3:4b',
+        note: 'not installed',
+        current: false,
+      },
+    ]);
+    expect(groups.at(-1)?.label).toBe('Mock (offline fixtures)');
+  });
+
+  it('does not duplicate the default when Local is configured with installed tags', () => {
+    const groups = catalog({
+      localConfigured: true,
+      localModels: ['qwen3:4b', 'qwen3:8b'],
+    });
+
+    expect(groups.map((candidate) => candidate.label)).toEqual([
+      'Local (Ollama)',
+      'Mock (offline fixtures)',
+    ]);
+    const entries = group(groups, 'Local (Ollama)').entries;
+    expect(entries.map((entry) => entry.model)).toEqual(['qwen3:4b', 'qwen3:8b']);
+    expect(entries.map((entry) => entry.note)).toEqual(['installed', 'installed']);
+  });
+
+  it('ignores the Local flag when the server lists installed tags', () => {
+    const groups = catalog({ localConfigured: false, localModels: ['gemma3:4b'] });
+
+    expect(groups.map((candidate) => candidate.label)).toEqual([
+      'Local (Ollama)',
+      'Mock (offline fixtures)',
+    ]);
+    expect(group(groups, 'Local (Ollama)').entries).toEqual([
+      {
+        provider: 'ollama',
+        model: 'gemma3:4b',
+        label: 'gemma3:4b',
+        note: 'installed',
+        current: false,
+      },
+    ]);
   });
 
   it('puts installed local tags first and keeps the given order', () => {

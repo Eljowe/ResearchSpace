@@ -36,6 +36,13 @@ export interface CatalogInput {
   keyed: readonly ProviderId[];
   /** Local tags the running server lists; [] when none or not desktop. */
   localModels: readonly string[];
+  /**
+   * True when the user has chosen Local (Ollama) in settings. With no installed
+   * tags the menu still offers the registry default, marked not installed, so a
+   * machine without a pulled model can reach the setup instead of losing the
+   * choice entirely.
+   */
+  localConfigured: boolean;
   /** OpenCode Go cannot run without a base URL. */
   opencodeBaseUrl: string;
   /** What settings hold now; `model` resolved to the provider default when empty. */
@@ -44,6 +51,9 @@ export interface CatalogInput {
 
 const LOCAL_PROVIDER: ProviderId = 'ollama';
 const MOCK_PROVIDER: ProviderId = 'mock';
+
+/** Registry metadata is the one source of the local default model id. */
+const LOCAL_METADATA = PROVIDERS.find((metadata) => metadata.id === LOCAL_PROVIDER);
 
 /** The heading for a provider's group, shortened the way the pill shortens it. */
 function groupLabelFor(provider: ProviderId): string {
@@ -131,6 +141,18 @@ export function modelCatalog(input: CatalogInput): CatalogGroup[] {
       entries.push(entryFor(LOCAL_PROVIDER, model, availableNote(LOCAL_PROVIDER, model)));
     }
     groups.push({ provider: LOCAL_PROVIDER, label: groupLabelFor(LOCAL_PROVIDER), entries });
+  } else if (input.localConfigured && LOCAL_METADATA !== undefined) {
+    // Nothing pulled yet, but Local is the configured provider: offer the
+    // registry default so the menu keeps the choice and says how to finish it.
+    const model = LOCAL_METADATA.defaultModel.trim();
+    if (model.length > 0) {
+      offered.add(pairKey(LOCAL_PROVIDER, model));
+      groups.push({
+        provider: LOCAL_PROVIDER,
+        label: groupLabelFor(LOCAL_PROVIDER),
+        entries: [entryFor(LOCAL_PROVIDER, model, missingNote(LOCAL_PROVIDER))],
+      });
+    }
   }
 
   for (const metadata of PROVIDERS) {

@@ -63,3 +63,41 @@ test('the top-bar pill switches models and closes from the keyboard', async ({ p
 
   expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
 });
+
+test('a saved Local (Ollama) choice stays selectable with no installed tags', async ({ page }) => {
+  // Browser mode reports no installed local tags, which is exactly the case
+  // this covers: Settings can pick Local, but without the registry default the
+  // top-bar menu would have no Local entry at all.
+  test.setTimeout(120_000);
+  const errors = trackPageErrors(page);
+
+  await page.goto('/#/settings');
+  const model = page.locator('#llm-model');
+  await expect(model).toBeVisible({ timeout: 60_000 });
+
+  // Save a local choice that is not the registry default, so the menu's default
+  // entry is a real switch and not the already-current pair.
+  await page.getByRole('radio', { name: /^Local/ }).click();
+  await expect(model).toHaveValue('qwen3:4b');
+  await model.selectOption('qwen3:8b');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+
+  // Client-side navigation keeps the in-memory settings.
+  await page.getByRole('link', { name: 'Library' }).click();
+  const pill = page.locator('button.topbar__status');
+  await expect(pill).toHaveText(/Local, qwen3:8b/);
+
+  const menu = page.getByRole('listbox', { name: 'Models' });
+  await pill.click();
+  await expect(menu).toBeVisible();
+  const local = menu.getByRole('group', { name: 'Local (Ollama)' });
+  await expect(local).toContainText('qwen3:4b');
+  await expect(local).toContainText('not installed');
+
+  await menu.getByRole('option', { name: /^qwen3:4b/ }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(pill).toHaveText(/Local, qwen3:4b/);
+
+  expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
+});
