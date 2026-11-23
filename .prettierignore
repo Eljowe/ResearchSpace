@@ -14,6 +14,6 @@ tests/fixtures/http/*.json
 # Vendored CSL styles keep the upstream citation-style-language bytes.
 src/lib/export/csl-styles/*.csl
 
-# The Hallmark design skill ships its own formatting; it is not our source.
-.agents/skills/hallmark/**
+# Installed agent skills ship their own formatting; they are not our source.
+.agents/skills/**
 .hallmark/
