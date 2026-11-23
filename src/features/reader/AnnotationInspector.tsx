@@ -218,7 +218,7 @@ export function AnnotationInspector({
                   alignItems: 'flex-start',
                   flexDirection: 'column',
                   gap: 2,
-                  padding: '5px 7px',
+                  padding: '5px 8px',
                   minWidth: 0,
                 }}
               >

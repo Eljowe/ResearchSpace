@@ -1047,8 +1047,8 @@ button.topbar__status:hover {
 .project-list__icon {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -1101,8 +1101,8 @@ button.topbar__status:hover {
 
 .project-list__mini {
   flex: 0 0 auto;
-  height: 24px;
-  padding: 0 6px;
+  height: 26px;
+  padding: 0 8px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1802,6 +1802,7 @@ button.topbar__status:hover {
 
 .board-group__toggle {
   pointer-events: auto;
+  min-height: 24px;
   padding: 2px 8px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
@@ -1873,7 +1874,8 @@ button.topbar__status:hover {
 }
 
 .board-edge__label {
-  padding: 1px 7px;
+  min-height: 24px;
+  padding: 1px 8px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: var(--panel);
@@ -1948,7 +1950,8 @@ button.topbar__status:hover {
 }
 
 .board-edge__kind {
-  padding: 2px 6px;
+  min-height: 24px;
+  padding: 2px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--panel-2);
@@ -2711,6 +2714,16 @@ button.topbar__status:hover {
   border-top: 1px solid var(--line);
   color: var(--muted-2);
   font-size: 12px;
+}
+
+/*
+ * The backlink is a link-style button inside the meta line. Its 8 px hit padding
+ * is cancelled by an equal negative margin, so the line keeps its exact
+ * spacing while the click and focus target reaches 26 px tall.
+ */
+.reader-rail__footer button.reader-rail__reading {
+  margin: -4px -8px;
+  padding: 4px 8px;
 }
 
 .reader-brief {

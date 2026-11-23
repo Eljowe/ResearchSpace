@@ -162,7 +162,6 @@ export function SectionRail({
                 className="reader-rail__reading"
                 style={{
                   border: 0,
-                  padding: 0,
                   background: 'none',
                   color: 'var(--accent-strong)',
                   font: 'inherit',

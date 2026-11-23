@@ -125,17 +125,28 @@
 }
 
 /*
+ * The foot's status and actions keep 8 px hit padding; when a long status and
+ * two labelled actions no longer fit the card width, the row wraps instead of
+ * clipping or painting over the canvas.
+ */
+.board-node__foot {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+/*
  * The visible mouse path into a paper or note: a quiet text control on the
- * foot line, not a second card. It is always visible at rest, keeps a 24px
- * hit area, and puts the accent only in the hover underline.
+ * foot line, not a second card. It is always visible at rest, keeps a 26px
+ * hit area with 8px side padding, and puts the accent only in the hover
+ * underline.
  */
 .board-node__open {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 4px;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 8px;
   border: 0;
   background: none;
   color: var(--muted);
@@ -181,9 +192,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 4px;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 8px;
   border: 0;
   background: none;
   color: var(--muted);
@@ -238,8 +249,8 @@
 
 .board-node__ungroup {
   flex: 0 0 auto;
-  height: 22px;
-  padding: 0 4px;
+  height: 26px;
+  padding: 0 8px;
   border: 0;
   background: none;
   color: var(--muted);
