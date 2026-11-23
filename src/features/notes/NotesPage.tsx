@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { namedDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
 import { PlusIcon } from '../../components/Icons';
 import { describeError } from '../../lib/errors';
 import { type NoteRecord } from '../../services/contracts';
@@ -83,6 +84,11 @@ export default function Notes() {
   const [sourcesToken, setSourcesToken] = useState(0);
 
   const active = notes.find((note) => note.id === activeId) ?? null;
+
+  // The window follows the note the editor shows. `active` is the saved row, so
+  // an inline title edit renames the window when its autosave commits, not on
+  // every keystroke; no open note keeps the route's "Notes" label.
+  useDocumentTitle(namedDocumentTitle([active?.title], 'Notes'));
 
   // The picker, the unknown-key warning and the export must all read the real
   // library. The desktop path takes the stored cite key; the browser path

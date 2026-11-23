@@ -11,6 +11,8 @@ const ROW: SourceListRow = {
   authors: 'Mira Okafor; Tomas Lindqvist',
   year: 2024,
   container: 'Transactions on Machine Learning Research',
+  abstract: null,
+  url: null,
   readingStatus: 'read',
   citeKey: 'stored2024key',
   tags: ['routing'],
