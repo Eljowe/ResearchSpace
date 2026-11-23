@@ -423,10 +423,10 @@ fn dedupe_source_files(
 
 /// Remaps every row that references the absorbed source and soft-deletes it.
 ///
-/// One transaction: annotations, anchors, note refs, collection memberships,
-/// board nodes, briefs, sections, notes, and jobs move to the keeper; duplicate
-/// membership and brief-cache rows are dropped rather than violating a unique
-/// index. `board_edges` join `board_nodes` by node id, so they need no remap.
+/// One transaction: annotations, anchors, note refs, board nodes, briefs,
+/// sections, notes, and jobs move to the keeper; duplicate membership and
+/// brief-cache rows are dropped rather than violating a unique index.
+/// `board_edges` join `board_nodes` by node id, so they need no remap.
 ///
 /// Anchor rows are remapped ahead of M2-08's DB persistence so the path is
 /// already correct when the anchors table starts receiving rows.
@@ -475,22 +475,6 @@ pub fn merge_sources(
             SET source_id = :keep_id
           WHERE source_id = :absorb_id AND kind = 'paper'",
         named_params! { ":keep_id": keep_id, ":absorb_id": absorb_id },
-    )?;
-
-    // `(collection_id, source_id)` is the primary key: move only memberships
-    // the keeper is not already part of, then drop the remainder.
-    transaction.execute(
-        "UPDATE collection_items
-            SET source_id = :keep_id
-          WHERE source_id = :absorb_id
-            AND collection_id NOT IN (
-                SELECT collection_id FROM collection_items WHERE source_id = :keep_id
-            )",
-        named_params! { ":keep_id": keep_id, ":absorb_id": absorb_id },
-    )?;
-    transaction.execute(
-        "DELETE FROM collection_items WHERE source_id = :absorb_id",
-        named_params! { ":absorb_id": absorb_id },
     )?;
 
     // Briefs are a cache keyed by `(source_id, content_hash, prompt_version,
@@ -853,15 +837,6 @@ mod tests {
                 named_params! { ":absorb": absorb_id },
             )?;
             connection.execute(
-                "INSERT INTO collections (id, name) VALUES ('col-shared', 'Shared'), ('col-absorb', 'Absorbed')",
-                [],
-            )?;
-            connection.execute(
-                "INSERT INTO collection_items (collection_id, source_id)
-                 VALUES ('col-shared', :keep), ('col-shared', :absorb), ('col-absorb', :absorb)",
-                named_params! { ":keep": keep_id, ":absorb": absorb_id },
-            )?;
-            connection.execute(
                 "INSERT INTO board_nodes (id, kind, source_id, note_id, x, y)
                  VALUES ('node-absorb', 'paper', :absorb, NULL, 0, 0),
                         ('node-note', 'note', NULL, 'note-absorb', 0, 0)",
@@ -911,7 +886,6 @@ mod tests {
             "jobs",
             "briefs",
             "board_nodes",
-            "collection_items",
             "source_files",
         ] {
             let orphans = count(
@@ -967,24 +941,6 @@ mod tests {
             count(
                 &db,
                 "SELECT COUNT(*) FROM board_nodes WHERE source_id = 'src-keep' AND id = 'node-absorb'"
-            ),
-            1
-        );
-
-        // The shared membership is skipped, the absorb-only one moves.
-        assert_eq!(
-            count(
-                &db,
-                "SELECT COUNT(*) FROM collection_items
-                  WHERE collection_id = 'col-shared' AND source_id = 'src-keep'"
-            ),
-            1
-        );
-        assert_eq!(
-            count(
-                &db,
-                "SELECT COUNT(*) FROM collection_items
-                  WHERE collection_id = 'col-absorb' AND source_id = 'src-keep'"
             ),
             1
         );

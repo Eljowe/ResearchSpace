@@ -242,7 +242,6 @@ mod tests {
                         None,
                         None,
                         None,
-                        None,
                     ))
                 })
                 .expect("the connection should be available")

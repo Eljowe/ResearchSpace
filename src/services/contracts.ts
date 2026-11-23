@@ -390,7 +390,6 @@ export const sourcesListPayloadSchema = z.object({
   sort: librarySortSchema.default('added'),
   order: librarySortOrderSchema.default('desc'),
   readingStatus: readingStatusSchema.optional(),
-  collectionId: z.string().trim().min(1).optional(),
   tag: z.string().trim().min(1).optional(),
   projectId: z.string().trim().min(1).optional(),
 });
@@ -404,6 +403,9 @@ export const sourceListRowSchema = z.object({
   authors: z.string(),
   year: z.number().int().nullable(),
   container: z.string().nullable(),
+  // Stored values for display (the board's summary and origin line), never for search.
+  abstract: z.string().nullable(),
+  url: z.string().nullable(),
   readingStatus: readingStatusSchema,
   citeKey: z.string().min(1),
   tags: z.array(z.string().min(1)),
@@ -1056,141 +1058,18 @@ export const sourceTagsResultSchema = z.object({ source: sourceTagsSchema });
 export type SourceTagsResult = z.infer<typeof sourceTagsResultSchema>;
 
 /**
- * Collection contracts; mirror `CollectionRow` in
- * `src-tauri/src/db/collections.rs` and the argument checks in
- * `src-tauri/src/commands/collections.rs`.
- *
- * `parentId` is null at the root. Names are unique per parent, compared
- * case-insensitively; `itemCount` counts live papers only.
- */
-
-/** Longest accepted collection name; mirrors `COLLECTION_NAME_MAX_LENGTH` in Rust. */
-export const COLLECTION_NAME_MAX_LENGTH = 120;
-
-const collectionNameSchema = z.string().trim().min(1).max(COLLECTION_NAME_MAX_LENGTH);
-
-export const collectionSchema = z.object({
-  id: z.string().min(1),
-  name: collectionNameSchema,
-  parentId: z.string().min(1).nullable(),
-  ord: z.number().int(),
-  itemCount: z.number().int().min(0),
-  createdAt: z.string().min(1),
-});
-
-export type CollectionRecord = z.infer<typeof collectionSchema>;
-
-/** `collections_list` response, in sibling order. */
-export const collectionsListResultSchema = z.object({
-  collections: z.array(collectionSchema),
-});
-
-export type CollectionsListResult = z.infer<typeof collectionsListResultSchema>;
-
-/**
- * `collections_list` payload. `projectId` scopes the tree: unfiled collections
- * (including the built-in All papers / Starred / Read later rows) appear under
- * every project, and a set project adds only the collections filed under it.
- */
-export const collectionsListPayloadSchema = z.object({
-  projectId: z.string().trim().min(1).optional(),
-});
-
-export type CollectionsListPayload = z.infer<typeof collectionsListPayloadSchema>;
-
-/** `collections_create` payload: a root when `parentId` is null. */
-export const collectionCreatePayloadSchema = z.object({
-  name: collectionNameSchema,
-  parentId: z.string().min(1).nullable(),
-  projectId: z.string().trim().min(1).optional(),
-});
-
-export type CollectionCreatePayload = z.infer<typeof collectionCreatePayloadSchema>;
-
-/** `collections_rename` payload. */
-export const collectionRenamePayloadSchema = z.object({
-  id: z.string().trim().min(1),
-  name: collectionNameSchema,
-});
-
-export type CollectionRenamePayload = z.infer<typeof collectionRenamePayloadSchema>;
-
-/** `collections_move` payload: the root when `parentId` is null. */
-export const collectionMovePayloadSchema = z.object({
-  id: z.string().trim().min(1),
-  parentId: z.string().min(1).nullable(),
-});
-
-export type CollectionMovePayload = z.infer<typeof collectionMovePayloadSchema>;
-
-/** `collections_delete` payload. */
-export const collectionDeletePayloadSchema = z.object({
-  id: z.string().trim().min(1),
-});
-
-export type CollectionDeletePayload = z.infer<typeof collectionDeletePayloadSchema>;
-
-/** `collections_create` / `collections_rename` / `collections_move` response. */
-export const collectionResultSchema = z.object({ collection: collectionSchema });
-
-export type CollectionResult = z.infer<typeof collectionResultSchema>;
-
-/**
- * `collections_delete` response. `removedItems` counts the deleted
- * collection's own memberships; child collections cascade with their own.
- */
-export const collectionDeleteResultSchema = z.object({
-  id: z.string().min(1),
-  removedItems: z.number().int().min(0),
-});
-
-export type CollectionDeleteResult = z.infer<typeof collectionDeleteResultSchema>;
-
-/** `collection_items_add` / `collection_items_remove` payload. */
-export const collectionItemPayloadSchema = z.object({
-  collectionId: z.string().trim().min(1),
-  sourceId: z.string().trim().min(1),
-});
-
-export type CollectionItemPayload = z.infer<typeof collectionItemPayloadSchema>;
-
-/** `collection_items_list` payload. */
-export const collectionItemsListPayloadSchema = z.object({
-  collectionId: z.string().trim().min(1),
-});
-
-export type CollectionItemsListPayload = z.infer<typeof collectionItemsListPayloadSchema>;
-
-/** `collection_items_add` / `collection_items_remove` response. */
-export const collectionMembershipSchema = z.object({
-  collectionId: z.string().min(1),
-  sourceId: z.string().min(1),
-  memberCount: z.number().int().min(0),
-});
-
-export type CollectionMembership = z.infer<typeof collectionMembershipSchema>;
-
-/** `collection_items_list` response: live source ids in stored order. */
-export const collectionMembersResultSchema = z.object({
-  collectionId: z.string().min(1),
-  sourceIds: z.array(z.string().min(1)),
-});
-
-export type CollectionMembersResult = z.infer<typeof collectionMembersResultSchema>;
-
-/**
  * Project contracts (TASKS M7-01); mirror `ProjectRow`, `ProjectMembership`,
  * `ProjectSourceRemoval` and the commands in
  * `src-tauri/src/{db,commands}/projects.rs`.
  *
- * A project scopes the library, notes, collections and board without copying a
- * paper: membership is a join row, so one paper may sit in several projects.
+ * A project scopes the library, notes and board without copying a paper:
+ * membership is a join row, so one paper may sit in several projects.
  * `archivedAt` is set while the project is archived; the row, its memberships
  * and its scoped notes stay, and only the default switcher list hides it.
  * Deleting a project is not offered in v1.
  *
- * A NULL `project_id` on a note, collection or board node means "visible in
- * every project"; the list payloads below carry the optional scope.
+ * A NULL `project_id` on a note or board node means "visible in every project";
+ * the list payloads below carry the optional scope.
  */
 
 /** Longest accepted project name; mirrors `PROJECT_NAME_MAX_LENGTH` in Rust. */
@@ -2022,14 +1901,6 @@ export const commandResultSchemas = {
   passage_ref_save: noteRefResultSchema,
   backlinks_for_source: backlinksForSourceResultSchema,
   source_tags_set: sourceTagsResultSchema,
-  collections_list: collectionsListResultSchema,
-  collections_create: collectionResultSchema,
-  collections_rename: collectionResultSchema,
-  collections_move: collectionResultSchema,
-  collections_delete: collectionDeleteResultSchema,
-  collection_items_add: collectionMembershipSchema,
-  collection_items_remove: collectionMembershipSchema,
-  collection_items_list: collectionMembersResultSchema,
   brief_save: briefResultSchema,
   brief_get: briefGetResultSchema,
   briefs_list: briefsListResultSchema,

@@ -9,7 +9,6 @@ pub mod annotations;
 pub mod backlinks;
 pub mod board;
 pub mod briefs;
-pub mod collections;
 pub mod connection;
 pub mod merge;
 pub mod migrate;
@@ -179,8 +178,6 @@ mod tests {
         "briefs",
         "notes",
         "note_refs",
-        "collections",
-        "collection_items",
         "board_nodes",
         "board_edges",
         "board_view",
@@ -258,13 +255,14 @@ mod tests {
             vec![
                 (1, "init".to_string()),
                 (2, "projects".to_string()),
-                (3, "board".to_string())
+                (3, "board".to_string()),
+                (4, "drop_collections".to_string())
             ]
         );
         assert_eq!(
             db.schema_version()
                 .expect("user_version should be readable"),
-            3
+            4
         );
     }
 
@@ -302,9 +300,9 @@ mod tests {
             })
             .expect("schema_migrations should be readable");
 
-        assert_eq!(count, 3);
+        assert_eq!(count, 4);
         assert_eq!(applied_at, applied_at_after);
-        assert_eq!(second.schema_version().expect("user_version"), 3);
+        assert_eq!(second.schema_version().expect("user_version"), 4);
     }
 
     #[test]
@@ -341,6 +339,73 @@ mod tests {
             matches!(rejected, Err(DbError::Sqlite(_))),
             "a dangling source_id must violate the foreign key"
         );
+    }
+
+    #[test]
+    fn drops_the_collections_tables_and_keeps_library_rows() {
+        let temp = TempDir::new("db-drop-collections");
+        let path = temp.join(DB_FILE_NAME);
+
+        {
+            let v3 = Db::open_with_migrations(&path, &MIGRATIONS[..3])
+                .expect("the version 3 database should open");
+            assert_eq!(v3.schema_version().expect("user_version"), 3);
+            v3.with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO sources (id, csl_json, cite_key, title)
+                     VALUES ('src-1', '{\"id\":\"src-1\"}', 'doe2024', 'A paper')",
+                    [],
+                )?;
+                connection.execute(
+                    "INSERT INTO briefs
+                         (id, source_id, content_hash, prompt_version, model, file_path)
+                     VALUES
+                         ('brief-1', 'src-1', 'hash', 'brief@1', 'mock', 'sources/src-1/brief.json')",
+                    [],
+                )?;
+                connection.execute(
+                    "INSERT INTO notes (id, title, body_md) VALUES ('note-1', 'Reading', 'Body')",
+                    [],
+                )?;
+                connection.execute(
+                    "INSERT INTO collections (id, name) VALUES ('col-1', 'Chapter')",
+                    [],
+                )?;
+                connection.execute(
+                    "INSERT INTO collection_items (collection_id, source_id)
+                     VALUES ('col-1', 'src-1')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .expect("the version 3 rows should insert");
+        }
+
+        let upgraded = Db::open(&path).expect("the database should upgrade to version 4");
+        assert_eq!(upgraded.schema_version().expect("user_version"), 4);
+
+        let (tables, sources, briefs, notes) = upgraded
+            .with_connection(|connection| {
+                let tables: i64 = connection.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master
+                      WHERE type = 'table' AND name IN ('collections', 'collection_items')",
+                    [],
+                    |row| row.get(0),
+                )?;
+                let sources: i64 =
+                    connection.query_row("SELECT COUNT(*) FROM sources", [], |row| row.get(0))?;
+                let briefs: i64 =
+                    connection.query_row("SELECT COUNT(*) FROM briefs", [], |row| row.get(0))?;
+                let notes: i64 =
+                    connection.query_row("SELECT COUNT(*) FROM notes", [], |row| row.get(0))?;
+                Ok((tables, sources, briefs, notes))
+            })
+            .expect("the upgraded database should be readable");
+
+        assert_eq!(tables, 0, "both collection tables are dropped");
+        assert_eq!(sources, 1, "the paper survives the migration");
+        assert_eq!(briefs, 1, "the brief survives the migration");
+        assert_eq!(notes, 1, "the note survives the migration");
     }
 
     #[test]

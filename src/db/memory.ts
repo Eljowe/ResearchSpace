@@ -26,6 +26,34 @@ function cloneSource(source: Source): Source {
   return { ...source, authors: [...source.authors], tags: [...source.tags] };
 }
 
+/**
+ * Display-only details for a few shared seed papers: a one-sentence abstract
+ * and an origin URL, so the browser build shows the board card's summary and
+ * origin line. The rest stay without, which keeps the empty case visible.
+ */
+const seedDisplayDetails: Readonly<Record<string, { abstract: string; url: string }>> = {
+  'src-001': {
+    abstract:
+      'Sparse routing reaches dense-model quality with far fewer floating point operations per token, and a small load-balancing loss keeps expert utilisation stable.',
+    url: 'https://example.org/tmlr/sparse-routing',
+  },
+  'src-002': {
+    abstract:
+      'The Transformer replaces recurrence with attention alone, improving translation quality while training in a fraction of the time.',
+    url: 'https://arxiv.org/abs/1706.03762',
+  },
+  'src-003': {
+    abstract:
+      'Retrieval-augmented generation pairs a parametric sequence model with a dense passage index, improving knowledge-intensive tasks without task-specific architectures.',
+    url: 'https://arxiv.org/abs/2005.11401',
+  },
+};
+
+function withSeedDisplayDetails(source: Source): Source {
+  const details = seedDisplayDetails[source.id];
+  return details === undefined ? source : { ...source, ...details };
+}
+
 function cloneNote(note: Note): Note {
   return { ...note, sourceIds: [...note.sourceIds], tags: [...note.tags] };
 }
@@ -136,7 +164,9 @@ function sameCacheKey(record: BriefRecord, key: BriefCacheKey): boolean {
  * fixtures so every route sees the same six sources and two notes.
  */
 export function createMemoryRepository(seed: MemorySeed = {}): Repository {
-  const sources: Source[] = (seed.sources ?? seedLibrary).map(cloneSource);
+  const sources: Source[] = (seed.sources ?? seedLibrary.map(withSeedDisplayDetails)).map(
+    cloneSource,
+  );
   const notes: Note[] = (seed.notes ?? seedNoteData).map(cloneNote);
   const annotations: Annotation[] = (seed.annotations ?? seedAnnotationData).map(cloneAnnotation);
   const briefs: BriefRecord[] = (seed.briefs ?? []).map(cloneBriefRecord);

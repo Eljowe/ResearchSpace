@@ -12,10 +12,10 @@
 //! columns and `ON DELETE CASCADE` on memberships so a future command can add
 //! it without moving data.
 //!
-//! Scoping columns on `notes`, `collections` and `board_nodes` are read by their
-//! own modules; NULL there means "visible in every project", which is also what
-//! a v1 database looks like after upgrading. Scoped reads treat the project id
-//! as a filter, not an authorisation gate, so rows of an archived project stay
+//! Scoping columns on `notes` and `board_nodes` are read by their own modules;
+//! NULL there means "visible in every project", which is also what a v1
+//! database looks like after upgrading. Scoped reads treat the project id as a
+//! filter, not an authorisation gate, so rows of an archived project stay
 //! readable and `includeArchived` is the only place archive state matters.
 
 use rusqlite::{named_params, Connection, OptionalExtension};
@@ -697,10 +697,6 @@ mod tests {
                 params![project.id],
             )?;
             connection.execute(
-                "INSERT INTO collections (id, name, project_id) VALUES ('col-1', 'c', ?1)",
-                params![project.id],
-            )?;
-            connection.execute(
                 "INSERT INTO board_nodes (id, kind, x, y, project_id)
                  VALUES ('node-1', 'text', 0, 0, ?1)",
                 params![project.id],
@@ -715,7 +711,7 @@ mod tests {
         })
         .expect("the project delete should succeed");
 
-        let (memberships, note_project, collection_project, node_project) = db
+        let (memberships, note_project, node_project) = db
             .with_connection(|connection| {
                 let memberships: i64 =
                     connection
@@ -725,23 +721,17 @@ mod tests {
                     [],
                     |row| row.get::<_, Option<String>>(0),
                 )?;
-                let collection_project = connection.query_row(
-                    "SELECT project_id FROM collections WHERE id = 'col-1'",
-                    [],
-                    |row| row.get::<_, Option<String>>(0),
-                )?;
                 let node_project = connection.query_row(
                     "SELECT project_id FROM board_nodes WHERE id = 'node-1'",
                     [],
                     |row| row.get::<_, Option<String>>(0),
                 )?;
-                Ok((memberships, note_project, collection_project, node_project))
+                Ok((memberships, note_project, node_project))
             })
             .expect("the rows should be readable");
 
         assert_eq!(memberships, 0, "memberships cascade");
         assert_eq!(note_project, None, "ON DELETE SET NULL keeps the note");
-        assert_eq!(collection_project, None);
         assert_eq!(node_project, None);
     }
 
@@ -817,7 +807,7 @@ mod tests {
         let temp = TempDir::new("projects-upgrade");
         let path = temp.join(DB_FILE_NAME);
 
-        // A v1 library: one paper, one note, one collection, one board node.
+        // A v1 library: one paper, one note, one board node.
         {
             let v1 = Db::open_with_migrations(&path, &[MIGRATIONS[0]])
                 .expect("the v1 database should open");
@@ -833,10 +823,6 @@ mod tests {
                     [],
                 )?;
                 connection.execute(
-                    "INSERT INTO collections (id, name) VALUES ('col-1', 'Chapter')",
-                    [],
-                )?;
-                connection.execute(
                     "INSERT INTO board_nodes (id, kind, x, y) VALUES ('node-1', 'text', 10, 20)",
                     [],
                 )?;
@@ -846,7 +832,7 @@ mod tests {
         }
 
         let upgraded = Db::open(&path).expect("the v1 database should upgrade");
-        assert_eq!(upgraded.schema_version().expect("user_version"), 3);
+        assert_eq!(upgraded.schema_version().expect("user_version"), 4);
 
         upgraded
             .with_connection(|connection| {
@@ -865,18 +851,14 @@ mod tests {
                     vec![
                         (1, "init".to_string()),
                         (2, "projects".to_string()),
-                        (3, "board".to_string())
+                        (3, "board".to_string()),
+                        (4, "drop_collections".to_string())
                     ]
                 );
 
-                let (note_project, collection_project, node_project) = (
+                let (note_project, node_project) = (
                     connection.query_row(
                         "SELECT project_id FROM notes WHERE id = 'note-1'",
-                        [],
-                        |row| row.get::<_, Option<String>>(0),
-                    )?,
-                    connection.query_row(
-                        "SELECT project_id FROM collections WHERE id = 'col-1'",
                         [],
                         |row| row.get::<_, Option<String>>(0),
                     )?,
@@ -887,7 +869,6 @@ mod tests {
                     )?,
                 );
                 assert_eq!(note_project, None, "a v1 note is visible in every project");
-                assert_eq!(collection_project, None);
                 assert_eq!(node_project, None);
                 assert_eq!(
                     connection.query_row("SELECT COUNT(*) FROM sources", [], |row| {

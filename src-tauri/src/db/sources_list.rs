@@ -2,8 +2,8 @@
 //!
 //! The list is served from the derived columns on `sources` (`docs/DATA-MODEL.md`
 //! section 2), so sorting and filtering stay in SQLite and never load the
-//! authoritative `csl_json` for every row. Tag and collection filters compose:
-//! tags are matched through `json_each`, collections through `collection_items`.
+//! authoritative `csl_json` for every row. Tag and project filters compose:
+//! tags are matched through `json_each`, projects through `project_sources`.
 //!
 //! Reading status ranks `unread < skimming < read`. Automatic reports only ever
 //! move forward and a lower request is ignored, which mirrors
@@ -118,6 +118,13 @@ pub struct SourceListRow {
     pub authors: String,
     pub year: Option<i64>,
     pub container: Option<String>,
+    /// The stored `sources.abstract`, for display only (the board card's
+    /// summary). Named `abstract_text` because `abstract` is a Rust keyword;
+    /// the wire key stays `abstract`.
+    #[serde(rename = "abstract")]
+    pub abstract_text: Option<String>,
+    /// The stored `sources.url`, for display only (the origin line).
+    pub url: Option<String>,
     pub reading_status: ReadingStatus,
     pub cite_key: String,
     pub tags: Vec<String>,
@@ -144,6 +151,8 @@ struct RawSourceListRow {
     authors: String,
     year: Option<i64>,
     container: Option<String>,
+    abstract_text: Option<String>,
+    url: Option<String>,
     reading_status: String,
     cite_key: String,
     tags_json: String,
@@ -158,27 +167,28 @@ fn raw_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawSourceListRow> {
         authors: row.get(2)?,
         year: row.get(3)?,
         container: row.get(4)?,
-        reading_status: row.get(5)?,
-        cite_key: row.get(6)?,
-        tags_json: row.get(7)?,
-        metadata_incomplete: row.get(8)?,
-        added_at: row.get(9)?,
+        abstract_text: row.get(5)?,
+        url: row.get(6)?,
+        reading_status: row.get(7)?,
+        cite_key: row.get(8)?,
+        tags_json: row.get(9)?,
+        metadata_incomplete: row.get(10)?,
+        added_at: row.get(11)?,
     })
 }
 
 /// Live sources, filtered and sorted for the library table.
 ///
-/// `reading_status`, `collection_id`, `tag`, and `project_id` are optional and
-/// compose; a blank `tag` never matches anything, matching the case-insensitive
-/// exact tag filter used by `db::tags`. `project_id` narrows the list to the
-/// project's members through `project_sources`; an id no project owns matches
-/// nothing, which the command treats as an empty list rather than an error.
+/// `reading_status`, `tag`, and `project_id` are optional and compose; a blank
+/// `tag` never matches anything, matching the case-insensitive exact tag filter
+/// used by `db::tags`. `project_id` narrows the list to the project's members
+/// through `project_sources`; an id no project owns matches nothing, which the
+/// command treats as an empty list rather than an error.
 pub fn list_sources(
     connection: &Connection,
     sort: SourceSort,
     order: SortOrder,
     reading_status: Option<ReadingStatus>,
-    collection_id: Option<&str>,
     tag: Option<&str>,
     project_id: Option<&str>,
 ) -> Result<Vec<SourceListRow>, DbError> {
@@ -192,17 +202,11 @@ pub fn list_sources(
     };
 
     let sql = format!(
-        "SELECT s.id, s.title, s.authors_text, s.year, s.container, s.reading_status,
-                s.cite_key, s.tags_json, s.metadata_incomplete, s.added_at
+        "SELECT s.id, s.title, s.authors_text, s.year, s.container, s.abstract, s.url,
+                s.reading_status, s.cite_key, s.tags_json, s.metadata_incomplete, s.added_at
            FROM sources s
           WHERE s.deleted_at IS NULL
             AND (:reading_status IS NULL OR s.reading_status = :reading_status)
-            AND (
-              :collection_id IS NULL OR EXISTS (
-                SELECT 1 FROM collection_items ci
-                 WHERE ci.collection_id = :collection_id AND ci.source_id = s.id
-              )
-            )
             AND (
               :tag IS NULL OR EXISTS (
                 SELECT 1 FROM json_each(s.tags_json)
@@ -223,7 +227,6 @@ pub fn list_sources(
         .query_map(
             named_params! {
                 ":reading_status": reading_status.map(ReadingStatus::as_str),
-                ":collection_id": collection_id,
                 ":tag": tag,
                 ":project_id": project_id,
             },
@@ -252,6 +255,8 @@ pub fn list_sources(
                 authors: raw.authors,
                 year: raw.year,
                 container: raw.container,
+                abstract_text: raw.abstract_text,
+                url: raw.url,
                 reading_status,
                 cite_key: raw.cite_key,
                 tags,
@@ -461,10 +466,9 @@ mod tests {
         sort: SourceSort,
         order: SortOrder,
         status: Option<ReadingStatus>,
-        collection: Option<&str>,
         tag: Option<&str>,
     ) -> Vec<SourceListRow> {
-        list_scoped(db, sort, order, status, collection, tag, None)
+        list_scoped(db, sort, order, status, tag, None)
     }
 
     fn list_scoped(
@@ -472,14 +476,11 @@ mod tests {
         sort: SourceSort,
         order: SortOrder,
         status: Option<ReadingStatus>,
-        collection: Option<&str>,
         tag: Option<&str>,
         project: Option<&str>,
     ) -> Vec<SourceListRow> {
-        db.with_connection(|connection| {
-            list_sources(connection, sort, order, status, collection, tag, project)
-        })
-        .expect("the list query should run")
+        db.with_connection(|connection| list_sources(connection, sort, order, status, tag, project))
+            .expect("the list query should run")
     }
 
     fn ids(rows: &[SourceListRow]) -> Vec<&str> {
@@ -516,7 +517,7 @@ mod tests {
         })
         .expect("the soft delete should succeed");
 
-        let rows = list(&db, SourceSort::Added, SortOrder::Desc, None, None, None);
+        let rows = list(&db, SourceSort::Added, SortOrder::Desc, None, None);
 
         assert_eq!(ids(&rows), vec!["src-1"]);
         let row = &rows[0];
@@ -528,6 +529,65 @@ mod tests {
         assert_eq!(row.tags, vec!["nlp", "Transformers"]);
         assert!(!row.metadata_incomplete);
         assert_eq!(row.added_at, "2026-01-01T00:00:00.000Z");
+    }
+
+    #[test]
+    fn list_rows_carry_the_stored_abstract_and_url_and_report_absent_ones_as_null() {
+        let (_temp, db) = open("sources-list-display");
+        insert_source(
+            &db,
+            "src-details",
+            "With details",
+            Some(2020),
+            "2026-01-01T00:00:00.000Z",
+            "unread",
+            &[],
+        );
+        insert_source(
+            &db,
+            "src-plain",
+            "Without details",
+            None,
+            "2026-01-02T00:00:00.000Z",
+            "unread",
+            &[],
+        );
+        db.with_connection(|connection| {
+            connection.execute(
+                "UPDATE sources SET abstract = ?1, url = ?2 WHERE id = ?3",
+                params![
+                    "A one-sentence summary of the paper.",
+                    "https://example.org/paper",
+                    "src-details"
+                ],
+            )?;
+            Ok(())
+        })
+        .expect("the display columns should update");
+
+        let rows = list(&db, SourceSort::Added, SortOrder::Asc, None, None);
+
+        assert_eq!(ids(&rows), vec!["src-details", "src-plain"]);
+        let details = &rows[0];
+        assert_eq!(
+            details.abstract_text.as_deref(),
+            Some("A one-sentence summary of the paper.")
+        );
+        assert_eq!(details.url.as_deref(), Some("https://example.org/paper"));
+
+        // The wire keys are `abstract` and `url`; the Rust field name must not
+        // leak as `abstractText`.
+        let serialised = serde_json::to_value(details).expect("the row should serialise");
+        assert_eq!(
+            serialised["abstract"],
+            "A one-sentence summary of the paper."
+        );
+        assert_eq!(serialised["url"], "https://example.org/paper");
+        assert!(serialised.get("abstractText").is_none());
+
+        let plain = &rows[1];
+        assert_eq!(plain.abstract_text, None);
+        assert_eq!(plain.url, None);
     }
 
     #[test]
@@ -561,21 +621,21 @@ mod tests {
             &[],
         );
 
-        let added = list(&db, SourceSort::Added, SortOrder::Desc, None, None, None);
+        let added = list(&db, SourceSort::Added, SortOrder::Desc, None, None);
         assert_eq!(ids(&added), vec!["src-new", "src-mid", "src-old"]);
 
-        let title = list(&db, SourceSort::Title, SortOrder::Asc, None, None, None);
+        let title = list(&db, SourceSort::Title, SortOrder::Asc, None, None);
         assert_eq!(ids(&title), vec!["src-new", "src-mid", "src-old"]);
 
-        let year_desc = list(&db, SourceSort::Year, SortOrder::Desc, None, None, None);
+        let year_desc = list(&db, SourceSort::Year, SortOrder::Desc, None, None);
         assert_eq!(ids(&year_desc), vec!["src-mid", "src-old", "src-new"]);
 
-        let year_asc = list(&db, SourceSort::Year, SortOrder::Asc, None, None, None);
+        let year_asc = list(&db, SourceSort::Year, SortOrder::Asc, None, None);
         assert_eq!(ids(&year_asc), vec!["src-old", "src-mid", "src-new"]);
     }
 
     #[test]
-    fn composes_status_tag_and_collection_filters() {
+    fn composes_status_and_tag_filters() {
         let (_temp, db) = open("sources-list-filters");
         insert_source(
             &db,
@@ -604,22 +664,6 @@ mod tests {
             "read",
             &["methods"],
         );
-        db.with_connection(|connection| {
-            connection.execute(
-                "INSERT INTO collections (id, name) VALUES ('col-1', 'Chapter')",
-                [],
-            )?;
-            connection.execute(
-                "INSERT INTO collection_items (collection_id, source_id) VALUES ('col-1', 'src-1')",
-                [],
-            )?;
-            connection.execute(
-                "INSERT INTO collection_items (collection_id, source_id) VALUES ('col-1', 'src-2')",
-                [],
-            )?;
-            Ok(())
-        })
-        .expect("the collection rows should insert");
 
         let by_status = list(
             &db,
@@ -627,18 +671,10 @@ mod tests {
             SortOrder::Asc,
             Some(ReadingStatus::Read),
             None,
-            None,
         );
         assert_eq!(ids(&by_status), vec!["src-2", "src-3"]);
 
-        let by_tag = list(
-            &db,
-            SourceSort::Added,
-            SortOrder::Asc,
-            None,
-            None,
-            Some("ml"),
-        );
+        let by_tag = list(&db, SourceSort::Added, SortOrder::Asc, None, Some("ml"));
         assert_eq!(ids(&by_tag), vec!["src-1", "src-2"]);
 
         let composed = list(
@@ -646,7 +682,6 @@ mod tests {
             SourceSort::Added,
             SortOrder::Asc,
             Some(ReadingStatus::Read),
-            Some("col-1"),
             Some("ml"),
         );
         assert_eq!(ids(&composed), vec!["src-2"]);
@@ -656,7 +691,6 @@ mod tests {
             SourceSort::Added,
             SortOrder::Asc,
             Some(ReadingStatus::Skimming),
-            Some("col-1"),
             Some("ml"),
         );
         assert!(none.is_empty());
@@ -727,7 +761,6 @@ mod tests {
             SortOrder::Asc,
             None,
             None,
-            None,
             Some("prj-1"),
         );
         assert_eq!(ids(&thesis), vec!["src-1", "src-2"]);
@@ -736,7 +769,6 @@ mod tests {
             &db,
             SourceSort::Added,
             SortOrder::Asc,
-            None,
             None,
             None,
             Some("prj-2"),
@@ -754,7 +786,6 @@ mod tests {
             SourceSort::Added,
             SortOrder::Asc,
             Some(ReadingStatus::Read),
-            None,
             Some("ml"),
             Some("prj-1"),
         );
@@ -762,21 +793,13 @@ mod tests {
 
         // Absent id is the pre-projects behaviour; an unknown id is empty.
         assert_eq!(
-            ids(&list(
-                &db,
-                SourceSort::Added,
-                SortOrder::Asc,
-                None,
-                None,
-                None
-            )),
+            ids(&list(&db, SourceSort::Added, SortOrder::Asc, None, None)),
             vec!["src-1", "src-2", "src-3"]
         );
         assert!(list_scoped(
             &db,
             SourceSort::Added,
             SortOrder::Asc,
-            None,
             None,
             None,
             Some("missing")
@@ -796,7 +819,6 @@ mod tests {
             &db,
             SourceSort::Added,
             SortOrder::Asc,
-            None,
             None,
             None,
             Some("prj-1"),

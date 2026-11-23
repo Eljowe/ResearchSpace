@@ -565,7 +565,6 @@ trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n";
                     SortOrder::Desc,
                     None,
                     None,
-                    None,
                     Some(&project.id),
                 ))
             })

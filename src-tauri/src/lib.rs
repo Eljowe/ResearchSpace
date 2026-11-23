@@ -1,8 +1,9 @@
 //! Tauri entry point for researchSpace.
 //!
 //! The shell owns the window, filesystem, SQLite, and keychain. Business logic
-//! lives in the modules under `commands`, `db`, `store`, `jobs`, and `ingest`;
-//! commands are thin adapters that validate input and map errors.
+//! lives in the modules under `commands`, `db`, `store`, and `ingest`; the
+//! `jobs` queue is planned and has no module yet. Commands are thin adapters
+//! that validate input and map errors.
 
 pub mod backup;
 pub mod commands;
@@ -70,14 +71,6 @@ pub fn run() {
             commands::briefs::brief_save,
             commands::briefs::brief_usage_month,
             commands::briefs::briefs_list,
-            commands::collections::collection_items_add,
-            commands::collections::collection_items_list,
-            commands::collections::collection_items_remove,
-            commands::collections::collections_create,
-            commands::collections::collections_delete,
-            commands::collections::collections_list,
-            commands::collections::collections_move,
-            commands::collections::collections_rename,
             commands::diagnostics::pdf_density_check,
             commands::duplicates::source_duplicates_scan,
             commands::export::export_save,

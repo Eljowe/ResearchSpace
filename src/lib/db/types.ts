@@ -24,6 +24,16 @@ export interface Source {
    * Optional so existing seed rows and imports stay valid before metadata.
    */
   doi?: string | null;
+  /**
+   * Stored `sources.abstract` when one is known; the board card's summary.
+   * Optional so existing seed rows and imports stay valid before metadata.
+   */
+  abstract?: string | null;
+  /**
+   * Stored `sources.url` when one is known; the board card's origin line.
+   * Optional for the same reason as `abstract`.
+   */
+  url?: string | null;
 }
 
 export interface Note {

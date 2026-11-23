@@ -91,8 +91,8 @@ fn invalid_field(field: &str, message: &str) -> CommandError {
     CommandError::validation(message).with_details(json!({ "field": field }))
 }
 
-/// Lists live sources for the library table with optional status, collection,
-/// tag, and project filters. Sorting and filtering happen in SQLite; the derived
+/// Lists live sources for the library table with optional status, tag, and
+/// project filters. Sorting and filtering happen in SQLite; the derived
 /// columns are read without loading `csl_json` for every row. An unknown
 /// `project_id` yields an empty list, not an error.
 #[tauri::command]
@@ -101,7 +101,6 @@ pub fn sources_list(
     sort: Option<String>,
     order: Option<String>,
     reading_status: Option<String>,
-    collection_id: Option<String>,
     tag: Option<String>,
     project_id: Option<String>,
 ) -> Result<SourcesListResult, CommandError> {
@@ -127,10 +126,6 @@ pub fn sources_list(
         })?),
     };
 
-    let collection_id = collection_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
     let tag = tag
         .as_deref()
         .map(str::trim)
@@ -142,15 +137,7 @@ pub fn sources_list(
 
     let rows = db
         .with_connection(|connection| {
-            sources_list::list_sources(
-                connection,
-                sort,
-                order,
-                status,
-                collection_id,
-                tag,
-                project_id,
-            )
+            sources_list::list_sources(connection, sort, order, status, tag, project_id)
         })
         .map_err(database_error)?;
 
@@ -631,7 +618,6 @@ trailer\n<< /Root 1 0 R >>\n%%EOF\n";
                     connection,
                     SourceSort::Added,
                     SortOrder::Asc,
-                    None,
                     None,
                     None,
                     project,
