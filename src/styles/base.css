@@ -326,6 +326,22 @@ a {
   background: var(--accent);
 }
 
+/* The pill is a menu trigger; keep its old static look and add only feedback. */
+button.topbar__status {
+  background: transparent;
+}
+
+button.topbar__status:hover {
+  border-color: var(--fg);
+  color: var(--fg);
+}
+
+.topbar__status__caret {
+  color: var(--muted-2);
+  font-size: 11px;
+  line-height: 1;
+}
+
 .icon-btn {
   display: grid;
   place-items: center;
@@ -412,7 +428,6 @@ a {
 }
 
 .btn {
-  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -434,45 +449,9 @@ a {
     color var(--dur-micro) var(--ease-out);
 }
 
-/* Crop marks sit off the corners and open a little on hover. */
-.btn::before {
-  content: '';
-  position: absolute;
-  inset: -5px;
-  background:
-    linear-gradient(var(--color-mark), var(--color-mark)) 0 0 / 6px 1px no-repeat,
-    linear-gradient(var(--color-mark), var(--color-mark)) 0 0 / 1px 6px no-repeat,
-    linear-gradient(var(--color-mark), var(--color-mark)) 100% 0 / 6px 1px no-repeat,
-    linear-gradient(var(--color-mark), var(--color-mark)) 100% 0 / 1px 6px no-repeat,
-    linear-gradient(var(--color-mark), var(--color-mark)) 0 100% / 6px 1px no-repeat,
-    linear-gradient(var(--color-mark), var(--color-mark)) 0 100% / 1px 6px no-repeat,
-    linear-gradient(var(--color-mark), var(--color-mark)) 100% 100% / 6px 1px no-repeat,
-    linear-gradient(var(--color-mark), var(--color-mark)) 100% 100% / 1px 6px no-repeat;
-  opacity: 0.7;
-  pointer-events: none;
-  transform: scale(1);
-  transition:
-    opacity var(--dur-micro) var(--ease-out),
-    transform var(--dur-micro) var(--ease-out);
-}
-
-/* The second hairline, inset 2px. */
-.btn::after {
-  content: '';
-  position: absolute;
-  inset: 2px;
-  border: 1px solid var(--color-mark);
-  border-radius: 1px;
-  pointer-events: none;
-}
-
 .btn:hover:not(:disabled) {
   border-color: var(--fg);
   background: var(--panel-2);
-}
-
-.btn:hover::before {
-  transform: scale(1.02);
 }
 
 .btn:active:not(:disabled) {
@@ -497,11 +476,6 @@ a {
   color: var(--muted);
 }
 
-.btn--ghost::before,
-.btn--ghost::after {
-  display: none;
-}
-
 .btn--ghost:hover:not(:disabled) {
   border-color: transparent;
   background: var(--panel-2);
@@ -519,11 +493,6 @@ a {
   background: var(--panel-2);
   color: var(--muted-2);
   cursor: not-allowed;
-}
-
-.btn:disabled::before,
-.btn:disabled::after {
-  display: none;
 }
 
 .input {
@@ -812,6 +781,29 @@ a {
 
 .doi-form .input {
   width: 210px;
+  min-width: 150px;
+  flex: 0 1 auto;
+}
+
+/* The identifier form's project target: the short label stays on one line and
+   the select keeps a readable width, so the DOI input is what gives way when
+   the toolbar runs out of room. */
+.doi-target {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.doi-target__label {
+  margin: 0;
+}
+
+.doi-target__select {
+  flex: 0 1 auto;
+  min-width: 130px;
+  max-width: 190px;
 }
 
 .table-wrap {
@@ -911,6 +903,277 @@ a {
   box-shadow: inset 2px 0 0 var(--accent);
   color: var(--fg);
   font-size: 13px;
+}
+
+/* ------------------------------------------------------------- projects */
+
+/*
+ * The rail's project list: one quiet row per project, with the select button
+ * filling the row and the rename/archive icons as siblings at its right edge.
+ * Icons stay visible at rest (muted) rather than appearing on hover, so the
+ * actions are discoverable and Tab reaches them after the row.
+ *
+ * Rows carry the same 8px inner inset on both sides, so the icons keep the
+ * sidebar card's right edge at arm's length instead of sitting flush on it.
+ */
+.project-section {
+  display: grid;
+  gap: 8px;
+}
+
+.project-list {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.project-list__heading {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.project-list__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 32px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+}
+
+.project-list__row:hover {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+
+.project-list__row--active {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--fg);
+}
+
+.project-list__row--open {
+  display: block;
+  padding: 4px 8px;
+  background: var(--panel-2);
+}
+
+.project-list__select {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.project-list__select:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}
+
+.project-list__name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-list__count {
+  margin-left: auto;
+  color: var(--muted-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.project-list__actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 1px;
+  padding-right: 8px;
+}
+
+.project-list__icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted-2);
+}
+
+.project-list__icon:hover {
+  border-color: var(--line-strong);
+  background: var(--panel);
+  color: var(--fg);
+}
+
+.project-list__icon:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+/* The rename editor stacks: the input owns the full row width, the actions
+ * sit under it flush right, so a long name is readable while editing. */
+.project-list__edit {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.project-list__edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.project-list__input {
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--accent-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+
+.project-list__input:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+.project-list__mini {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.project-list__mini:hover {
+  border-color: var(--fg);
+  color: var(--fg);
+}
+
+.project-list__mini:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+.project-list__confirm {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.project-list__confirm p {
+  margin: 0;
+}
+
+.project-list__confirm-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.project-list__error {
+  margin: 4px 0 0;
+  color: var(--danger);
+  font-size: 12.5px;
+}
+
+.project-list__empty {
+  margin: 4px 8px;
+  color: var(--muted-2);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.project-list__new {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.project-list__new:hover {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+
+.project-list__new:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}
+
+.project-list__new-form {
+  padding: 8px;
+}
+
+.project-list__archived {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.project-list__archived > summary {
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.project-list__archived > summary:hover {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+
+.project-list__archived > summary:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+.project-list__archived-list {
+  display: grid;
+  gap: 1px;
+  margin-top: 2px;
+}
+
+.project-list__archived-name {
+  flex: 1 1 auto;
+  padding: 0 8px;
+  color: var(--muted-2);
+  font-weight: 400;
 }
 
 /* -------------------------------------------------------------- reader */
@@ -2074,7 +2337,7 @@ a {
 }
 
 .settings__card + .settings__card {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 .settings__card-title {
@@ -2087,7 +2350,7 @@ a {
 }
 
 .settings__card-sub {
-  margin-top: 2px;
+  margin-top: 8px;
   color: var(--muted);
   font-size: 13px;
 }
@@ -2096,7 +2359,7 @@ a {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 8px;
 }
 
 .provider-option {
@@ -2155,7 +2418,7 @@ a {
 .key-row {
   display: flex;
   gap: 8px;
-  margin-top: 10px;
+  margin-top: 8px;
 }
 
 .key-row .input {
@@ -2164,13 +2427,13 @@ a {
 }
 
 .key-meta {
-  margin-top: 7px;
+  margin-top: 8px;
   color: var(--muted-2);
   font-size: 12px;
 }
 
 .privacy {
-  margin-top: 12px;
+  margin-top: 16px;
   padding: 11px 13px;
   border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
   border-left: 2px solid var(--warning);
@@ -2568,6 +2831,17 @@ a {
 
 .pdf-toolbar__open {
   position: relative;
+  cursor: pointer;
+}
+
+/*
+ * The file input stays out of layout, so its own focus ring is invisible. The
+ * ring is painted around this label instead: the label is what the user sees,
+ * and it is the single focus stop (`:focus-within` is true only through it).
+ */
+.pdf-toolbar__open:focus-within {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
 }
 
 .pdf-toolbar__file {
@@ -3427,7 +3701,6 @@ a {
  * Panel names are headings in the Studio redesign, so they take the display
  * face: 14px, medium, sentence case, no tracking.
  */
-.collections__title,
 .reader-notes__title {
   margin: 0;
   color: var(--fg);

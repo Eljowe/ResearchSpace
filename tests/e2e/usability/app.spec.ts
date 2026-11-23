@@ -288,7 +288,7 @@ test('reader routed paper without a stored PDF is honest', async ({ page }) => {
   await page.goto('/#/reader/src-002');
 
   await expect(page.locator('.reader__title')).toHaveText(SECOND_TITLE, { timeout: 20_000 });
-  await expect(page.locator('.reader-doc .reader-pane-state__code')).toHaveText('E_NOT_FOUND', {
+  await expect(page.locator('.reader-doc .reader-error__code')).toHaveText('E_NOT_FOUND', {
     timeout: 20_000,
   });
   await expect(page.locator('.reader-doc').getByText(MISSING_PDF_MESSAGE)).toBeVisible();
@@ -532,17 +532,14 @@ test('projects: create, rename, archive, restore', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Project: Usability project' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Project: Usability project' }).click();
-  await page
-    .getByRole('listbox', { name: 'Projects' })
-    .getByRole('button', { name: 'Rename', exact: true })
-    .click();
+  const menu = page.getByRole('dialog', { name: 'Project menu' });
+  await menu.getByRole('button', { name: 'Rename', exact: true }).click();
   const renameForm = page.getByRole('form', { name: 'Rename Usability project' });
   await renameForm.getByRole('textbox', { name: 'Rename project' }).fill('Usability renamed');
   await renameForm.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Project: Usability renamed' })).toBeVisible();
 
   // Rename leaves the switcher open; archive from the same menu.
-  const menu = page.getByRole('listbox', { name: 'Projects' });
   await menu.getByRole('button', { name: 'Archive', exact: true }).click();
   const archiveGroup = menu.getByRole('group', { name: 'Archive Usability renamed' });
   await expect(archiveGroup).toBeVisible();
@@ -551,22 +548,15 @@ test('projects: create, rename, archive, restore', async ({ page }) => {
   await menu.press('Escape');
 
   const rail = page.getByRole('region', { name: 'Project' });
-  const archived = rail.getByRole('group', { name: 'Archived projects' });
+  const archived = rail.locator('details.project-list__archived');
   await expect(archived).toBeVisible();
+  await archived.locator('summary').click();
   await expect(archived.getByRole('button', { name: 'Restore Usability renamed' })).toBeVisible();
-  await expect(
-    rail
-      .getByRole('combobox', { name: 'Project' })
-      .locator('option', { hasText: 'Usability renamed' }),
-  ).toHaveCount(0);
+  await expect(rail.getByRole('button', { name: 'Usability renamed', exact: true })).toHaveCount(0);
 
   await archived.getByRole('button', { name: 'Restore Usability renamed' }).click();
-  await expect(rail.getByRole('group', { name: 'Archived projects' })).toHaveCount(0);
-  await expect(
-    rail
-      .getByRole('combobox', { name: 'Project' })
-      .locator('option', { hasText: 'Usability renamed' }),
-  ).toHaveCount(1);
+  await expect(rail.locator('details.project-list__archived')).toHaveCount(0);
+  await expect(rail.getByRole('button', { name: 'Usability renamed', exact: true })).toHaveCount(1);
 
   await capture(page, 'projects.png');
   reports.push(await collectOddities(page, 'projects'));

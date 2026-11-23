@@ -13,17 +13,14 @@ import {
 } from '../components/Icons';
 import { AppRoutes } from './router';
 import { waitForFirstContent } from './firstPaint';
+import { documentTitleFor, useDocumentTitle } from './documentTitle';
 import SplashPage from '../features/splash/SplashPage';
 import { ProjectChip } from '../features/projects/ProjectSwitcher';
+import { ModelSwitcher } from '../features/settings/ModelSwitcher';
 import { announceAppReady } from '../services/appReady';
 import { FOCUS_SEARCH_EVENT } from './searchFocus';
 import { getLlmSettings, subscribeLlmSettings } from '../services/settings';
 import type { LlmSettings } from '../services/contracts';
-import {
-  effectiveModelLabel,
-  providerLabelForId,
-  topbarStatusLabel,
-} from '../features/reader/briefAckModel';
 
 type Theme = 'dark' | 'light';
 
@@ -138,26 +135,15 @@ function Shell() {
     };
   }, []);
 
-  useEffect(() => {
-    const section = NAV.find((item) =>
-      item.to === '/' ? location.pathname === '/' : location.pathname.startsWith(item.to),
-    );
-    document.title = section === undefined ? 'researchSpace' : `${section.label} — researchSpace`;
-  }, [location.pathname]);
+  // The title follows the surface; a route with no name keeps the base title.
+  // The reader and notes pass their open document's name here in a later pass.
+  useDocumentTitle(documentTitleFor({ pathname: location.pathname, search: location.search }));
 
   const submitSearch = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const trimmed = query.trim();
     navigate(trimmed.length > 0 ? `/search?q=${encodeURIComponent(trimmed)}` : '/search');
   };
-
-  const providerId = llmSettings?.provider ?? 'mock';
-  const model = llmSettings?.model ?? '';
-  const status = topbarStatusLabel(providerId, model);
-  const statusTitle = `${providerLabelForId(providerId)} — ${effectiveModelLabel(
-    providerId,
-    model,
-  )}`;
 
   return (
     <div className="app">
@@ -225,10 +211,7 @@ function Shell() {
 
           <div className="topbar__right">
             <ProjectChip />
-            <span className="topbar__status" title={statusTitle}>
-              <span className="dot" aria-hidden="true" />
-              {status.text}
-            </span>
+            <ModelSwitcher settings={llmSettings} />
           </div>
         </header>
 

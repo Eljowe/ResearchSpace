@@ -66,6 +66,25 @@ export function NotesIcon({ size, className }: IconProps) {
   );
 }
 
+export function PencilIcon({ size, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z" />
+      <path d="m15 5 4 4" />
+    </Base>
+  );
+}
+
+export function ArchiveIcon({ size, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <rect x="3" y="4" width="18" height="4" rx="1" />
+      <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8" />
+      <path d="M10 12h4" />
+    </Base>
+  );
+}
+
 export function SearchIcon({ size, className }: IconProps) {
   return (
     <Base size={size} className={className}>
