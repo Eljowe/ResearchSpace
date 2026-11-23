@@ -96,7 +96,7 @@ export async function runExport(
   sink: ExportFileSink = createBrowserFileStore(),
   now: Date = new Date(),
 ): Promise<ExportRunResult> {
-  const built = buildExport(request.scope, request.sources, request.notes, request.format);
+  const built = await buildExport(request.scope, request.sources, request.notes, request.format);
   if (built.count === 0) {
     throw new ExportError(EMPTY_SCOPE_MESSAGE);
   }
@@ -234,7 +234,12 @@ export async function runNativeExport(
   request: NativeExportRequest,
   save: (path: string, contents: string) => Promise<ExportSaveResult> = saveExportFile,
 ): Promise<ExportRunResult> {
-  const built = buildExportFromCsl(request.scope, request.rows, request.notes, request.format);
+  const built = await buildExportFromCsl(
+    request.scope,
+    request.rows,
+    request.notes,
+    request.format,
+  );
   if (built.count === 0) {
     throw new ExportError(EMPTY_SCOPE_MESSAGE);
   }
@@ -287,7 +292,7 @@ export async function runNoteExport(
   request: NoteExportRequest,
   sink: ExportFileSink = createBrowserFileStore(),
 ): Promise<NoteExportRunResult> {
-  const built = exportNote(request.note, request.sources);
+  const built = await exportNote(request.note, request.sources);
   const slug = noteSlug(request.note.title);
   const markdownName = `note-${slug}.md`;
   const bibtexName = `note-${slug}.bib`;

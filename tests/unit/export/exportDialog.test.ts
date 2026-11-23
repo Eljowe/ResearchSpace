@@ -94,9 +94,9 @@ describe('scope counts', () => {
       expected: 3,
     },
     { label: 'unknown note id', scope: { kind: 'cited', noteIds: ['missing'] }, expected: 0 },
-  ])('counts $label', ({ scope, expected }) => {
+  ])('counts $label', async ({ scope, expected }) => {
     expect(countFor(scope, sources, notes)).toBe(expected);
-    expect(buildExport(scope, sources, notes, 'apa').count).toBe(expected);
+    expect((await buildExport(scope, sources, notes, 'apa')).count).toBe(expected);
     expect(resolveItems(scope, sources, notes)).toHaveLength(expected);
   });
 
@@ -115,19 +115,26 @@ describe('scope counts', () => {
     ]);
   });
 
-  it('reports cited keys that match no source as skipped', () => {
+  it('reports cited keys that match no source as skipped', async () => {
     const withMiss = [note('n3', 'Known [@okafor2024sparse], unknown [@ghost2099x].')];
 
-    const built = buildExport({ kind: 'cited', noteIds: ['n3'] }, sources, withMiss, 'bibtex');
+    const built = await buildExport(
+      { kind: 'cited', noteIds: ['n3'] },
+      sources,
+      withMiss,
+      'bibtex',
+    );
 
     expect(built.count).toBe(1);
     expect(built.skipped).toBe(1);
     expect(built.text).toContain('{okafor2024sparse,');
   });
 
-  it('never drops an item for the library or selection scope', () => {
-    expect(buildExport(library, sources, notes, 'bibtex').skipped).toBe(0);
-    expect(buildExport({ kind: 'selection', ids: ['s1'] }, sources, notes, 'ris').skipped).toBe(0);
+  it('never drops an item for the library or selection scope', async () => {
+    expect((await buildExport(library, sources, notes, 'bibtex')).skipped).toBe(0);
+    expect(
+      (await buildExport({ kind: 'selection', ids: ['s1'] }, sources, notes, 'ris')).skipped,
+    ).toBe(0);
   });
 });
 
@@ -151,9 +158,9 @@ describe('scope resolution', () => {
     });
   });
 
-  it('keeps duplicate derived keys instead of deduping them (M5-02 owns policy)', () => {
+  it('keeps duplicate derived keys instead of deduping them (M5-02 owns policy)', async () => {
     const twin = source('s5', 'Mira Okafor', 'Sparse Routing in Transformer Language Models', 2024);
-    const built = buildExport(library, [...sources, twin], notes, 'bibtex');
+    const built = await buildExport(library, [...sources, twin], notes, 'bibtex');
 
     expect(built.count).toBe(5);
     expect(built.text.match(/\{okafor2024sparse,/g)).toHaveLength(2);
@@ -219,30 +226,30 @@ describe('format routing', () => {
     'vancouver',
   ];
 
-  it.each(styleFormats)('renders %s through the bibliography renderer', (format) => {
-    const built = buildExport(library, sources, notes, format);
+  it.each(styleFormats)('renders %s through the bibliography renderer', async (format) => {
+    const built = await buildExport(library, sources, notes, format);
 
     expect(built.text.length).toBeGreaterThan(0);
     expect(built.text).not.toContain('@article{');
     expect(built.text).toContain('Okafor');
   });
 
-  it('renders BibTeX with the stored keys', () => {
-    const built = buildExport(library, sources, notes, 'bibtex');
+  it('renders BibTeX with the stored keys', async () => {
+    const built = await buildExport(library, sources, notes, 'bibtex');
 
     expect(built.text).toContain('@article{okafor2024sparse,');
     expect(built.text).toContain('@article{vaswani2017attention,');
   });
 
-  it('renders RIS with typed records and terminators', () => {
-    const built = buildExport(library, sources, notes, 'ris');
+  it('renders RIS with typed records and terminators', async () => {
+    const built = await buildExport(library, sources, notes, 'ris');
 
     expect(built.text).toContain('TY  - JOUR');
     expect(built.text.match(/ER  - /g)).toHaveLength(4);
   });
 
-  it('returns an empty document for an empty scope', () => {
-    const built = buildExport({ kind: 'selection', ids: [] }, sources, notes, 'bibtex');
+  it('returns an empty document for an empty scope', async () => {
+    const built = await buildExport({ kind: 'selection', ids: [] }, sources, notes, 'bibtex');
 
     expect(built).toEqual({ text: '', count: 0, skipped: 0 });
   });
@@ -325,12 +332,12 @@ describe('desktop export from stored CSL', () => {
   /** What the screen filter leaves visible: s2 and s3 are filtered out. */
   const filteredSources = sources.filter((source) => source.id === 's1' || source.id === 's4');
 
-  it('exports every live source for the library scope, not the filtered rows', () => {
+  it('exports every live source for the library scope, not the filtered rows', async () => {
     expect(resolveItems({ kind: 'library' }, filteredSources, notes)).toHaveLength(2);
     expect(countFor({ kind: 'library' }, filteredSources, notes)).toBe(2);
 
     expect(countForCsl({ kind: 'library' }, rows, notes)).toBe(4);
-    expect(buildExportFromCsl({ kind: 'library' }, rows, notes, 'apa').count).toBe(4);
+    expect((await buildExportFromCsl({ kind: 'library' }, rows, notes, 'apa')).count).toBe(4);
     expect(resolveCslItems({ kind: 'library' }, rows, notes).map((item) => item.id)).toEqual([
       's1',
       's2',
@@ -355,7 +362,7 @@ describe('desktop export from stored CSL', () => {
     expect(countForCsl(selection, rows, notes)).toBe(2);
   });
 
-  it('keeps the count and the built document equal for every scope', () => {
+  it('keeps the count and the built document equal for every scope', async () => {
     const scopes: ExportScope[] = [
       { kind: 'library' },
       { kind: 'selection', ids: ['s2', 's3'] },
@@ -363,7 +370,7 @@ describe('desktop export from stored CSL', () => {
     ];
 
     for (const scope of scopes) {
-      expect(buildExportFromCsl(scope, rows, notes, 'bibtex').count).toBe(
+      expect((await buildExportFromCsl(scope, rows, notes, 'bibtex')).count).toBe(
         countForCsl(scope, rows, notes),
       );
     }
@@ -390,8 +397,13 @@ describe('desktop export from stored CSL', () => {
     expect(raw.abstract).toBe('A stored abstract that the list row never carries.');
   });
 
-  it('renders DOI, pages, volume and publisher into BibTeX', () => {
-    const built = buildExportFromCsl({ kind: 'selection', ids: ['s1'] }, rows, notes, 'bibtex');
+  it('renders DOI, pages, volume and publisher into BibTeX', async () => {
+    const built = await buildExportFromCsl(
+      { kind: 'selection', ids: ['s1'] },
+      rows,
+      notes,
+      'bibtex',
+    );
 
     expect(built.text).toContain('@article{okafor2024sparse,');
     expect(built.text).toContain('volume = {7},');
@@ -402,7 +414,7 @@ describe('desktop export from stored CSL', () => {
     expect(built.text).toContain('url = {https://example.test/sparse-routing},');
   });
 
-  it('exports a null-record row under its stored key instead of dropping it', () => {
+  it('exports a null-record row under its stored key instead of dropping it', async () => {
     const empty = [cslRow('s9', 'anon2099untitled', {})];
     const item = cslRowToExportItem(empty[0]!);
 
@@ -411,7 +423,7 @@ describe('desktop export from stored CSL', () => {
       'citation-key': 'anon2099untitled',
       type: 'other',
     });
-    expect(buildExportFromCsl({ kind: 'library' }, empty, notes, 'bibtex').count).toBe(1);
+    expect((await buildExportFromCsl({ kind: 'library' }, empty, notes, 'bibtex')).count).toBe(1);
   });
 });
 
@@ -437,7 +449,7 @@ describe('runExport', () => {
     const result = await runExport({ scope: library, sources, notes, format: 'bibtex' }, sink, now);
 
     expect(sink.writes).toHaveLength(1);
-    expect(sink.writes[0]?.text).toBe(buildExport(library, sources, notes, 'bibtex').text);
+    expect(sink.writes[0]?.text).toBe((await buildExport(library, sources, notes, 'bibtex')).text);
     expect(result).toEqual({
       fileName: 'library-2026-11-21.bib',
       format: 'bibtex',

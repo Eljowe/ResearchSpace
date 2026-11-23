@@ -1,11 +1,17 @@
 /**
  * Export scope and format model (TASKS M5-05).
  *
- * Pure and synchronous: it takes the repository seam's `Source[]` and `Note[]`,
+ * Pure and deterministic. It takes the repository seam's `Source[]` and `Note[]`,
  * resolves the scope to CSL items, and routes the items to the committed
  * renderers (`docs/EXPORT.md` sections 1, 6 and 8). The dialog and
  * `services/export.ts` own no rules of their own; every count here is what the
  * dialog shows and what the file contains.
+ *
+ * The bibliography formats need `@citation-js`, which is heavy and irrelevant to
+ * the routes that merely show the export button, so `buildExport` and
+ * `buildExportFromCsl` await the renderer loaded on first use
+ * (`lib/export/bibliographyLoader.ts`). Everything else here stays synchronous;
+ * the counts in particular never touch the renderer.
  *
  * The browser seam has no `sources.csl_json`, so a `Source` row is mapped to a
  * CSL item with the same display-name parsing the library form uses. The
@@ -17,7 +23,8 @@ import { citeKey } from '../../lib/csl/citeKey';
 import { cslItemSchema } from '../../lib/csl/schema';
 import type { CslItem, CslName, CslType } from '../../lib/csl/types';
 import type { Note, Source } from '../../lib/db/types';
-import { renderBibliography, type StyleId } from '../../lib/export/bibliography';
+import type { StyleId } from '../../lib/export/bibliography';
+import { loadBibliographyRenderer } from '../../lib/export/bibliographyLoader';
 import { renderBibTeX, type ExportItem } from '../../lib/export/bibtex';
 import { renderRIS } from '../../lib/export/ris';
 import type { CslSourceRow, SourceListRow } from '../../services/contracts';
@@ -255,9 +262,12 @@ export function countForCsl(
   return resolveCslItems(scope, rows, notes).length;
 }
 
-function renderItems(items: readonly ExportItem[], format: ExportFormat): string {
+async function renderItems(items: readonly ExportItem[], format: ExportFormat): Promise<string> {
   const style = BIBLIOGRAPHY_STYLES[format];
-  if (style !== undefined) return renderBibliography([...items], style);
+  if (style !== undefined) {
+    const renderBibliography = await loadBibliographyRenderer();
+    return renderBibliography([...items], style);
+  }
   if (format === 'bibtex') return renderBibTeX(items);
   return renderRIS(items);
 }
@@ -267,12 +277,12 @@ function citedKeysFor(scope: ExportScope, notes: readonly Note[]): Set<string> |
   return scope.kind === 'cited' ? citedKeysIn(scope.noteIds, notes) : null;
 }
 
-function buildFromItems(
+async function buildFromItems(
   items: readonly ExportItem[],
   format: ExportFormat,
   citedKeys: Set<string> | null,
-): BuiltExport {
-  const text = renderItems(items, format);
+): Promise<BuiltExport> {
+  const text = await renderItems(items, format);
   const skipped =
     citedKeys === null
       ? 0
@@ -285,22 +295,25 @@ function buildFromItems(
  * Build the complete export document for a scope and format. Nothing is
  * written here: the caller hands `text` to the file sink only after this
  * returns, so a failed or cancelled export leaves no partial file.
+ *
+ * Resolving to a promise only covers loading the bibliography renderer; the
+ * BibTeX and RIS formats finish without touching it.
  */
-export function buildExport(
+export async function buildExport(
   scope: ExportScope,
   sources: readonly Source[],
   notes: readonly Note[],
   format: ExportFormat,
-): BuiltExport {
+): Promise<BuiltExport> {
   return buildFromItems(resolveItems(scope, sources, notes), format, citedKeysFor(scope, notes));
 }
 
 /** The same build over full stored CSL rows from `sources_csl_list`. */
-export function buildExportFromCsl(
+export async function buildExportFromCsl(
   scope: ExportScope,
   rows: readonly CslSourceRow[],
   notes: readonly Note[],
   format: ExportFormat,
-): BuiltExport {
+): Promise<BuiltExport> {
   return buildFromItems(resolveCslItems(scope, rows, notes), format, citedKeysFor(scope, notes));
 }

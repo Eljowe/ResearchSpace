@@ -1,10 +1,12 @@
 /**
  * Note export: Markdown plus a cited-only BibTeX (TASKS M3-07).
  *
- * Pure, synchronous and deterministic: the note body is copied, citation
- * markers are kept as Pandoc citeproc syntax, and the only additions are the
- * generated `## References` list and the `.bib` document. Nothing here reads a
- * clock, a file or a setting (`docs/EXPORT.md` sections 6 and 7).
+ * Pure and deterministic: the note body is copied, citation markers are kept as
+ * Pandoc citeproc syntax, and the only additions are the generated
+ * `## References` list and the `.bib` document. Nothing here reads a clock, a
+ * file or a setting (`docs/EXPORT.md` sections 6 and 7). The one asynchronous
+ * step is loading the bibliography renderer, which keeps `@citation-js` out of
+ * the chunks the notes screen loads; `exportNote` resolves once it is available.
  *
  * Locators. `[@key, p. 12]` / `[@key, pp. 12-14]` are left inline and untouched:
  * the marker already carries the locator, and Pandoc's citeproc understands the
@@ -24,7 +26,7 @@
  */
 
 import type { CslName, CslType } from '../csl/types';
-import { renderBibliography } from './bibliography';
+import { loadBibliographyRenderer } from './bibliographyLoader';
 import { renderBibTeX, type ExportItem } from './bibtex';
 
 /** The part of a stored note an export needs. */
@@ -168,11 +170,11 @@ function composeDocument(body: string, references: string): string {
  * - Unknown keys are reported in `missingKeys` and left out of both generated
  *   sections, so export never fails because of a hand-typed marker.
  */
-export function exportNote(
+export async function exportNote(
   note: NoteExportNote,
   sources: readonly NoteExportSource[],
   options: NoteExportOptions = {},
-): NoteExportResult {
+): Promise<NoteExportResult> {
   const byKey = new Map<string, NoteExportSource>();
   for (const source of sources) {
     if (!byKey.has(source.citeKey)) byKey.set(source.citeKey, source);
@@ -187,7 +189,8 @@ export function exportNote(
     else found.push(source);
   }
 
-  const bibliography = found.length === 0 ? '' : renderBibliography(found.map(toExportItem), 'apa');
+  const bibliography =
+    found.length === 0 ? '' : (await loadBibliographyRenderer())(found.map(toExportItem), 'apa');
   const references =
     bibliography.length === 0 ? '' : `## ${referenceHeading(options)}\n\n${bibliography}`;
 

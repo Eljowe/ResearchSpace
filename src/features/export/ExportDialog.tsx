@@ -28,6 +28,7 @@ import {
   type ExportRunResult,
 } from '../../services/export';
 import { isTauriRuntime } from '../../services/ipc';
+import { useEscapeToClose } from '../library/modalStack';
 import {
   countFor,
   countForCsl,
@@ -166,15 +167,9 @@ export function ExportDialog({
     }
   };
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  // Escape closes only the topmost dialog (the export sits under nothing here,
+  // but the library may stack it over the inspector's own surfaces later).
+  useEscapeToClose(onClose);
 
   const scope = useMemo<ExportScope>(() => {
     if (scopeKind === 'selection') return { kind: 'selection', ids: [...selectedIds] };

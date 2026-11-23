@@ -56,8 +56,8 @@ function referencesOf(markdown: string): string {
 }
 
 describe('exportNote', () => {
-  it('keeps every citation marker exactly as typed', () => {
-    const { markdown } = exportNote(note, sources);
+  it('keeps every citation marker exactly as typed', async () => {
+    const { markdown } = await exportNote(note, sources);
 
     expect(markdown).toContain('self-attention [@vaswani2017attention].');
     expect(markdown).toContain('cost flat [@okafor2024sparse].');
@@ -65,8 +65,8 @@ describe('exportNote', () => {
     expect(markdown).toContain('[@ghost2020missing, p. 3]');
   });
 
-  it('leaves the page-locator blockquote and its attribution untouched', () => {
-    const { markdown } = exportNote(note, sources);
+  it('leaves the page-locator blockquote and its attribution untouched', async () => {
+    const { markdown } = await exportNote(note, sources);
 
     expect(markdown).toContain(
       '> "We employ a mixture-of-experts layer."\n> -- Vaswani et al., p. 4 [@vaswani2017attention, p. 4]',
@@ -74,8 +74,8 @@ describe('exportNote', () => {
     expect(markdown).toContain('> -- Vaswani et al., p. 4');
   });
 
-  it('appends one APA reference line per found source, sorted per APA order', () => {
-    const markdown = exportNote(note, sources).markdown;
+  it('appends one APA reference line per found source, sorted per APA order', async () => {
+    const markdown = (await exportNote(note, sources)).markdown;
     const references = referencesOf(markdown);
 
     expect(references.startsWith('## References')).toBe(true);
@@ -96,15 +96,15 @@ describe('exportNote', () => {
     expect(okafor).toBeLessThan(vaswani);
   });
 
-  it('leaves an unknown key out of the reference list', () => {
-    const { markdown } = exportNote(note, sources);
+  it('leaves an unknown key out of the reference list', async () => {
+    const { markdown } = await exportNote(note, sources);
 
     expect(markdown).toContain('[@ghost2020missing, p. 3]');
     expect(referencesOf(markdown)).not.toContain('ghost2020missing');
   });
 
-  it('writes a cited-only BibTeX with each source key and no unknown entry', () => {
-    const { bibtex } = exportNote(note, sources);
+  it('writes a cited-only BibTeX with each source key and no unknown entry', async () => {
+    const { bibtex } = await exportNote(note, sources);
 
     expect(bibtex.match(/^@/gm)).toHaveLength(3);
     expect(bibtex).toContain('@article{ioannidis2005why,');
@@ -114,8 +114,8 @@ describe('exportNote', () => {
     expect(bibtex).toContain('title = {{Attention Is All You Need}}');
   });
 
-  it('sorts BibTeX entries by key for stable diffs', () => {
-    const { bibtex } = exportNote(note, sources);
+  it('sorts BibTeX entries by key for stable diffs', async () => {
+    const { bibtex } = await exportNote(note, sources);
 
     const ioannidis = bibtex.indexOf('{ioannidis2005why,');
     const okafor = bibtex.indexOf('{okafor2024sparse,');
@@ -124,8 +124,8 @@ describe('exportNote', () => {
     expect(okafor).toBeLessThan(vaswani);
   });
 
-  it('reports cited keys in body order and unknown keys as missing', () => {
-    const { citedKeys, missingKeys } = exportNote(note, sources);
+  it('reports cited keys in body order and unknown keys as missing', async () => {
+    const { citedKeys, missingKeys } = await exportNote(note, sources);
 
     expect(citedKeys).toEqual([
       'vaswani2017attention',
@@ -136,8 +136,8 @@ describe('exportNote', () => {
     expect(missingKeys).toEqual(['ghost2020missing']);
   });
 
-  it('warns about an unknown key without dropping the note text', () => {
-    const result = exportNote({ title: 'Typed', body: 'Only [@ghost2020missing].' }, sources);
+  it('warns about an unknown key without dropping the note text', async () => {
+    const result = await exportNote({ title: 'Typed', body: 'Only [@ghost2020missing].' }, sources);
 
     expect(result.markdown).toBe('Only [@ghost2020missing].\n');
     expect(result.markdown).not.toContain('## References');
@@ -145,8 +145,8 @@ describe('exportNote', () => {
     expect(result.missingKeys).toEqual(['ghost2020missing']);
   });
 
-  it('omits the references section and the bib when the note cites nothing', () => {
-    const result = exportNote({ title: 'Plain', body: 'Plain prose only.' }, sources);
+  it('omits the references section and the bib when the note cites nothing', async () => {
+    const result = await exportNote({ title: 'Plain', body: 'Plain prose only.' }, sources);
 
     expect(result.markdown).toBe('Plain prose only.\n');
     expect(result.markdown).not.toContain('## References');
@@ -155,8 +155,8 @@ describe('exportNote', () => {
     expect(result.missingKeys).toEqual([]);
   });
 
-  it('exports an empty note as empty strings', () => {
-    const result = exportNote({ title: '', body: '' }, sources);
+  it('exports an empty note as empty strings', async () => {
+    const result = await exportNote({ title: '', body: '' }, sources);
 
     expect(result.markdown).toBe('');
     expect(result.bibtex).toBe('');
@@ -164,29 +164,29 @@ describe('exportNote', () => {
     expect(result.missingKeys).toEqual([]);
   });
 
-  it('is byte-identical across calls', () => {
-    expect(exportNote(note, sources)).toEqual(exportNote(note, sources));
+  it('is byte-identical across calls', async () => {
+    expect(await exportNote(note, sources)).toEqual(await exportNote(note, sources));
   });
 
-  it('separates the body from the heading with exactly one blank line', () => {
-    const markdown = exportNote(
-      { title: 'T', body: 'Cites [@okafor2024sparse].\n\n' },
-      sources,
+  it('separates the body from the heading with exactly one blank line', async () => {
+    const markdown = (
+      await exportNote({ title: 'T', body: 'Cites [@okafor2024sparse].\n\n' }, sources)
     ).markdown;
 
     expect(markdown).toContain('\n\n## References\n\n');
     expect(markdown).not.toContain('\n\n\n## References');
   });
 
-  it('honours a custom references heading', () => {
-    const markdown = exportNote(note, sources, { referencesHeading: 'Works cited' }).markdown;
+  it('honours a custom references heading', async () => {
+    const markdown = (await exportNote(note, sources, { referencesHeading: 'Works cited' }))
+      .markdown;
 
     expect(markdown).toContain('## Works cited\n\n');
     expect(markdown).not.toContain('## References');
   });
 
-  it('deduplicates a key cited more than once', () => {
-    const result = exportNote(
+  it('deduplicates a key cited more than once', async () => {
+    const result = await exportNote(
       { title: 'Twice', body: '[@vaswani2017attention] and [@vaswani2017attention, p. 2].' },
       sources,
     );
