@@ -12,6 +12,7 @@ import {
   applyOcrProgress,
   beginOcr,
   canRecognise,
+  completedPages,
   hasOcrPages,
   IDLE_OCR_STATE,
   OCR_ACTION_LABEL,
@@ -175,6 +176,16 @@ describe('applyOcrProgress', () => {
 });
 
 describe('terminal transitions', () => {
+  it('reports pages finished before the current position', () => {
+    expect(completedPages(running({ index: 1, phase: 'render' }))).toBe(0);
+    expect(completedPages(running({ index: 1, phase: 'recognise' }))).toBe(0);
+    expect(completedPages(running({ index: 3, phase: 'render' }))).toBe(2);
+    expect(completedPages({ status: 'done', recognised: 4, total: 5 })).toBe(4);
+    expect(completedPages({ status: 'cancelled', completed: 2, total: 5 })).toBe(2);
+    expect(completedPages({ status: 'failed', message: 'boom' })).toBe(0);
+    expect(completedPages(IDLE_OCR_STATE)).toBe(0);
+  });
+
   it('finishes a run with its recognised and total page counts', () => {
     expect(ocrDone(running(), { recognised: 2, total: 12 })).toEqual({
       status: 'done',

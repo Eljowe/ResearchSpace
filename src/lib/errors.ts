@@ -34,7 +34,7 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
     'The metadata service could not be reached. Check the connection and try again.',
   E_PDF_CORRUPT: 'This file is not a readable PDF. Re-import it from a good copy.',
   E_PDF_NO_TEXT:
-    'This PDF has no text layer, likely because it is scanned. Search, anchors and briefs need text, and OCR is not supported yet.',
+    'This PDF has no text layer, likely because it is scanned. Search and briefs need text, and this app can recognise it from the page images.',
   E_PDF_EMPTY: 'This file is empty, so there is nothing to read.',
   E_PDF_UNAVAILABLE: 'PDF handling is not available in this build.',
   E_PDF_LOAD: 'The PDF could not be opened. Re-import it and try again.',

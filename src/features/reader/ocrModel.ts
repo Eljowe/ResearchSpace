@@ -162,6 +162,24 @@ export function ocrDone(
   return { status: 'done', recognised: input.recognised, total: input.total };
 }
 
+/**
+ * Pages finished before the state's current position. A cancel report needs
+ * this: the run stops between pages, so the page in progress does not count.
+ */
+export function completedPages(state: OcrState): number {
+  switch (state.status) {
+    case 'running':
+      return Math.max(0, state.index - 1);
+    case 'done':
+      return state.recognised;
+    case 'cancelled':
+      return state.completed;
+    case 'idle':
+    case 'failed':
+      return 0;
+  }
+}
+
 /** Mark a run cancelled, keeping how many pages had finished. */
 export function ocrCancelled(
   current: OcrState,

@@ -264,7 +264,7 @@ describe('warned reason', () => {
   });
 
   it('labels the chip with the shared OCR text', () => {
-    expect(WARNED_LABEL).toBe('likely scanned - OCR is not supported yet');
+    expect(WARNED_LABEL).toBe('likely scanned - no text layer');
     expect(warningLabel('scanned')).toBe(WARNED_LABEL);
     expect(isWarned(job('a', 'imported'))).toBe(false);
   });

@@ -59,8 +59,15 @@ import type {
   BacklinkRowRecord,
   NoteRefRecord,
 } from '../../services/contracts';
-import { extractPaper } from '../../services/pdf/extract';
-import { densityFromCounts, isLikelyScanned } from '../../services/pdf/diagnostics';
+import { extractPaper, type PdfJsHandle } from '../../services/pdf/extract';
+import {
+  MIN_CHARS_PER_PAGE,
+  densityFromCounts,
+  isLikelyScanned,
+} from '../../services/pdf/diagnostics';
+import { loadExtraction } from '../../services/pdf/extractionCache';
+import { createPdfJsExtractor } from '../../services/pdf/extractor';
+import { pickThinPages } from '../../services/ocr/extractOcr';
 import { isTauriRuntime } from '../../services/ipc';
 import {
   getKey,
@@ -116,6 +123,17 @@ import {
   type AuxiliaryPane,
 } from './paneLayout';
 import { ReadingStatusChip } from './ReadingStatusChip';
+import {
+  canRecognise,
+  OCR_CANCEL_LABEL,
+  ocrActionLabel,
+  ocrAnnouncement,
+  ocrNote,
+  ocrPercent,
+  SCANNED_TEXT_HINT,
+  shouldShowScannedBanner,
+} from './ocrModel';
+import { useOcrRun } from './useOcrRun';
 import ReaderSelect from './ReaderSelect';
 import { autoReadingStatus, isReadingStatus, type ReadingStatus } from './readingStatus';
 import { ResizeHandle } from './ResizeHandle';
@@ -303,6 +321,10 @@ function ReaderArticle() {
   const documentRequestRef = useRef(0);
   const [pdfPage, setPdfPage] = useState(1);
   const viewerRef = useRef<PdfViewerHandle>(null);
+  /** The open PDF's bytes, kept so "Recognise text" never re-reads the file. */
+  const pdfBytesRef = useRef<Uint8Array | null>(null);
+  /** The pdf.js handle loaded for extraction; OCR renders pages through it. */
+  const pdfJsRef = useRef<PdfJsHandle | null>(null);
   const stubScrollRef = useRef<HTMLDivElement>(null);
   /** The brief column, so a failed document can hand focus back to it. */
   const briefPaneRef = useRef<HTMLElement>(null);
@@ -1503,16 +1525,19 @@ function ReaderArticle() {
       setRegenerateFailure(null);
       setPulseKey(0);
       setAnnouncement('');
+      pdfBytesRef.current = null;
 
       try {
-        // pdf.js may transfer the buffer to its worker while opening; keep a
-        // copy for the extraction pass that follows.
-        const extractionBytes = bytes.slice();
+        // pdf.js may transfer the buffer to its worker while opening; keep one
+        // copy for extraction and another for the OCR action that may follow.
+        const bytesForOcr = bytes.slice();
+        const extractionBytes = bytesForOcr.slice();
         const doc = await openDocument(bytes);
         if (loadRun !== pdfLoadRunRef.current) {
           void doc.destroy();
           return;
         }
+        pdfBytesRef.current = bytesForOcr;
 
         setPdfState({ status: 'loading', phase: 'extracting' });
 
@@ -1521,10 +1546,23 @@ function ReaderArticle() {
         let sections: SectionNode[] = [];
         let docIndex: DocIndex | null = null;
         let briefSections: BriefPromptSection[] = [];
+        let fromCache = false;
 
         try {
           const pdfjs = await loadPdfJsHandle();
-          extraction = await extractPaper(extractionBytes, { pdfjs });
+          pdfJsRef.current = pdfjs;
+          if (!local && sourceId !== undefined) {
+            const loaded = await loadExtraction({
+              sourceId: effectiveSourceId,
+              bytes: extractionBytes,
+              extractor: createPdfJsExtractor(),
+              extractOptions: { pdfjs },
+            });
+            extraction = loaded.extraction;
+            fromCache = loaded.fromCache;
+          } else {
+            extraction = await extractPaper(extractionBytes, { pdfjs });
+          }
           const index = buildDocIndex({
             docText: extraction.docText,
             layout: extraction.layout,
@@ -1566,8 +1604,10 @@ function ReaderArticle() {
         // A stored paper's extracted text feeds the search index once per open.
         // Best effort: a failure leaves the previous body in place and the next
         // launch's backfill retries. Only sizes are logged, never paper text.
+        // A cache hit already has its body stored, so only a recomputation
+        // writes it again.
         const extractedText = extraction === null ? null : extraction.docText;
-        if (!local && extractedText !== null && isTauriRuntime()) {
+        if (!local && !fromCache && extractedText !== null && isTauriRuntime()) {
           void indexSourceBody(effectiveSourceId, extractedText).catch((error: unknown) => {
             console.warn('Reading index was not updated.', {
               sourceIdChars: effectiveSourceId.length,
@@ -1699,6 +1739,14 @@ function ReaderArticle() {
     };
   }, [activeDoc]);
 
+  // The bytes are kept only for the session's OCR action, never past unmount.
+  useEffect(
+    () => () => {
+      pdfBytesRef.current = null;
+    },
+    [],
+  );
+
   const pageSizes = useMemo(() => {
     if (pdfState.status !== 'ready' || pdfState.extraction === null) return undefined;
     return pdfState.extraction.layout.pages.map((page) => ({
@@ -1736,6 +1784,87 @@ function ReaderArticle() {
       totalChars: docText.length,
     });
   }, [pdfState]);
+
+  const thinPages = useMemo(
+    () =>
+      pdfState.status === 'ready' && pdfState.extraction !== null
+        ? pickThinPages(pdfState.extraction, MIN_CHARS_PER_PAGE)
+        : [],
+    [pdfState],
+  );
+
+  /* ------------------------------------------------------- text recognition */
+
+  /** True once a ready brief predates the recognised text. */
+  const [ocrBriefStale, setOcrBriefStale] = useState(false);
+  const briefReadyRef = useRef(false);
+  useEffect(() => {
+    briefReadyRef.current = briefState.status === 'ready';
+    if (briefState.status !== 'ready') setOcrBriefStale(false);
+  }, [briefState.status]);
+
+  /**
+   * Replace the open document's text with the recognised pages. The density
+   * memo above and every anchor consumer read `pdfState.extraction`, so this
+   * one replacement updates all of them; anchors are not re-resolved here (a
+   * later task owns that) and the stored brief is only flagged as stale.
+   */
+  const handleOcrMerged = useCallback(
+    (merged: ExtractionResult): void => {
+      const index = buildDocIndex({ docText: merged.docText, layout: merged.layout });
+      const mergedSections = detectSections({
+        items: merged.layout.items,
+        docText: merged.docText,
+        norm: index.norm,
+        segments: index.segments,
+      });
+      const mergedBriefSections = buildPromptSections(merged.docText, mergedSections);
+
+      setPdfState((current) =>
+        current.status === 'ready'
+          ? {
+              ...current,
+              extraction: merged,
+              extractionError: null,
+              sections: mergedSections,
+              docIndex: index,
+              briefSections: mergedBriefSections,
+            }
+          : current,
+      );
+      setOcrBriefStale(briefReadyRef.current);
+
+      // The page text changed, so the stored FTS body is replaced. Same best
+      // effort handling and size-only logging as the load path.
+      if (!detached && isTauriRuntime()) {
+        void indexSourceBody(effectiveSourceId, merged.docText).catch((error: unknown) => {
+          console.warn('Reading index was not updated.', {
+            sourceIdChars: effectiveSourceId.length,
+            textChars: merged.docText.length,
+            errorChars: messageOf(error).length,
+          });
+        });
+      }
+    },
+    [detached, effectiveSourceId],
+  );
+
+  const ocr = useOcrRun(
+    {
+      bytes: pdfBytesRef.current,
+      sourceId: detached ? null : (sourceId ?? null),
+      extraction: pdfState.status === 'ready' ? pdfState.extraction : null,
+      pdfjs: pdfJsRef.current ?? undefined,
+    },
+    { onMerged: handleOcrMerged },
+  );
+
+  const ocrDisabledReason =
+    pdfBytesRef.current === null
+      ? 'The page images are unavailable for this file.'
+      : thinPages.length === 0
+        ? 'Every page already has a text layer.'
+        : null;
 
   /* ----------------------------------------------------- brief generation */
 
@@ -2736,12 +2865,64 @@ function ReaderArticle() {
                     Text extraction failed: {pdfState.extractionError}
                   </p>
                 ) : null}
-                {density !== null && isLikelyScanned(density) ? (
-                  <p className="field__hint brief-status__error" role="status">
-                    <strong>E_PDF_NO_TEXT</strong>, Likely scanned: this PDF has{' '}
-                    {density.totalChars} characters over {density.pages} pages, under the{' '}
-                    {density.threshold} characters per page this build needs. Search, anchors and
-                    briefs need a text layer, and OCR is not supported yet.
+                {density !== null &&
+                pdfState.extraction !== null &&
+                isLikelyScanned(density) &&
+                shouldShowScannedBanner({ extraction: pdfState.extraction, thinPages }) ? (
+                  <div className="brief-status__ocr">
+                    <p className="field__hint brief-status__error">
+                      <strong>E_PDF_NO_TEXT</strong>, Likely scanned: this PDF has{' '}
+                      {density.totalChars} characters over {density.pages} pages, under the{' '}
+                      {density.threshold} characters per page this build needs. {SCANNED_TEXT_HINT}
+                    </p>
+                    {ocr.state.status === 'running' ? (
+                      <>
+                        <p className="field__hint" role="status">
+                          {ocrAnnouncement(ocr.state)}
+                        </p>
+                        <progress
+                          max={100}
+                          value={ocrPercent(ocr.state)}
+                          aria-label="Text recognition progress"
+                        />
+                        <button type="button" className="btn btn--sm" onClick={ocr.cancel}>
+                          {OCR_CANCEL_LABEL}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn--sm btn--primary"
+                        disabled={
+                          !canRecognise({
+                            state: ocr.state,
+                            hasBytes: pdfBytesRef.current !== null,
+                            thinPages: thinPages.length,
+                          })
+                        }
+                        title={ocrDisabledReason ?? undefined}
+                        onClick={ocr.start}
+                      >
+                        {ocrActionLabel(ocr.state)}
+                      </button>
+                    )}
+                    {ocr.state.status !== 'running' && ocrDisabledReason !== null ? (
+                      <p className="field__hint">{ocrDisabledReason}</p>
+                    ) : null}
+                  </div>
+                ) : null}
+                {ocr.state.status === 'done' ? (
+                  <p className="field__hint">{ocrNote(ocr.state.recognised, ocr.state.total)}</p>
+                ) : null}
+                {ocr.state.status === 'cancelled' || ocr.state.status === 'failed' ? (
+                  <p className="field__hint" role="status">
+                    {ocrAnnouncement(ocr.state)}
+                  </p>
+                ) : null}
+                {ocr.warning !== null ? <p className="field__hint">{ocr.warning}</p> : null}
+                {ocrBriefStale ? (
+                  <p className="field__hint">
+                    The text changed after recognition, so the saved brief may need regenerating.
                   </p>
                 ) : null}
               </div>
@@ -2915,6 +3096,7 @@ function ReaderArticle() {
               ref={viewerRef}
               doc={pdfState.doc}
               pageSizes={pageSizes}
+              extraction={pdfState.extraction}
               anchor={highlightAnchor}
               annotations={annotationPaints}
               selectedAnnotationId={selectedAnnotationId}

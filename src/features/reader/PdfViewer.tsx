@@ -25,6 +25,7 @@ import {
   type ReaderScrollMemory,
 } from '../../lib/readerViewport';
 import type { PdfDocument } from '../../services/pdf/render';
+import type { ExtractionResult } from '../../services/pdf/schema';
 import type { AnnotationPaint } from './AnnotationLayer';
 import { PageCanvas, type PageSize, type TextSelectionSnapshot } from './PageCanvas';
 import { PdfToolbar, type PdfFindBarProps } from './PdfToolbar';
@@ -52,6 +53,8 @@ export interface PdfViewerProps {
   doc: PdfDocument;
   /** Page sizes in PDF points, indexed from page 1. Extraction supplies these. */
   pageSizes?: readonly PageSize[];
+  /** The document's extraction; OCR pages read their text layer from it. */
+  extraction?: ExtractionResult | null;
   /** Rects to highlight; a claim anchor only needs its rectangles here. */
   anchor?: Pick<AnchorMatch, 'rects'> | null;
   /** Persisted annotations, grouped per page by this viewer. */
@@ -186,6 +189,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   {
     doc,
     pageSizes,
+    extraction,
     anchor,
     annotations,
     selectedAnnotationId,
@@ -663,6 +667,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
                     <PageCanvas
                       doc={doc}
                       pageNumber={pageNumber}
+                      extraction={extraction}
                       scale={scale}
                       width={width}
                       height={height}

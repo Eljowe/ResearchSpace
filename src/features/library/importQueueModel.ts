@@ -26,7 +26,7 @@ export type ImportJobStatus = 'queued' | 'working' | 'imported' | 'duplicate' | 
 export type ImportWarning = 'scanned';
 
 /** The chip text for a warned job; shared by the dialog and its tests. */
-export const WARNED_LABEL = 'likely scanned - OCR is not supported yet';
+export const WARNED_LABEL = 'likely scanned - no text layer';
 
 /** One row in the import queue. */
 export interface ImportJob {
