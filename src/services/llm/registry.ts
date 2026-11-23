@@ -99,8 +99,11 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
     available: true,
     note: 'OpenAI chat-completions API at https://api.openai.com/v1; the key is held by the desktop shell or this session.',
     needsKey: true,
-    defaultModel: 'gpt-5',
-    models: ['gpt-5'],
+    // The current small models from the vendor's list (2026-11-22).
+    // `gpt-5.4-nano` is deprecated upstream and stays in the price table only,
+    // so briefs stored with it still estimate.
+    defaultModel: 'gpt-6-luna',
+    models: ['gpt-6-luna', 'gpt-5.6-luna', 'gpt-6.1-terra'],
     docsUrl: 'https://platform.openai.com/docs',
   },
   {

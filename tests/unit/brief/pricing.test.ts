@@ -13,18 +13,51 @@ describe('PRICING_AS_OF', () => {
 });
 
 describe('MODEL_PRICES', () => {
-  it('lists the five priced models with input and output rates', () => {
-    expect(Object.keys(MODEL_PRICES).sort()).toEqual([
-      'claude-haiku-4-5',
-      'claude-sonnet-4-6',
-      'gemini-2.5-flash',
-      'gemini-2.5-pro',
-      'gpt-5',
-    ]);
+  it('keeps the Anthropic and Gemini rows unchanged', () => {
     expect(MODEL_PRICES['claude-sonnet-4-6']).toEqual({
       inputPerMillionUsd: 3,
       outputPerMillionUsd: 15,
     });
+    expect(MODEL_PRICES['claude-haiku-4-5']).toEqual({
+      inputPerMillionUsd: 0.8,
+      outputPerMillionUsd: 4,
+    });
+    expect(MODEL_PRICES['gemini-2.5-flash']).toEqual({
+      inputPerMillionUsd: 0.3,
+      outputPerMillionUsd: 2.5,
+    });
+    expect(MODEL_PRICES['gemini-2.5-pro']).toEqual({
+      inputPerMillionUsd: 1.25,
+      outputPerMillionUsd: 10,
+    });
+  });
+
+  const representativeOpenAi: {
+    model: string;
+    inputPerMillionUsd: number;
+    outputPerMillionUsd: number;
+  }[] = [
+    { model: 'gpt-6-luna', inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5 },
+    { model: 'gpt-5.6-luna', inputPerMillionUsd: 0.2, outputPerMillionUsd: 1.2 },
+    { model: 'gpt-6.1-terra', inputPerMillionUsd: 1, outputPerMillionUsd: 5 },
+    { model: 'gpt-4o-mini', inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.6 },
+    { model: 'o3-pro', inputPerMillionUsd: 20, outputPerMillionUsd: 80 },
+  ];
+
+  it.each(representativeOpenAi)('prices $model from the vendor list', (expected) => {
+    expect(MODEL_PRICES[expected.model]).toEqual({
+      inputPerMillionUsd: expected.inputPerMillionUsd,
+      outputPerMillionUsd: expected.outputPerMillionUsd,
+    });
+  });
+
+  it('gives every priced model finite positive input and output rates', () => {
+    for (const [model, price] of Object.entries(MODEL_PRICES)) {
+      expect(Number.isFinite(price.inputPerMillionUsd), `${model} input`).toBe(true);
+      expect(Number.isFinite(price.outputPerMillionUsd), `${model} output`).toBe(true);
+      expect(price.inputPerMillionUsd, `${model} input`).toBeGreaterThan(0);
+      expect(price.outputPerMillionUsd, `${model} output`).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -47,6 +80,36 @@ describe('modelPriceFor', () => {
       model: 'gpt-5',
       expectedInput: 1.25,
       expectedOutput: 10,
+    },
+    {
+      label: 'prices gpt-6-luna',
+      model: 'gpt-6-luna',
+      expectedInput: 0.1,
+      expectedOutput: 0.5,
+    },
+    {
+      label: 'prices gpt-5.6-luna',
+      model: 'gpt-5.6-luna',
+      expectedInput: 0.2,
+      expectedOutput: 1.2,
+    },
+    {
+      label: 'prices gpt-6.1-terra',
+      model: 'gpt-6.1-terra',
+      expectedInput: 1,
+      expectedOutput: 5,
+    },
+    {
+      label: 'keeps the deprecated gpt-5.4-nano priced',
+      model: 'gpt-5.4-nano',
+      expectedInput: 0.2,
+      expectedOutput: 1.25,
+    },
+    {
+      label: 'prices a padded ternary id',
+      model: '  gpt-6.1-terra  ',
+      expectedInput: 1,
+      expectedOutput: 5,
     },
     {
       label: 'prices Gemini Flash',
@@ -143,6 +206,20 @@ describe('estimateBriefCost', () => {
     expect(estimate.kind).toBe('known');
     if (estimate.kind !== 'known') throw new Error('expected a known estimate');
     expect(estimate.usd).toBeCloseTo(12.5, 10);
+  });
+
+  it('prices an OpenAI small model from the vendor list', () => {
+    const estimate = estimateBriefCost({
+      provider: 'openai',
+      model: 'gpt-6-luna',
+      usage: { inputTokens: 1_000_000, outputTokens: 1_000_000 },
+    });
+
+    expect(estimate.kind).toBe('known');
+    if (estimate.kind !== 'known') throw new Error('expected a known estimate');
+    expect(estimate.inputUsd).toBeCloseTo(0.1, 10);
+    expect(estimate.outputUsd).toBeCloseTo(0.5, 10);
+    expect(estimate.usd).toBeCloseTo(0.6, 10);
   });
 
   it('reports zero cost for zero usage', () => {

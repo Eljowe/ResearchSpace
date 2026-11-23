@@ -3,8 +3,14 @@
  *
  * The number shown beside the tokens is derived on read from the recorded
  * usage and a hand-written price table; it is never persisted. `cost_usd` on
- * the brief row stays reserved for a later totals feature. Prices are USD per
- * one million tokens, as of `PRICING_AS_OF`; actual billing may differ.
+ * the brief row stays reserved for a later totals feature. The list prices are
+ * the vendor's published input/output rates per one million tokens as of
+ * `PRICING_AS_OF`. Deprecated model ids are kept in the table so a brief stored
+ * before its model retired still estimates.
+ *
+ * Cached-input, 30-minute and 12-hour write rates are not modelled, so the
+ * estimate is the plain input/output rate: an estimate, not a bill. Actual
+ * billing may differ.
  *
  * Subscriptions and local models have no per-token price. OpenCode Go is a
  * subscription (see the transport comment), so every model behind it is
@@ -25,7 +31,35 @@ export interface ModelPrice {
 export const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
   'claude-sonnet-4-6': { inputPerMillionUsd: 3, outputPerMillionUsd: 15 },
   'claude-haiku-4-5': { inputPerMillionUsd: 0.8, outputPerMillionUsd: 4 },
+  'gpt-6.2-astra': { inputPerMillionUsd: 8, outputPerMillionUsd: 40 },
+  'gpt-6.2-sol': { inputPerMillionUsd: 2, outputPerMillionUsd: 10 },
+  'gpt-6-astra': { inputPerMillionUsd: 10, outputPerMillionUsd: 50 },
+  'gpt-6.1-sol': { inputPerMillionUsd: 2, outputPerMillionUsd: 10 },
+  'gpt-6.1-terra': { inputPerMillionUsd: 1, outputPerMillionUsd: 5 },
+  'gpt-6-luna': { inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5 },
+  'gpt-6-sol': { inputPerMillionUsd: 2, outputPerMillionUsd: 10 },
+  'gpt-5.6-sol': { inputPerMillionUsd: 4, outputPerMillionUsd: 20 },
+  'gpt-5.6-terra': { inputPerMillionUsd: 2, outputPerMillionUsd: 12 },
+  'gpt-5.6-luna': { inputPerMillionUsd: 0.2, outputPerMillionUsd: 1.2 },
+  'gpt-5.5': { inputPerMillionUsd: 5, outputPerMillionUsd: 30 },
+  'gpt-5.5-pro': { inputPerMillionUsd: 30, outputPerMillionUsd: 180 },
+  'gpt-5.4': { inputPerMillionUsd: 2.5, outputPerMillionUsd: 15 },
+  'gpt-5.4-pro': { inputPerMillionUsd: 30, outputPerMillionUsd: 180 },
+  'gpt-5.4-mini': { inputPerMillionUsd: 0.75, outputPerMillionUsd: 4.5 },
+  'gpt-5.4-nano': { inputPerMillionUsd: 0.2, outputPerMillionUsd: 1.25 },
+  'gpt-5.2': { inputPerMillionUsd: 1.75, outputPerMillionUsd: 14 },
+  'gpt-5.2-pro': { inputPerMillionUsd: 21, outputPerMillionUsd: 168 },
+  'gpt-5.1': { inputPerMillionUsd: 1.25, outputPerMillionUsd: 10 },
   'gpt-5': { inputPerMillionUsd: 1.25, outputPerMillionUsd: 10 },
+  'gpt-5-mini': { inputPerMillionUsd: 0.25, outputPerMillionUsd: 2 },
+  'gpt-5-nano': { inputPerMillionUsd: 0.05, outputPerMillionUsd: 0.4 },
+  'gpt-5-pro': { inputPerMillionUsd: 15, outputPerMillionUsd: 120 },
+  'gpt-4.1': { inputPerMillionUsd: 2, outputPerMillionUsd: 8 },
+  'gpt-4.1-mini': { inputPerMillionUsd: 0.4, outputPerMillionUsd: 1.6 },
+  'gpt-4o': { inputPerMillionUsd: 2.5, outputPerMillionUsd: 10 },
+  'gpt-4o-mini': { inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.6 },
+  o3: { inputPerMillionUsd: 2, outputPerMillionUsd: 8 },
+  'o3-pro': { inputPerMillionUsd: 20, outputPerMillionUsd: 80 },
   'gemini-2.5-flash': { inputPerMillionUsd: 0.3, outputPerMillionUsd: 2.5 },
   'gemini-2.5-pro': { inputPerMillionUsd: 1.25, outputPerMillionUsd: 10 },
 };

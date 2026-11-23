@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useState, type JSX } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type JSX,
+  type KeyboardEvent,
+} from 'react';
 import { KeyIcon } from '../../components/Icons';
 import { estimateMonthlySpend, formatBudgetUsd } from '../../lib/brief/budget';
 import { PRICING_AS_OF, modelPriceFor } from '../../lib/brief/pricing';
@@ -6,6 +14,7 @@ import { IpcError, type LlmKeyStatus, type MonthUsage } from '../../services/con
 import { PROVIDERS } from '../../services/llm/registry';
 import type { ProviderId } from '../../services/llm/provider';
 import { isTauriRuntime } from '../../services/ipc';
+import { getLocalServiceStatus } from '../../services/localRuntime';
 import {
   deleteKey,
   getKeyStatus,
@@ -15,6 +24,8 @@ import {
 } from '../../services/settings';
 import { monthlyUsage } from '../../services/brief/generate';
 import LocalModelCard from './LocalModelCard';
+import { CUSTOM_MODEL_VALUE, modelFieldState, modelOptions } from './modelChoice';
+import { approxModelDownloadBytes } from './localSetupModel';
 
 interface ErrorInfo {
   code: string;
@@ -69,6 +80,8 @@ export default function Providers(): JSX.Element {
 
   const [provider, setProvider] = useState<ProviderId>('mock');
   const [model, setModel] = useState('');
+  const [customMode, setCustomMode] = useState(false);
+  const [installedModels, setInstalledModels] = useState<readonly string[]>([]);
   const [baseUrl, setBaseUrl] = useState('');
   const [budget, setBudget] = useState('0');
 
@@ -81,11 +94,18 @@ export default function Providers(): JSX.Element {
   const [keyBusy, setKeyBusy] = useState(false);
   const [keyNotice, setKeyNotice] = useState<string | null>(null);
   const [keyError, setKeyError] = useState<ErrorInfo | null>(null);
+  const [keyConfirming, setKeyConfirming] = useState(false);
+
+  const deleteTriggerRef = useRef<HTMLButtonElement>(null);
+  const deleteCancelRef = useRef<HTMLButtonElement>(null);
+  const keyInputRef = useRef<HTMLInputElement>(null);
+  const deleteReturnFocus = useRef(false);
 
   const [usage, setUsage] = useState<MonthUsage | null>(null);
   const [usageStatus, setUsageStatus] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
   const [usageError, setUsageError] = useState<ErrorInfo | null>(null);
 
+  const modelHintBase = useId();
   const browserMode = !isTauriRuntime();
   const selected = PROVIDERS.find((metadata) => metadata.id === provider);
 
@@ -138,6 +158,45 @@ export default function Providers(): JSX.Element {
     void load();
   }, [load]);
 
+  // Local tags feed the model selector. Only Local reads the server; browser
+  // mode and every other provider have none.
+  useEffect(() => {
+    if (provider !== 'ollama' || browserMode) {
+      setInstalledModels([]);
+      return undefined;
+    }
+
+    let cancelled = false;
+    getLocalServiceStatus()
+      .then((status) => {
+        if (!cancelled) setInstalledModels(status.models);
+      })
+      .catch(() => {
+        if (!cancelled) setInstalledModels([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [provider, browserMode]);
+
+  /**
+   * The local card reports its tags after every successful read; keep the
+   * previous array when they match, so its one-second poll does not re-render
+   * the selector.
+   */
+  const storeInstalledModels = useCallback((models: readonly string[]) => {
+    setInstalledModels((previous) => {
+      if (
+        previous.length === models.length &&
+        previous.every((tag, index) => tag === models[index])
+      ) {
+        return previous;
+      }
+      return models;
+    });
+  }, []);
+
   const refreshKeyStatus = useCallback(async (id: ProviderId) => {
     setKeyError(null);
     try {
@@ -158,19 +217,51 @@ export default function Providers(): JSX.Element {
     void refreshKeyStatus(provider);
   }, [loading, provider, refreshKeyStatus]);
 
+  // Removal is two-step (the board's and library's inline confirm): focus moves
+  // to Cancel, and closing returns it to the trigger, or to the key field once
+  // the removal disabled that trigger.
+  useEffect(() => {
+    if (keyConfirming) {
+      deleteCancelRef.current?.focus();
+      return;
+    }
+    if (!deleteReturnFocus.current) return;
+    deleteReturnFocus.current = false;
+    const trigger = deleteTriggerRef.current;
+    if (trigger !== null && !trigger.disabled) trigger.focus();
+    else keyInputRef.current?.focus();
+  }, [keyConfirming]);
+
+  function cancelKeyDelete(): void {
+    deleteReturnFocus.current = true;
+    setKeyConfirming(false);
+  }
+
+  /** Escape aborts the pending removal from anywhere in the key card. */
+  function handleKeySectionKeyDown(event: KeyboardEvent<HTMLElement>): void {
+    if (!keyConfirming || event.key !== 'Escape') return;
+    event.preventDefault();
+    cancelKeyDelete();
+  }
+
   function selectProvider(id: ProviderId): void {
+    // The card is already active: clicking it must not reset a custom model id.
+    if (id === provider) return;
+
     const metadata = PROVIDERS.find((candidate) => candidate.id === id);
     if (metadata === undefined || !metadata.available) return;
 
     setProvider(id);
+    setCustomMode(false);
     setSaved(false);
     setSaveError(null);
     setKeyInput('');
     setKeyNotice(null);
-
-    if (model.trim().length === 0) {
-      setModel(metadata.defaultModel);
-    }
+    // A pending removal belongs to the provider it names, not the new one.
+    deleteReturnFocus.current = false;
+    setKeyConfirming(false);
+    // A model id from the previous provider must not carry over.
+    setModel(metadata.defaultModel);
   }
 
   async function handleSave(): Promise<void> {
@@ -244,6 +335,8 @@ export default function Providers(): JSX.Element {
       setKeyStatus(await deleteKey(provider));
       setKeyInput('');
       setKeyNotice('Key removed.');
+      deleteReturnFocus.current = true;
+      setKeyConfirming(false);
     } catch (error) {
       setKeyError(describeError(error));
     } finally {
@@ -273,6 +366,19 @@ export default function Providers(): JSX.Element {
         : priceForModel === null
           ? 'No list price is known for this model.'
           : `List price: $${priceForModel.inputPerMillionUsd.toFixed(2)} input / $${priceForModel.outputPerMillionUsd.toFixed(2)} output per 1M tokens (estimate, as of ${PRICING_AS_OF}).`;
+
+  /** Mock has one fixed model, so the custom entry is hidden there. */
+  const allowCustom = provider !== 'mock';
+  const options = modelOptions({
+    models: selected?.models ?? [],
+    defaultModel: selected?.defaultModel ?? '',
+    local: provider === 'ollama',
+    installed: installedModels,
+    sizeFor: approxModelDownloadBytes,
+    allowCustom,
+  });
+  const field = modelFieldState({ model, options, customMode, allowCustom });
+  const modelHintId = `llm-model-hint-${modelHintBase}`;
 
   /** This month's estimated spend, derived on read from the stored usage. */
   const monthSpend = usage === null ? null : estimateMonthlySpend(usage);
@@ -361,24 +467,65 @@ export default function Providers(): JSX.Element {
                 <label className="field__label" htmlFor="llm-model">
                   Model
                 </label>
-                <input
+                <select
                   id="llm-model"
                   className="input"
-                  type="text"
-                  value={model}
-                  placeholder={selected?.defaultModel ?? ''}
-                  spellCheck={false}
+                  value={field.selectValue}
+                  aria-describedby={modelHintId}
                   onChange={(event) => {
-                    setModel(event.target.value);
+                    const value = event.target.value;
+                    if (value === CUSTOM_MODEL_VALUE) {
+                      setCustomMode(true);
+                      return;
+                    }
+                    setCustomMode(false);
+                    setModel(value);
                     setSaved(false);
                   }}
-                />
-                <span className="field__hint">
-                  {provider === 'ollama'
-                    ? 'Any model you have pulled. qwen3:4b fits 8 GB; qwen3:8b is better with 16 GB.'
-                    : 'Empty uses the provider default. Model ids are provider-specific.'}
-                </span>
-                {provider === 'ollama' ? null : <span className="field__hint">{costHint}</span>}
+                >
+                  {options.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+
+                {field.custom ? (
+                  <div className="field" style={{ marginTop: 2 }}>
+                    <label className="field__label" htmlFor="llm-model-custom">
+                      Custom model id
+                    </label>
+                    <input
+                      id="llm-model-custom"
+                      className="input"
+                      type="text"
+                      value={model}
+                      placeholder={selected?.defaultModel ?? ''}
+                      spellCheck={false}
+                      onChange={(event) => {
+                        setModel(event.target.value);
+                        setSaved(false);
+                      }}
+                    />
+                  </div>
+                ) : null}
+
+                {provider === 'ollama' ? (
+                  <span className="field__hint" id={modelHintId}>
+                    Runs on this machine; no API charge. A 4B model needs about 4-5 GB of RAM.{' '}
+                    {installedModels.length > 0
+                      ? `Installed: ${installedModels.join(', ')}.`
+                      : 'No model installed yet; setup downloads the one you pick.'}
+                  </span>
+                ) : provider === 'mock' ? (
+                  <span className="field__hint" id={modelHintId}>
+                    Built in; no network, no key.
+                  </span>
+                ) : (
+                  <span className="field__hint" id={modelHintId}>
+                    {costHint}
+                  </span>
+                )}
               </div>
 
               <div className="field" style={{ width: 160 }}>
@@ -479,10 +626,16 @@ export default function Providers(): JSX.Element {
             ) : null}
           </section>
 
-          {provider === 'ollama' ? <LocalModelCard model={localModel} /> : null}
+          {provider === 'ollama' ? (
+            <LocalModelCard model={localModel} onInstalledModels={storeInstalledModels} />
+          ) : null}
 
           {selected?.needsKey === true ? (
-            <section className="card settings__card" aria-labelledby="key-heading">
+            <section
+              className="card settings__card"
+              aria-labelledby="key-heading"
+              onKeyDown={handleKeySectionKeyDown}
+            >
               <h2 className="settings__card-title" id="key-heading">
                 API key
               </h2>
@@ -496,6 +649,7 @@ export default function Providers(): JSX.Element {
                   {selected.label} API key
                 </label>
                 <input
+                  ref={keyInputRef}
                   id="provider-key"
                   className="input"
                   type="password"
@@ -517,15 +671,54 @@ export default function Providers(): JSX.Element {
                 >
                   Save key
                 </button>
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  onClick={() => void handleKeyDelete()}
-                  disabled={keyBusy || !keyStatus.present}
-                >
-                  Delete key
-                </button>
+                {keyConfirming ? null : (
+                  <button
+                    ref={deleteTriggerRef}
+                    type="button"
+                    className="btn btn--sm"
+                    onClick={() => {
+                      setKeyError(null);
+                      setKeyConfirming(true);
+                    }}
+                    disabled={keyBusy || !keyStatus.present}
+                  >
+                    Delete key…
+                  </button>
+                )}
               </div>
+
+              {keyConfirming ? (
+                <div
+                  role="group"
+                  aria-label={`Confirm removing the ${selected.label} API key`}
+                  style={{ display: 'grid', gap: 8, marginTop: 8 }}
+                >
+                  <p className="key-meta" style={{ marginTop: 0 }}>
+                    Remove the stored {selected.label} key? It is deleted from the credential store
+                    and cannot be restored.
+                  </p>
+                  <div className="form-row" style={{ gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                      onClick={() => void handleKeyDelete()}
+                      disabled={keyBusy}
+                    >
+                      {keyBusy ? 'Removing…' : `Delete ${selected.label} key`}
+                    </button>
+                    <button
+                      ref={deleteCancelRef}
+                      type="button"
+                      className="btn btn--sm"
+                      onClick={cancelKeyDelete}
+                      disabled={keyBusy}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : null}
 
               <p className="key-meta">
                 {browserMode
