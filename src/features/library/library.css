@@ -5,9 +5,11 @@
  * The seven-column table is a fixed contract, not seven percentage hints: one
  * flexible title column absorbs the slack, everything else has a width it can
  * truncate inside. Below 1500px the venue moves into the title's secondary
- * line and the tags column is dropped, so the app's real window sizes (1100px
- * and up) never scroll sideways. Above 1500px the full set returns; from
- * 1800px the inspector is a right rail rather than a panel under the table.
+ * line and the tags column is dropped, and no supported width scrolls
+ * sideways. Below 1100px the project/filter sidebar becomes a disclosure;
+ * below 900px the rows become stacked cards (title, status, actions); from
+ * 1800px the inspector is a third column rather than a panel under the list,
+ * which otherwise keeps its reading width and its own scroll.
  *
  * Shared material (`.table`, `.card`, `.btn`, tokens) lives in `src/styles/`;
  * this file owns only the library screen's layout and column contract.
@@ -23,6 +25,28 @@
 .library-sidebar {
   min-width: 0;
   padding: 12px;
+}
+
+/*
+ * Below the full shell the project list is a disclosure, not a column: the
+ * page head owns the trigger and the list keeps the whole width while it is
+ * closed. The state is not persisted, and full mode renders the sidebar exactly
+ * as before (the data-open attribute is inert there).
+ */
+.page__actions .library-filters-toggle {
+  display: none;
+}
+
+:root:not([data-shell='full']) .library-filters-toggle {
+  display: inline-flex;
+}
+
+:root:not([data-shell='full']) .library-sidebar {
+  display: none;
+}
+
+:root:not([data-shell='full']) .library-sidebar[data-open='true'] {
+  display: block;
 }
 
 /* The sidebar's sections stack on the house 16px, not on each block's own gap. */
@@ -250,9 +274,11 @@
   text-align: center;
 }
 
+/* The visible box stays close to its old size; the control itself is a 24px
+ * pointer and focus target, which the row's 64px height can carry. */
 .library-table__check {
-  width: 15px;
-  height: 15px;
+  width: 24px;
+  height: 24px;
   margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
@@ -342,6 +368,8 @@
 
 .library-table__cell--title .source-title {
   min-width: 0;
+  min-height: 24px;
+  line-height: 24px;
 }
 
 /* One tag plus a count; the full list stays in the cell's title attribute. */
@@ -429,6 +457,108 @@
   .library-row__venue {
     display: none;
   }
+}
+
+/* ------------------------------------------- narrow: card rows */
+
+/*
+ * Below the compact shell (narrow/tight, under 900px) seven columns cannot be
+ * read even with the sidebar closed. The table keeps its markup and semantics,
+ * but every row becomes a two-line card: the checkbox, title (with its venue
+ * line) and status share the first line; the metadata actions take their own
+ * line flush right. The header leaves with the columns, and the list never
+ * scrolls sideways because the table no longer has a minimum width.
+ */
+:root:is([data-shell='narrow'], [data-shell='tight']) .library-table__scroll {
+  overflow-x: hidden;
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight']) .library-table {
+  display: block;
+  min-width: 0;
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight']) .library-table thead {
+  display: none;
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight']) .library-table tbody {
+  display: block;
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight']) .library-table tbody tr.library-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  grid-template-areas:
+    'select title status'
+    'actions actions actions';
+  align-items: start;
+  gap: 4px 12px;
+  height: auto !important;
+  min-height: 0;
+  padding: 10px 12px;
+  border-bottom: var(--rule-hair) solid var(--line);
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight']) .library-table tbody td {
+  display: block;
+  padding: 0;
+  border-bottom: 0;
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight'])
+  .library-table
+  tbody
+  td.library-table__cell--select {
+  grid-area: select;
+  width: 24px;
+  align-self: start;
+  text-align: center;
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight'])
+  .library-table
+  tbody
+  td.library-table__cell--title {
+  grid-area: title;
+  align-self: start;
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight'])
+  .library-table
+  tbody
+  td.library-table__cell--status {
+  grid-area: status;
+  align-self: start;
+  justify-self: end;
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight'])
+  .library-table
+  tbody
+  td.library-table__cell--metadata {
+  grid-area: actions;
+  justify-self: stretch;
+  padding-top: 2px;
+}
+
+:root:is([data-shell='narrow'], [data-shell='tight'])
+  .library-table
+  tbody
+  td.library-table__cell--authors,
+:root:is([data-shell='narrow'], [data-shell='tight'])
+  .library-table
+  tbody
+  td.library-table__cell--year,
+:root:is([data-shell='narrow'], [data-shell='tight'])
+  .library-table
+  tbody
+  td.library-table__cell--venue,
+:root:is([data-shell='narrow'], [data-shell='tight'])
+  .library-table
+  tbody
+  td.library-table__cell--tags {
+  display: none;
 }
 
 /* ------------------------------------------------- visit while loading */

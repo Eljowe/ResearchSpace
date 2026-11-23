@@ -5,7 +5,7 @@
  * and hands focus back to the label button through `onClosed`.
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { BoardEdge, BoardEdgeKind } from '../../lib/db/types';
 import { BOARD_EDGE_KINDS, BOARD_EDGE_LABELS } from './boardModel';
 import { useBoardActions } from './boardUi';
@@ -16,10 +16,41 @@ export interface EdgeMenuProps {
   onClosed(): void;
 }
 
+/** Gap between the menu and its label, and between it and the canvas edge. */
+const MENU_GAP = 6;
+const MENU_EDGE_GAP = 8;
+
 export function EdgeMenu({ edge, onClosed }: EdgeMenuProps) {
   const actions = useBoardActions();
   const [label, setLabel] = useState(edge.label ?? '');
   const inputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [above, setAbove] = useState(false);
+
+  /*
+   * The label sits inside the canvas and the canvas clips its overflow, so a
+   * menu opened under a low label is cut off. Measure both sides of the label
+   * against the canvas and open upward when that side has more room. The menu
+   * is inside the zoomed viewport, so its layout height is scaled into screen
+   * pixels before the comparison.
+   */
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const anchor = menu?.parentElement;
+    const labelButton = anchor?.querySelector<HTMLElement>('.board-edge__label') ?? null;
+    if (menu === null || labelButton === null) return;
+
+    const canvas = menu.closest('.board__canvas');
+    const bounds = (canvas ?? document.body).getBoundingClientRect();
+    const labelRect = labelButton.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    const scale = menu.offsetHeight > 0 ? menuRect.height / menu.offsetHeight : 1;
+    const wanted = menu.scrollHeight * scale + MENU_GAP + MENU_EDGE_GAP;
+
+    const roomBelow = bounds.bottom - labelRect.bottom;
+    const roomAbove = labelRect.top - bounds.top;
+    setAbove(roomBelow < wanted && roomAbove > roomBelow);
+  }, [edge.id]);
 
   useEffect(() => {
     const input = inputRef.current;
@@ -58,7 +89,8 @@ export function EdgeMenu({ edge, onClosed }: EdgeMenuProps) {
 
   return (
     <div
-      className="board-edge__menu nodrag nopan"
+      ref={menuRef}
+      className={`board-edge__menu nodrag nopan${above ? ' board-edge__menu--above' : ''}`}
       role="group"
       aria-label="Relation"
       onPointerDown={(event) => event.stopPropagation()}

@@ -29,6 +29,9 @@ import '@xyflow/react/dist/style.css';
 import type { BoardEdge, BoardNode, BoardViewport } from '../../lib/db/types';
 import { buildBoardGraph, type BoardGraphRefs } from './boardGraph';
 import {
+  BOARD_FIT_MAX_ZOOM,
+  BOARD_FIT_MIN_ZOOM,
+  BOARD_FIT_PADDING,
   canConnect,
   clampCardIntoGroup,
   groupAtPoint,
@@ -377,7 +380,14 @@ export function BoardCanvas({
 
   const viewportProps =
     initialViewport === null
-      ? { fitView: true, fitViewOptions: { padding: 0.24, maxZoom: 1 } }
+      ? {
+          fitView: true,
+          fitViewOptions: {
+            padding: BOARD_FIT_PADDING,
+            minZoom: BOARD_FIT_MIN_ZOOM,
+            maxZoom: BOARD_FIT_MAX_ZOOM,
+          },
+        }
       : { defaultViewport: initialViewport };
 
   return (

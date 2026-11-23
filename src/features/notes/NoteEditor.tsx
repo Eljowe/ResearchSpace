@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { z } from 'zod';
 import { firstHeading, renderNotePreview } from '../../lib/markdown';
@@ -129,6 +137,8 @@ interface NoteEditorProps {
   onRetrySources: () => void;
   onSaved: (note: NoteRecord) => void;
   onDelete: (note: NoteRecord) => void;
+  /** The narrow-window drawer toggle; `null` while the list is a column. */
+  listToggle?: ReactNode;
 }
 
 /**
@@ -147,6 +157,7 @@ export function NoteEditor({
   onRetrySources,
   onSaved,
   onDelete,
+  listToggle,
 }: NoteEditorProps) {
   const navigate = useNavigate();
   const storedTitle = note.title ?? '';
@@ -480,6 +491,7 @@ export function NoteEditor({
           {statusLabel(status, savedAt)}
         </span>
         <div className="note-editor__actions">
+          {listToggle}
           <button
             type="button"
             className="btn btn--sm btn--ghost"

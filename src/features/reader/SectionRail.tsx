@@ -9,8 +9,12 @@ export interface SectionRailProps {
   annotationCount: number;
   /** Annotation count per section id, from `annotationCountsBySection`. */
   annotationCounts?: Readonly<Record<string, number>> | undefined;
-  /** The annotation inspector, mounted below the section list. */
+  /** The annotation inspector, mounted below the section list in full mode. */
   annotationPanel?: ReactNode | undefined;
+  /** True below the `full` shell mode: the rail is a bare glyph strip. */
+  glyph?: boolean;
+  /** True when the toolbar's Sections toggle closed the rail. */
+  collapsed?: boolean;
   readingStatus: ReadingStatus;
   backlinkCount: number;
   onSelect: (section: RailSection) => void;
@@ -18,9 +22,11 @@ export interface SectionRailProps {
 }
 
 /**
- * Left rail: detected sections with kind glyph, title and page. Below 1100 px
- * CSS collapses it to a glyph strip; the buttons keep their full labels so
- * screen readers and the keyboard are unaffected by the visual collapse.
+ * Left rail: detected sections with kind glyph, title and page. Below `full`
+ * the CSS collapses it to a glyph strip; the buttons keep their full labels so
+ * screen readers and the keyboard are unaffected by the visual collapse. The
+ * toolbar owns the annotation toggle at every width, so the rail head is just
+ * its title.
  */
 export function SectionRail({
   sections,
@@ -29,13 +35,26 @@ export function SectionRail({
   annotationCount,
   annotationCounts,
   annotationPanel,
+  glyph = false,
+  collapsed = false,
   readingStatus,
   backlinkCount,
   onSelect,
   onOpenBacklinks,
 }: SectionRailProps) {
   return (
-    <aside className="reader-rail" aria-label="Sections">
+    <aside
+      id="reader-rail"
+      className={[
+        'reader-rail',
+        glyph ? 'reader-rail--glyph' : '',
+        collapsed ? 'reader-rail--collapsed' : '',
+      ]
+        .filter((name) => name.length > 0)
+        .join(' ')}
+      aria-label="Sections"
+      hidden={collapsed}
+    >
       <div className="reader-rail__head">
         <h2 className="reader-rail__title">Sections</h2>
         <span className="reader-rail__mark" aria-hidden="true">

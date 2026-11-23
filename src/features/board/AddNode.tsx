@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -168,6 +169,19 @@ function candidateMeta(row: BoardCandidateRow): string {
     .join(' · ');
 }
 
+/** The tallest the Add popover grows before its own scrollport takes over. */
+const MENU_MAX_HEIGHT = 320;
+/** Even on a short window the scrollport keeps room for a couple of rows. */
+const MENU_MIN_HEIGHT = 140;
+/** Gap between the popover and the window edge, and between it and its trigger. */
+const MENU_EDGE_GAP = 8;
+const MENU_TRIGGER_GAP = 6;
+
+interface MenuPlacement {
+  above: boolean;
+  maxHeight: number;
+}
+
 /** The header's "Add" popover: kind buttons, then a library picker for paper and note. */
 export function AddNodeMenu({ nodes, sources, notes, canAdd, onAdd }: AddNodeMenuProps) {
   const [open, setOpen] = useState(false);
@@ -176,8 +190,10 @@ export function AddNodeMenu({ nodes, sources, notes, canAdd, onAdd }: AddNodeMen
   const [activeIndex, setActiveIndex] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const [placement, setPlacement] = useState<MenuPlacement | null>(null);
   const baseId = useId();
   const listId = `board-add-list-${baseId}`;
   const searchId = `board-add-search-${baseId}`;
@@ -214,6 +230,46 @@ export function AddNodeMenu({ nodes, sources, notes, canAdd, onAdd }: AddNodeMen
   useEffect(() => {
     if (picking !== null) searchRef.current?.focus();
   }, [picking]);
+
+  /*
+   * The popover opens inside the window at every supported height. The kind
+   * menu and the library picker differ in height, so each open measures the
+   * trigger's room below and above, flips above only when that side is roomier,
+   * and tightens the scrollport to the space that is actually there. The CSS
+   * max-height is the fallback for the first frame.
+   */
+  useLayoutEffect(() => {
+    if (!open) {
+      setPlacement(null);
+      return undefined;
+    }
+
+    const place = (): void => {
+      const trigger = triggerRef.current;
+      const menu = menuRef.current;
+      if (trigger === null || menu === null) return;
+
+      const rect = trigger.getBoundingClientRect();
+      const roomBelow = window.innerHeight - rect.bottom - MENU_TRIGGER_GAP - MENU_EDGE_GAP;
+      const roomAbove = rect.top - MENU_TRIGGER_GAP - MENU_EDGE_GAP;
+      const wanted = Math.min(Math.max(menu.scrollHeight, MENU_MIN_HEIGHT), MENU_MAX_HEIGHT);
+      const above = roomBelow < wanted && roomAbove > roomBelow;
+      const maxHeight = Math.min(
+        MENU_MAX_HEIGHT,
+        Math.max(MENU_MIN_HEIGHT, above ? roomAbove : roomBelow),
+      );
+
+      setPlacement((current) =>
+        current !== null && current.above === above && current.maxHeight === maxHeight
+          ? current
+          : { above, maxHeight },
+      );
+    };
+
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [open, picking]);
 
   const candidates = useMemo((): BoardCandidate[] => {
     if (picking === 'paper') {
@@ -328,7 +384,13 @@ export function AddNodeMenu({ nodes, sources, notes, canAdd, onAdd }: AddNodeMen
       </button>
       {open ? (
         picking === null ? (
-          <div className="board-add__menu" role="group" aria-label="Add a card">
+          <div
+            ref={menuRef}
+            className={`board-add__menu${placement?.above === true ? ' board-add__menu--above' : ''}`}
+            style={placement === null ? undefined : { maxHeight: placement.maxHeight }}
+            role="group"
+            aria-label="Add a card"
+          >
             {BOARD_ADD_KINDS.map((kind) => (
               <button
                 key={kind}
@@ -344,7 +406,11 @@ export function AddNodeMenu({ nodes, sources, notes, canAdd, onAdd }: AddNodeMen
           </div>
         ) : (
           <div
-            className="board-add__menu board-add__menu--picker"
+            ref={menuRef}
+            className={`board-add__menu board-add__menu--picker${
+              placement?.above === true ? ' board-add__menu--above' : ''
+            }`}
+            style={placement === null ? undefined : { maxHeight: placement.maxHeight }}
             role="group"
             aria-label={`Add a ${isPaperPicker ? 'paper' : 'note'}`}
           >

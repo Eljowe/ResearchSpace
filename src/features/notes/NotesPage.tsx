@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { namedDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
+import { useShellMode } from '../../app/useShellMode';
 import { PlusIcon } from '../../components/Icons';
 import { describeError } from '../../lib/errors';
 import { type NoteRecord } from '../../services/contracts';
@@ -13,6 +14,9 @@ import './notes.css';
 
 /** How long a deleted note can be brought back before the row is soft-deleted. */
 const UNDO_WINDOW_MS = 5000;
+
+/** The drawer's target for the toggle's `aria-controls`. */
+const LIST_ID = 'notes-list';
 
 function formatDate(iso: string): string {
   const date = new Date(iso);
@@ -72,6 +76,13 @@ export default function Notes() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [undoNote, setUndoNote] = useState<NoteRecord | null>(null);
+
+  // Below 900 the list is a drawer over the editor, so it starts closed: the
+  // note is what a narrow window should show first. Wide windows ignore the
+  // flag and keep the list as a column.
+  const shellMode = useShellMode();
+  const narrowList = shellMode === 'narrow' || shellMode === 'tight';
+  const [listOpen, setListOpen] = useState(false);
 
   const pendingDelete = useRef<{ id: string; timer: number } | null>(null);
   const notesRef = useRef<NoteRecord[]>([]);
@@ -177,6 +188,7 @@ export default function Notes() {
       const created = await createNote(projectId === undefined ? {} : { projectId });
       setNotes((current) => [created, ...current]);
       setActiveId(created.id);
+      setListOpen(false);
       setBanner(null);
     } catch (caught) {
       setBanner(errorText(caught));
@@ -249,9 +261,32 @@ export default function Notes() {
     [],
   );
 
+  // Only the drawer form needs a toggle; above 900 the list is always a column,
+  // so the control is not rendered at all rather than hidden.
+  const listToggle = narrowList ? (
+    <button
+      type="button"
+      className="btn btn--sm notes__list-toggle"
+      aria-expanded={listOpen}
+      aria-controls={LIST_ID}
+      onClick={() => setListOpen((open) => !open)}
+    >
+      Notes list
+    </button>
+  ) : null;
+
   return (
-    <div className="notes">
-      <aside className="notes__list" aria-label="Note list">
+    <div
+      className="notes"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && listOpen) setListOpen(false);
+      }}
+    >
+      <aside
+        id={LIST_ID}
+        className={listOpen ? 'notes__list notes__list--open' : 'notes__list'}
+        aria-label="Note list"
+      >
         <div className="notes__list-head">
           <div>
             <h1 className="notes__list-title">Notes</h1>
@@ -323,7 +358,12 @@ export default function Notes() {
               type="button"
               className={note.id === activeId ? 'note-item note-item--active' : 'note-item'}
               aria-pressed={note.id === activeId}
-              onClick={() => setActiveId(note.id)}
+              onClick={() => {
+                setActiveId(note.id);
+                // In the drawer the list covers the editor, so choosing a note
+                // reveals what was chosen.
+                setListOpen(false);
+              }}
             >
               <div className="note-item__title">{noteTitle(note)}</div>
               <div className="note-item__meta">
@@ -353,14 +393,21 @@ export default function Notes() {
         ) : null}
 
         {active === null ? (
-          <div className="empty">
-            <p>{loading ? 'Loading notes…' : 'No notes yet - create one.'}</p>
-            {loading ? null : (
-              <button type="button" className="btn btn--sm" onClick={() => void create()}>
-                New note
-              </button>
+          <>
+            {listToggle === null ? null : (
+              <div className="notes__editor-head">
+                <div className="note-editor__actions">{listToggle}</div>
+              </div>
             )}
-          </div>
+            <div className="empty">
+              <p>{loading ? 'Loading notes…' : 'No notes yet - create one.'}</p>
+              {loading ? null : (
+                <button type="button" className="btn btn--sm" onClick={() => void create()}>
+                  New note
+                </button>
+              )}
+            </div>
+          </>
         ) : (
           <NoteEditor
             key={active.id}
@@ -371,6 +418,7 @@ export default function Notes() {
             onRetrySources={retrySources}
             onSaved={handleSaved}
             onDelete={requestDelete}
+            listToggle={listToggle}
           />
         )}
       </section>

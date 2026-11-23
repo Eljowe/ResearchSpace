@@ -25,6 +25,8 @@
 
 The shell is constant: the rail carries the app mark and the primary nav (Library, Reader, Board, Notes, Search, Settings); the top bar holds the app name, the search field, the project chip and the model menu. There is no separate settings button. `Ctrl+K` focuses the search field.
 
+The shell has four width modes, and the 640x480 window minimum lands in the tightest: `full` at 1100 px and up (the shipped look), `compact` at 900-1099 (the rail becomes icons, the app name stays and the search shrinks), `narrow` at 720-899 (the app name and the `Ctrl+K` hint go), and `tight` at 640-719 (the shortest icon rail; the project chip and model pill truncate to their caps). Every control keeps its hit area, focus ring, title and accessible name; only text gives way, and it grows back when there is room. Widths below 640 (phone widths) never render.
+
 The top-bar status pill is a model menu. It lists the models this machine can actually run: the installed local (Ollama) tags, the models of providers with a stored key, and Mock. The current choice carries a check, and each row names its basis as a compact note (`installed`, `subscription`, the list price such as `$3 / $15 per 1M`, or `no price listed`). Choosing a row saves provider and model together through the settings store, so the shell and every screen follow without a reload. The menu also offers `Model settings…`, and it has loading (`Checking what you can use…`), empty (Mock only) and failed (one sentence with `Try again`) states.
 
 ## 3. Library
@@ -49,7 +51,7 @@ The top-bar status pill is a model menu. It lists the models this machine can ac
 
 - Row: checkbox, title (one line, ellipsis), authors (one line), year, venue, reading-status dot, coverage badge or `--`.
 - Coverage `< 80%` shows amber with `!`; clicking opens the coverage panel.
-- Selected row shows a right-side inspector when the window is >= 1280 px; below that, the inspector is a drawer. Inspector: metadata, abstract, tags, reading status, actions (Open, Generate brief, Export citation, Delete).
+- Selected row: below 1100 px the project and collection sidebar becomes a `Projects and filters` disclosure (from 1280 px it sits beside the list as a column); below 900 px the rows are stacked cards (title, status, actions) instead of seven columns. The metadata inspector is the third column at >= 1800 px; otherwise it sits under the list at its 640 px reading width with its own scroll. Inspector: metadata, abstract, tags, reading status, actions (Open, Generate brief, Export citation, Delete).
 - Delete is in the inspector only. It opens an inline confirmation: “Delete “<title>”? Its notes and briefs stay; the PDF stays on disk.” Cancel keeps the paper; confirming soft-deletes it, clears the selection, drops the row and its counts, and shows a notice naming the paper. A failure stays inline in the inspector.
 - Sorting: Added, Title, Year, Last read. Filters combine: status, tag, has PDF, metadata incomplete.
 - Bulk actions on selection: tag, set status, export, delete.
@@ -104,7 +106,7 @@ Import states per item: `queued`, `copying`, `hashing`, `metadata`, `extracting`
 
 ## 5. Reader
 
-Three panes, resizable, widths persisted per window size. Minimum window 1100 px; below that the rail collapses to icons and the brief can be toggled.
+Three panes, resizable, widths persisted per window size. Minimum window 640x480. The rail keeps its labels at 1100 px and up, becomes a glyph strip below that, and can be collapsed entirely with a persisted toggle; the brief and notes sit inline at 900 px and up and float over the document below it; below 1680 px only one auxiliary pane stays open. The document keeps a 420 px measure in `full`/`compact`, 320 px in `narrow` and 300 px in `tight`.
 
 ```
 +--------------------------------------------------------------------------+
@@ -134,6 +136,7 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 
 ### 5.1 Rail
 
+- The rail resizes between 180 and 420 px (220 px by default) with a drag handle, and its head carries a collapse toggle that persists across reloads; below 1100 px it shows as a 48 px glyph strip.
 - Sections tree from detection, indented by level; current section highlighted from scroll position.
 - Toggle between Sections and Annotations; annotations listed by page with colour dot and first words.
 - Clicking a section scrolls the PDF to its start; clicking an annotation jumps to its rects.
@@ -141,6 +144,7 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 
 ### 5.2 Brief pane
 
+- The brief is closed by default on a fresh window below 900 px; its toggle exists at every width, and the pane is an inline column at 900 px and up while it floats over the document below that.
 - Header: coverage badge, model used (small), regenerate menu (whole paper / this section).
 - Header model chip reads "Local, <model>" when the brief came from Local (Ollama); hosted briefs keep their provider and model label.
 - Local privacy: under the chip, one line says "Runs on this machine via Ollama; no text leaves this computer." The first-generation acknowledgement is not required for Mock or Local.
@@ -169,7 +173,7 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 
 ### 5.4 Notes margin
 
-- Toolbar toggle `Notes` (`aria-expanded`) opens a 300 px margin on the right; it starts closed and the choice is remembered for the session. Below 900 px the margin overlays the document instead of shrinking it.
+- Toolbar toggle `Notes` (`aria-expanded`) opens a margin on the right that resizes between 260 and 560 px (300 px by default) with its own handle; it starts closed and the choice is remembered for the session. Below 900 px the margin overlays the document instead of shrinking it.
 - The margin lists the notes whose Markdown cites the open paper (`[@citeKey]`), newest first, with the title (or "Untitled note") and the first meaningful body line. The count reads "N on this paper".
 - The composer requires a body; a title alone is not saved. A saved note is an ordinary note filed under the active project, and the panel appends the paper's `[@citeKey]` when the body does not already cite it, so the note is backlinked here and appears on the Notes screen. A link with no library row saves the note unlinked and says so; it never borrows the sample paper's cite key.
 - Clicking a row expands an inline editor with the same 800 ms autosave as the Notes screen, `Ctrl+Enter` to save now, and `Esc` or Close to flush and collapse. Leaving the panel or opening another paper flushes the latest edit; a failed save keeps the editor open with Retry.
@@ -248,6 +252,7 @@ Anchored passage (`?focus=<refId>`): when the ref carries an anchor, the same ru
 ```
 
 - Editor is Markdown with a formatting toolbar and a live preview toggle; autosave after 800 ms idle, with "Saved 12:04" status.
+- At 900 px and above the note list is a column. Below 900 it is a drawer opened by `Notes list`: it starts closed, closes on `Esc` or when a note is chosen, and leaves the editor at least 320 px so `Cite` and the save state stay reachable.
 - `Ctrl+Shift+C` or the `Cite` button opens the citation picker: search library, choose paper, optionally choose an annotation/claim quote, insert `[@key]` or `[@key, p. 4]`. The passage is stored in `note_refs`.
 - References section is generated at the bottom of the note from cited keys; it is not editable text.
 - Backlinks panel lists papers and passages referencing this note; "Open" jumps to the anchored PDF passage.
@@ -293,6 +298,8 @@ Empty query shows recent searches and suggested tags. No results: "No matches fo
 ```
 
 - Canvas pan with drag on empty space or space+drag; zoom with wheel+Ctrl; minimap bottom-right; fit view `0`.
+- The first fit and the `Fit` button keep a legible zoom floor (`0.65`, `BOARD_FIT_MIN_ZOOM`): a short window shows fewer, readable cards and the rest is a pan away, instead of the whole board shrunk to label slivers. Wheel zoom still goes down to `0.25` when the user asks for it. Cards keep a 180 px layout width floor and their title stays clamped to two lines at every zoom.
+- The `Add` popover and the relation menu open inside the window at every supported height: each measures the room above and below its trigger, opens upward when that side is roomier, and scrolls its own overflow inside `min(320px, 100dvh - 140px)`.
 - Node click selects; double-click opens the paper or note; `Enter` opens the selected node. Node drag is local until drop, then one debounced update.
 - A paper card reads as a small content-sized record: kicker, a title of at most two lines, a two-line summary of the abstract (absent when the paper has none), first author and year, then a quiet gray origin line. A title-only card is compact; the summary and origin line grow the card instead of leaving an empty band. After a rename the origin line reads `was: <previous title>`; otherwise it carries the paper's URL, or `doi:<doi>` when only a DOI is known.
 - `Rename` on a paper or group card swaps the title for an inline field: Enter or blur saves, Escape cancels, and clearing the field returns the live library title (the stored rename is emptied, not defaulted).

@@ -684,6 +684,7 @@ export function ProjectChip() {
   const rootRef = useRef<HTMLDivElement>(null);
   const active = activeProjectOf(state);
   const options = visibleProjects(state);
+  const chipLabel = `Project: ${active === undefined ? 'All projects' : projectLabel(active)}`;
 
   const close = useCallback((): void => {
     setOpen(false);
@@ -770,10 +771,11 @@ export function ProjectChip() {
       <button
         ref={triggerRef}
         type="button"
-        className="chip"
+        className="chip project-chip__trigger"
+        title={chipLabel}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Project: ${active === undefined ? 'All projects' : projectLabel(active)}`}
+        aria-label={chipLabel}
         onClick={() => {
           if (open) close();
           else setOpen(true);
@@ -788,7 +790,7 @@ export function ProjectChip() {
         <span aria-hidden="true" style={{ opacity: 0.65 }}>
           Project
         </span>
-        <strong style={{ fontWeight: 600 }}>
+        <strong className="project-chip__name" style={{ fontWeight: 600 }}>
           {active === undefined ? 'All projects' : active.name}
         </strong>
         {active?.archivedAt == null ? null : (

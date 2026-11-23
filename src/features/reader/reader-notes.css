@@ -10,9 +10,9 @@
 
 .reader-notes {
   display: flex;
-  flex: 0 0 300px;
+  flex: 0 0 var(--reader-notes-width, 300px);
   flex-direction: column;
-  width: 300px;
+  width: var(--reader-notes-width, 300px);
   min-width: 0;
   min-height: 0;
   border-left: 1px solid var(--line);
@@ -199,23 +199,26 @@
   outline-offset: 1px;
 }
 
-@media (max-width: 1099px) {
-  .reader-notes {
-    flex-basis: 260px;
-    width: 260px;
-  }
+/*
+ * The notes margin is a column while the document has room (full and compact,
+ * plus any single-aux width) and floats over the document in the two narrowest
+ * modes. The shell mode is carried by `<html data-shell>`, so no width is
+ * repeated here. In the overlay modes the resize handle has nothing to move:
+ * the pane covers the document rather than sharing the flow.
+ */
+:root:is([data-shell='narrow'], [data-shell='tight']) .reader-notes {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  width: min(var(--reader-notes-width, 300px), 82vw);
+  box-shadow: var(--shadow-card);
 }
 
-@media (max-width: 899px) {
-  .reader-notes {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 30;
-    width: min(320px, 82vw);
-    box-shadow: var(--shadow-card);
-  }
+:root:is([data-shell='narrow'], [data-shell='tight']) .resize-handle--notes,
+.reader:not(.reader--notes-open) .resize-handle--notes {
+  display: none;
 }
 
 /*
@@ -252,9 +255,12 @@
 }
 
 /*
- * The margin yields the last few pixels a narrow window cannot give, so the
- * document keeps its 420 px measure and the margin's own controls are not
- * clipped at the right edge. Wider windows keep the full column width.
+ * The margin is a variable column (260-560 px, 300 px by default) with its own
+ * resize handle. It yields width before the document drops under its floor, so
+ * the document keeps its per-mode measure (420 px in full/compact, 320 px in
+ * narrow, 300 px in tight) and the margin's own controls are not clipped at the
+ * right edge. Below 900 px the margin is an overlay and the document keeps its
+ * full width.
  */
 .reader-notes {
   flex-shrink: 1;

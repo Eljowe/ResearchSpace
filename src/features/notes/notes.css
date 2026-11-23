@@ -67,6 +67,9 @@ input.notes__title-input:focus-visible {
 }
 
 .note-editor__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-left: auto;
 }
 

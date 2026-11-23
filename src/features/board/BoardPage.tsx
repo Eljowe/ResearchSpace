@@ -20,6 +20,9 @@ import { AddNodeMenu, useBoardAdd } from './AddNode';
 import { BoardCanvas } from './BoardCanvas';
 import type { BoardGraphRefs } from './boardGraph';
 import {
+  BOARD_FIT_MAX_ZOOM,
+  BOARD_FIT_MIN_ZOOM,
+  BOARD_FIT_PADDING,
   canConnect,
   filterBoardEdgesForNodes,
   filterBoardNodesByProject,
@@ -317,7 +320,12 @@ export default function BoardPage() {
   }, []);
 
   const fitView = (): void => {
-    void instanceRef.current?.fitView({ padding: 0.24, maxZoom: 1, duration: 250 });
+    void instanceRef.current?.fitView({
+      padding: BOARD_FIT_PADDING,
+      minZoom: BOARD_FIT_MIN_ZOOM,
+      maxZoom: BOARD_FIT_MAX_ZOOM,
+      duration: 250,
+    });
   };
 
   const isEmpty = visibleNodes.length === 0;

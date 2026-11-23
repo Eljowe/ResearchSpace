@@ -103,6 +103,17 @@
   min-height: 132px;
 }
 
+/*
+ * A fitted card keeps a readable floor. The kind widths above are already
+ * wider than this, so the guard is for a squeezed flex parent or a future
+ * kind: the title never collapses to a sliver beside the meta and foot lines.
+ */
+.board-node--paper,
+.board-node--note,
+.board-node--text {
+  min-width: 180px;
+}
+
 /* A squeezed flex child had height 0 and painted its text over the foot hint. */
 .board-node__body {
   min-height: 1.4em;
@@ -455,6 +466,26 @@
 /* --------------------------------------------------------- add picker */
 
 /*
+ * Short windows: the popover and the relation menu get their own scrollport
+ * instead of running off the bottom of the window. `AddNodeMenu` measures the
+ * trigger's real room and writes a tighter max-height; this rule is both the
+ * first-frame fallback and the ceiling.
+ */
+.board-add__menu,
+.board-edge__menu {
+  max-height: min(320px, calc(100dvh - 140px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Flipped above its trigger when the space below cannot hold it. */
+.board-add__menu--above,
+.board-edge__menu--above {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+/*
  * A second panel in the same popover, never a dialog: the picker sheet takes
  * the tinted ground, rows stay on paper, and only hover/active take the tint
  * back. Hairlines separate rows; nothing is nested in a card.
@@ -464,6 +495,15 @@
   gap: 0;
   padding: 0;
   background: var(--panel-2);
+}
+
+/*
+ * Inside the clamped picker the row list gives up height before the panel
+ * scrolls: the title and the search field stay put and only the rows move.
+ */
+.board-add__menu--picker .board-add__list {
+  flex: 0 1 auto;
+  min-height: 0;
 }
 
 .board-add__picker-title {

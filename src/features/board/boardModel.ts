@@ -342,6 +342,21 @@ export const MIN_BOARD_ZOOM = 0.25;
 export const MAX_BOARD_ZOOM = 2;
 export const DEFAULT_BOARD_VIEWPORT: BoardViewport = { x: 0, y: 0, zoom: 1 };
 
+/** Breathing room the fit leaves around the layout, on each axis. */
+export const BOARD_FIT_PADDING = 0.24;
+
+/**
+ * Fitting never zooms out past legibility. A card title is 14px, so 0.65 is
+ * the last scale that keeps it above the 9px readable floor; a short window
+ * then shows fewer cards at a usable size and the rest is a pan away, instead
+ * of the whole board at a 13px label. The manual wheel/keyboard floor stays
+ * `MIN_BOARD_ZOOM`, so zooming out further is still the user's choice.
+ */
+export const BOARD_FIT_MIN_ZOOM = 0.65;
+
+/** The fit never zooms in past 1: a nearly empty board is not blown up. */
+export const BOARD_FIT_MAX_ZOOM = 1;
+
 export function clampBoardZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) return DEFAULT_BOARD_VIEWPORT.zoom;
   return Math.min(MAX_BOARD_ZOOM, Math.max(MIN_BOARD_ZOOM, zoom));
