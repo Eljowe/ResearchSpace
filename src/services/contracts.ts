@@ -11,6 +11,7 @@ import { briefSchema } from '../lib/brief/schema';
 import { cslItemSchema } from '../lib/csl/schema';
 import { BOARD_EDGE_KINDS, BOARD_NODE_KINDS } from '../lib/db/types';
 import { isHttpsUrl } from './llm/openai-compatible';
+import { pageTextSchema, paperLayoutSchema } from './pdf/schema';
 
 /**
  * Error codes mirror `ErrorCode` in `src-tauri/src/error.rs` and the taxonomy
@@ -485,6 +486,70 @@ export const sourcePdfReadResultSchema = z.object({
 });
 
 export type SourcePdfReadResult = z.infer<typeof sourcePdfReadResultSchema>;
+
+/**
+ * Extraction cache contracts (TASKS M8-02); mirror `ExtractionCacheRead`,
+ * `ExtractionCacheWrite` and `MissReason` in
+ * `src-tauri/src/commands/extraction.rs`.
+ *
+ * A hit carries both stored halves, so a tampered or stale-but-matching entry
+ * fails the hit here rather than reaching the reader as a half-trusted
+ * extraction. Rust owns the key: `sha256(extractorVersion + "\0" + hash)`, and
+ * it writes the two opaque JSON blobs; their shape is this file's business.
+ */
+export const EXTRACT_HASH_PATTERN = /^[a-f0-9]{64}$/;
+
+/** Why a read returned no extraction; `no-hash` is a source with no content hash. */
+export const EXTRACTION_CACHE_MISS_REASONS = [
+  'not-found',
+  'version',
+  'hash',
+  'malformed',
+  'too-large',
+  'no-hash',
+] as const;
+
+export const extractionCacheMissReasonSchema = z.enum(EXTRACTION_CACHE_MISS_REASONS);
+
+export type ExtractionCacheMissReason = z.infer<typeof extractionCacheMissReasonSchema>;
+
+/** The `text.json` half of an entry: `ExtractionResult` minus `layout`. */
+export const cachedTextExtractionSchema = z.object({
+  extractorVersion: z.string().min(1),
+  docText: z.string(),
+  pages: z.array(pageTextSchema),
+  warnings: z.array(z.string()),
+});
+
+export type CachedTextExtraction = z.infer<typeof cachedTextExtractionSchema>;
+
+/** The `layout.json` half: the text-layer layout the anchor resolver draws on. */
+export const cachedLayoutSchema = paperLayoutSchema;
+
+export type CachedLayout = z.infer<typeof cachedLayoutSchema>;
+
+/** `extraction_cache_read` response: one hit with both halves, or a miss reason. */
+export const extractionCacheReadSchema = z.discriminatedUnion('state', [
+  z.object({
+    state: z.literal('hit'),
+    extractHash: z.string().regex(EXTRACT_HASH_PATTERN),
+    text: cachedTextExtractionSchema,
+    layout: cachedLayoutSchema,
+  }),
+  z.object({
+    state: z.literal('miss'),
+    reason: extractionCacheMissReasonSchema,
+  }),
+]);
+
+export type ExtractionCacheRead = z.infer<typeof extractionCacheReadSchema>;
+
+/** `extraction_cache_write` response: the cache key Rust computed and stored. */
+export const extractionCacheWriteResultSchema = z.object({
+  extractHash: z.string().regex(EXTRACT_HASH_PATTERN),
+});
+
+export type ExtractionCacheWriteResult = z.infer<typeof extractionCacheWriteResultSchema>;
 
 /**
  * Search contracts; mirror `SearchHit` in `src-tauri/src/db/search.rs` and the
@@ -1876,6 +1941,8 @@ export const commandResultSchemas = {
   source_reading_status_set: sourceReadingStatusResultSchema,
   source_delete: sourceDeleteResultSchema,
   source_pdf_read: sourcePdfReadResultSchema,
+  extraction_cache_read: extractionCacheReadSchema,
+  extraction_cache_write: extractionCacheWriteResultSchema,
   search_all: searchResultSchema,
   source_fts_body_set: sourceBodySetResultSchema,
   sources_fts_backfill: sourcesBackfillResultSchema,

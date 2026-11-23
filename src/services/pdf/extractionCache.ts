@@ -4,9 +4,10 @@
  * A PDF is extracted once; `text.json` and `layout.json` beside it hold the
  * effective extraction so reopening never re-runs pdf.js (and, once OCR lands,
  * never re-recognises pages). Rust owns the files, the paths, and the cache key:
- * `sha256(extractorVersion + "\0" + sources.content_hash)`. This module owns the
- * payload shape, parses every response at the IPC boundary, and decides what a
- * cache problem means to the caller — always a miss, never a failed load.
+ * `sha256(extractorVersion + "\0" + sources.content_hash)`. The entry's wire
+ * shape lives in `contracts.ts` with every other command contract; this module
+ * parses every response at the IPC boundary and decides what a cache problem
+ * means to the caller — always a miss, never a failed load.
  *
  * A hit needs both halves, both parse, their keys agree, and their key is the
  * expected one. Anything else is a whole miss; a stale entry is simply
@@ -17,52 +18,39 @@ import { z } from 'zod';
 
 import type { ExtractOptions } from './extract';
 import type { PdfExtractor } from './extractor';
+import { extractionResultSchema, type ExtractionResult } from './schema';
 import {
-  extractionResultSchema,
-  pageTextSchema,
-  paperLayoutSchema,
-  type ExtractionResult,
-} from './schema';
-import { parseCommandResult, toCommandError } from '../contracts';
-import { isTauriRuntime } from '../ipc';
-
-/** Lowercase hexadecimal SHA-256, as Rust writes it. */
-export const EXTRACT_HASH_PATTERN = /^[a-f0-9]{64}$/;
-
-/**
- * Why a read returned no extraction; mirrors `MissReason` in
- * `src-tauri/src/commands/extraction.rs`.
- */
-export const EXTRACTION_CACHE_MISS_REASONS = [
-  'not-found',
-  'version',
-  'hash',
-  'malformed',
-  'too-large',
-  'no-hash',
-] as const;
-
-export const extractionCacheMissReasonSchema = z.enum(EXTRACTION_CACHE_MISS_REASONS);
-
-export type ExtractionCacheMissReason = z.infer<typeof extractionCacheMissReasonSchema>;
+  extractionCacheReadSchema,
+  extractionCacheWriteResultSchema,
+  parseCommandResult,
+  toCommandError,
+  type CachedLayout,
+  type CachedTextExtraction,
+  type ExtractionCacheRead,
+} from '../contracts';
+import { invoke } from '../ipc';
 
 /**
- * The `text.json` payload: `ExtractionResult` minus `layout`. Written by this
- * module, read back through the same schema, and `payload` to Rust.
+ * The cache entry's wire schemas live in `contracts.ts` beside every other
+ * command contract; these re-exports keep the cache's own surface here.
  */
-export const cachedTextExtractionSchema = z.object({
-  extractorVersion: z.string().min(1),
-  docText: z.string(),
-  pages: z.array(pageTextSchema),
-  warnings: z.array(z.string()),
-});
+export {
+  EXTRACT_HASH_PATTERN,
+  EXTRACTION_CACHE_MISS_REASONS,
+  cachedLayoutSchema,
+  cachedTextExtractionSchema,
+  extractionCacheMissReasonSchema,
+  extractionCacheReadSchema,
+  extractionCacheWriteResultSchema,
+} from '../contracts';
 
-export type CachedTextExtraction = z.infer<typeof cachedTextExtractionSchema>;
-
-/** The `layout.json` payload: the text-layer layout the anchor resolver draws on. */
-export const cachedLayoutSchema = paperLayoutSchema;
-
-export type CachedLayout = z.infer<typeof cachedLayoutSchema>;
+export type {
+  CachedLayout,
+  CachedTextExtraction,
+  ExtractionCacheMissReason,
+  ExtractionCacheRead,
+  ExtractionCacheWriteResult,
+} from '../contracts';
 
 /** Both halves of the cache, as one object the writer hands to the IPC seam. */
 export interface CachedExtractionPayload {
@@ -71,36 +59,8 @@ export interface CachedExtractionPayload {
 }
 
 /**
- * `extraction_cache_read` response; mirrors `ExtractionCacheRead` in
- * `src-tauri/src/commands/extraction.rs`. The payloads are parsed here, so a
- * tampered or stale-but-matching entry fails the hit rather than reaching the
- * reader as a half-trusted extraction.
- */
-export const extractionCacheReadSchema = z.discriminatedUnion('state', [
-  z.object({
-    state: z.literal('hit'),
-    extractHash: z.string().regex(EXTRACT_HASH_PATTERN),
-    text: cachedTextExtractionSchema,
-    layout: cachedLayoutSchema,
-  }),
-  z.object({
-    state: z.literal('miss'),
-    reason: extractionCacheMissReasonSchema,
-  }),
-]);
-
-export type ExtractionCacheRead = z.infer<typeof extractionCacheReadSchema>;
-
-/** `extraction_cache_write` response; mirrors `ExtractionCacheWrite`. */
-export const extractionCacheWriteResultSchema = z.object({
-  extractHash: z.string().regex(EXTRACT_HASH_PATTERN),
-});
-
-export type ExtractionCacheWriteResult = z.infer<typeof extractionCacheWriteResultSchema>;
-
-/**
- * The cache transport. Injected in tests and absent in a plain browser, where
- * there is no app data directory to cache into.
+ * The cache transport. The default goes through `services/ipc.invoke`; tests
+ * inject one so no command is called.
  */
 export interface ExtractionCacheIpc {
   read(sourceId: string, extractorVersion: string): Promise<unknown>;
@@ -113,40 +73,33 @@ export interface ExtractionCacheIpc {
 }
 
 /** Warning returned when the stored extraction could not be used. */
-export const CACHE_READ_WARNING =
-  'The stored extraction was unreadable and has been recomputed.';
+export const CACHE_READ_WARNING = 'The stored extraction was unreadable and has been recomputed.';
 
 /** Warning returned when the extraction could not be written. */
 export const CACHE_WRITE_WARNING =
   'The extraction could not be cached; it will be recomputed next time.';
 
 /**
- * The live Tauri transport. It calls the command directly instead of
- * `services/ipc.invoke`, whose response registry (`src/services/contracts.ts`)
- * does not yet list these two commands; the response is parsed here with the
- * schemas above, and errors normalise to `IpcError` exactly as `invoke` does.
+ * The live transport. `services/ipc.invoke` calls Rust in Tauri and the
+ * in-memory registry fixture in a browser, so both runtimes take one path and
+ * one set of zod contracts.
  */
-const tauriExtractionCacheIpc: ExtractionCacheIpc = {
-  async read(sourceId, extractorVersion) {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return invoke('extraction_cache_read', { sourceId, extractorVersion });
-  },
+const invokeExtractionCacheIpc: ExtractionCacheIpc = {
+  read: (sourceId, extractorVersion) =>
+    invoke('extraction_cache_read', { sourceId, extractorVersion }),
 
-  async write(input) {
-    const { invoke } = await import('@tauri-apps/api/core');
-    return invoke('extraction_cache_write', input);
-  },
+  write: (input) => invoke('extraction_cache_write', input),
 };
 
-/** The cache for the current runtime: on disk in Tauri, disabled in a browser. */
-export function defaultExtractionCacheIpc(): ExtractionCacheIpc | null {
-  return isTauriRuntime() ? tauriExtractionCacheIpc : null;
+/**
+ * The cache for the current runtime: on disk in Tauri, an in-memory fixture in
+ * a browser (see `ipcRegistry`). The fixture is never persisted.
+ */
+export function defaultExtractionCacheIpc(): ExtractionCacheIpc {
+  return invokeExtractionCacheIpc;
 }
 
-async function invokeCommand<T>(
-  schema: z.ZodType<T>,
-  call: () => Promise<unknown>,
-): Promise<T> {
+async function invokeCommand<T>(schema: z.ZodType<T>, call: () => Promise<unknown>): Promise<T> {
   let raw: unknown;
   try {
     raw = await call();
@@ -163,11 +116,9 @@ async function invokeCommand<T>(
 export async function readExtractionCache(
   sourceId: string,
   extractorVersion: string,
-  ipc: ExtractionCacheIpc = tauriExtractionCacheIpc,
+  ipc: ExtractionCacheIpc = invokeExtractionCacheIpc,
 ): Promise<ExtractionCacheRead> {
-  return invokeCommand(extractionCacheReadSchema, () =>
-    ipc.read(sourceId, extractorVersion),
-  );
+  return invokeCommand(extractionCacheReadSchema, () => ipc.read(sourceId, extractorVersion));
 }
 
 /**
@@ -179,7 +130,7 @@ export async function writeExtractionCache(
   sourceId: string,
   extractorVersion: string,
   payload: CachedExtractionPayload,
-  ipc: ExtractionCacheIpc = tauriExtractionCacheIpc,
+  ipc: ExtractionCacheIpc = invokeExtractionCacheIpc,
 ): Promise<string> {
   const result = await invokeCommand(extractionCacheWriteResultSchema, () =>
     ipc.write({ sourceId, extractorVersion, ...payload }),
@@ -207,8 +158,9 @@ export interface LoadExtractionInput {
   /** Passed to `extractor.extract`; the renderer supplies its pdf.js handle here. */
   extractOptions?: ExtractOptions;
   /**
-   * Cache transport. Omitted: on disk in Tauri, disabled in a browser. `null`
-   * disables it explicitly, for callers that must not touch the cache.
+   * Cache transport. Omitted: `defaultExtractionCacheIpc()` — on disk in Tauri,
+   * the in-memory registry fixture in a browser. `null` disables it explicitly,
+   * for callers that must not touch the cache.
    */
   ipc?: ExtractionCacheIpc | null;
 }
@@ -228,9 +180,7 @@ export interface LoadedExtraction {
  * A read failure, a miss, and a payload that no longer parses all end the same
  * way — extract and overwrite. A write failure still returns the extraction.
  */
-export async function loadExtraction(
-  input: LoadExtractionInput,
-): Promise<LoadedExtraction> {
+export async function loadExtraction(input: LoadExtractionInput): Promise<LoadedExtraction> {
   const ipc = input.ipc === undefined ? defaultExtractionCacheIpc() : input.ipc;
   let warning: string | undefined;
 

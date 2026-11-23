@@ -7,6 +7,8 @@
  * schema fails loudly in tests rather than reaching the UI.
  */
 
+import { z } from 'zod';
+
 import {
   IpcError,
   localLlmCompletePayloadSchema,
@@ -40,6 +42,63 @@ function notInstalledLocalService() {
   return { mode: 'notInstalled' as const, endpoint: '', running: false, models: [] };
 }
 
+/** One stored extraction in the browser fixture; the payloads stay unparsed. */
+interface ExtractionCacheFixtureEntry {
+  extractHash: string;
+  text: unknown;
+  layout: unknown;
+}
+
+/**
+ * Browser-mode extraction cache fixture (TASKS M8-02).
+ *
+ * An in-memory entry per source and extractor version stands in for the app
+ * data directory, so `npm run dev` and browser e2e exercise both a miss and a
+ * hit on the same path the desktop uses. It is a fixture and is never
+ * persisted; Rust owns the real entry and its key
+ * (`sha256(extractorVersion + "\0" + content_hash)`).
+ */
+const extractionCacheFixture = new Map<string, ExtractionCacheFixtureEntry>();
+
+const extractionCacheReadPayloadSchema = z.object({
+  sourceId: z.string().min(1),
+  extractorVersion: z.string().min(1),
+});
+
+const extractionCacheWritePayloadSchema = extractionCacheReadPayloadSchema.extend({
+  text: z.unknown(),
+  layout: z.unknown(),
+});
+
+/** The fixture's cache key: the two arguments Rust combines with the content hash. */
+function fixtureCacheKey(payload: { sourceId: string; extractorVersion: string }): string {
+  return `${payload.sourceId}\u0000${payload.extractorVersion}`;
+}
+
+/**
+ * A stable 64-hex stand-in for Rust's extract hash, derived from the cache key
+ * with FNV-1a so two entries read back different values. Not a content hash.
+ */
+function fixtureExtractHash(key: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < key.length; index += 1) {
+    hash = Math.imul(hash ^ key.charCodeAt(index), 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0').repeat(8);
+}
+
+/** Parses a fixture payload, or fails the call as Rust's argument checks would. */
+function fixturePayload<T>(schema: z.ZodType<T>, payload: unknown): T {
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) {
+    throw new IpcError({
+      code: 'E_VALIDATION',
+      message: 'The extraction cache needs a source id and an extractor version.',
+    });
+  }
+  return parsed.data;
+}
+
 const DEFAULT_HANDLERS: Readonly<Record<string, CommandHandler>> = {
   app_info: () => APP_INFO_FIXTURE,
   /**
@@ -51,6 +110,31 @@ const DEFAULT_HANDLERS: Readonly<Record<string, CommandHandler>> = {
   source_pdf_read: async (payload) => {
     const { sourcePdfReadFallback } = await import('./sources');
     return sourcePdfReadFallback(payload);
+  },
+  /**
+   * Browser-mode `extraction_cache_read` / `extraction_cache_write`: the
+   * in-memory fixture above, so a miss is followed by a hit once the same
+   * source and extractor version were written in this session.
+   */
+  extraction_cache_read: (payload) => {
+    const args = fixturePayload(extractionCacheReadPayloadSchema, payload);
+    const entry = extractionCacheFixture.get(fixtureCacheKey(args));
+    if (entry === undefined) {
+      return { state: 'miss', reason: 'not-found' };
+    }
+    return {
+      state: 'hit',
+      extractHash: entry.extractHash,
+      text: entry.text,
+      layout: entry.layout,
+    };
+  },
+  extraction_cache_write: (payload) => {
+    const args = fixturePayload(extractionCacheWritePayloadSchema, payload);
+    const key = fixtureCacheKey(args);
+    const extractHash = fixtureExtractHash(key);
+    extractionCacheFixture.set(key, { extractHash, text: args.text, layout: args.layout });
+    return { extractHash };
   },
   /**
    * Browser-mode `llm_key_get`. Answers from the session key map, so a direct
@@ -130,9 +214,10 @@ export function unregisterCommand(command: string): void {
   handlers.delete(command);
 }
 
-/** Restores the default fixture handlers; tests call this between cases. */
+/** Restores the default fixture handlers and drops fixture state; tests call this between cases. */
 export function resetCommandRegistry(): void {
   handlers.clear();
+  extractionCacheFixture.clear();
   for (const [command, handler] of Object.entries(DEFAULT_HANDLERS)) {
     handlers.set(command, handler);
   }

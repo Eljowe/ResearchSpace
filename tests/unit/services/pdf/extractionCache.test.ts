@@ -1,12 +1,12 @@
 /**
  * The extraction cache (TASKS M8-02).
  *
- * Everything here runs against an injected IPC seam and a fake extractor: the
- * shape of the two payloads, the hit/miss union, and the rule that a cache
- * problem never fails a load.
+ * Everything here runs against an injected IPC seam, the in-memory browser
+ * registry, and a fake extractor: the shape of the two payloads, the hit/miss
+ * union, and the rule that a cache problem never fails a load.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import type { ExtractionResult } from '../../../../src/services/pdf/schema';
@@ -16,11 +16,15 @@ import {
   CACHE_READ_WARNING,
   CACHE_WRITE_WARNING,
   cachePayloadOf,
+  defaultExtractionCacheIpc,
   extractionCacheReadSchema,
   loadExtraction,
+  readExtractionCache,
+  writeExtractionCache,
   type CachedExtractionPayload,
   type ExtractionCacheIpc,
 } from '../../../../src/services/pdf/extractionCache';
+import { resetCommandRegistry } from '../../../../src/services/ipcRegistry';
 
 const HASH = 'a'.repeat(64);
 const EXTRACTOR_VERSION = 'pdfjs-dist@5.v1';
@@ -73,14 +77,7 @@ describe('the read union', () => {
     const read = extractionCacheReadSchema.parse(hitPayload());
     expect(read.state).toBe('hit');
 
-    for (const reason of [
-      'not-found',
-      'version',
-      'hash',
-      'malformed',
-      'too-large',
-      'no-hash',
-    ]) {
+    for (const reason of ['not-found', 'version', 'hash', 'malformed', 'too-large', 'no-hash']) {
       const miss = extractionCacheReadSchema.parse({ state: 'miss', reason });
       expect(miss.state).toBe('miss');
     }
@@ -250,5 +247,30 @@ describe('writer and reader agree', () => {
     });
 
     expect(reassembled).toEqual(extraction);
+  });
+});
+
+describe('the default transport', () => {
+  afterEach(() => {
+    resetCommandRegistry();
+  });
+
+  it('goes through services/ipc, so browser mode misses then hits the registry fixture', async () => {
+    const ipc = defaultExtractionCacheIpc();
+    const payload = cachePayloadOf(extraction);
+
+    const miss = await readExtractionCache('src-default', EXTRACTOR_VERSION, ipc);
+    expect(miss).toEqual({ state: 'miss', reason: 'not-found' });
+
+    const hash = await writeExtractionCache('src-default', EXTRACTOR_VERSION, payload, ipc);
+    expect(hash).toMatch(/^[a-f0-9]{64}$/);
+
+    const hit = await readExtractionCache('src-default', EXTRACTOR_VERSION, ipc);
+    expect(hit).toEqual({
+      state: 'hit',
+      extractHash: hash,
+      text: payload.text,
+      layout: payload.layout,
+    });
   });
 });

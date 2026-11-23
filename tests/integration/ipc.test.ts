@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   appInfoSchema,
+  extractionCacheReadSchema,
   IpcError,
   parseCommandResult,
   type AppInfo,
@@ -86,5 +87,41 @@ describe('typed IPC', () => {
         expect(error.code).toBe('E_INTERNAL');
       }
     }
+  });
+});
+
+describe('the browser extraction cache fixture (M8-02)', () => {
+  const args = { sourceId: 'src-cache', extractorVersion: 'pdfjs-dist@5.v1' };
+  const text = {
+    extractorVersion: 'pdfjs-dist@5.v1',
+    docText: 'hello',
+    pages: [{ page: 1, charStart: 0, charEnd: 5 }],
+    warnings: [],
+  };
+  const layout = { pageCount: 1, pages: [{ page: 1, width: 10, height: 10 }], items: [] };
+
+  it('misses, then hits what was written in this session', async () => {
+    const miss = await invoke('extraction_cache_read', args);
+    expect(miss).toEqual({ state: 'miss', reason: 'not-found' });
+
+    const written = await invoke<{ extractHash: string }>('extraction_cache_write', {
+      ...args,
+      text,
+      layout,
+    });
+    expect(written.extractHash).toMatch(/^[a-f0-9]{64}$/);
+
+    const hit = extractionCacheReadSchema.parse(await invoke('extraction_cache_read', args));
+    expect(hit).toEqual({ state: 'hit', extractHash: written.extractHash, text, layout });
+  });
+
+  it('rejects a fixture payload that fails the contract instead of returning it', async () => {
+    registerCommand('extraction_cache_read', () => ({ state: 'hit', extractHash: 'abc' }));
+
+    const error = await captureError(invoke('extraction_cache_read', args));
+
+    expect(error).toBeInstanceOf(IpcError);
+    expect(error.code).toBe('E_INTERNAL');
+    expect(error.message).toContain('does not match its contract');
   });
 });
