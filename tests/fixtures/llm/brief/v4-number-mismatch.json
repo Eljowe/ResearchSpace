@@ -1,0 +1,88 @@
+{
+  "id": "v4-number-mismatch",
+  "note": "A result states +3.2 points while its quote reports 8%, so the value is not copied from the source.",
+  "expected": {
+    "accepted": false,
+    "codes": ["E_BRIEF_NUMBER"]
+  },
+  "source": {
+    "title": "Sparse Routing for Efficient Sequence Models",
+    "authors": ["A. Example", "B. Sample"],
+    "year": 2026,
+    "abstract": "We study sparse routing in sequence models and report accuracy gains over dense baselines. Routing sends each token to two of eight experts."
+  },
+  "sections": [
+    {
+      "id": "s1",
+      "text": "We introduce a sparse routing layer that sends each token to two of eight experts. The layer keeps the dense path as a fallback for rare tokens."
+    },
+    {
+      "id": "s2",
+      "text": "Accuracy improves by 8% over the dense baseline on the benchmark. Gains hold across all three model sizes studied."
+    }
+  ],
+  "candidate": {
+    "tldr": "A sparse routing layer sends each token to two experts and improves accuracy over a dense baseline.",
+    "overview": {
+      "contribution": "A sparse routing layer that sends each token to two of eight experts.",
+      "researchQuestion": "Can sparse routing match dense accuracy at lower cost?",
+      "studyType": "empirical",
+      "dataAndSetting": "Three model sizes on a sequence benchmark."
+    },
+    "sections": [
+      {
+        "sectionId": "s1",
+        "summary": "The method adds a sparse routing layer with a dense fallback.",
+        "claims": [
+          {
+            "id": "c1",
+            "text": "Each token is routed to two of eight experts.",
+            "kind": "method",
+            "quotes": [
+              {
+                "text": "a sparse routing layer that sends each token to two of eight experts"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "sectionId": "s2",
+        "summary": "The results show an accuracy gain over the dense baseline.",
+        "claims": [
+          {
+            "id": "c2",
+            "text": "Sparse routing improves accuracy by 3.2 points.",
+            "kind": "result",
+            "metric": "accuracy",
+            "value": "+3.2 points",
+            "comparison": "dense baseline",
+            "quotes": [
+              {
+                "text": "Accuracy improves by 8% over the dense baseline on the benchmark"
+              }
+            ]
+          },
+          {
+            "id": "c3",
+            "text": "The gain holds across model sizes.",
+            "kind": "claim",
+            "quotes": [
+              {
+                "text": "Gains hold across all three model sizes studied"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "tags": ["benchmark", "sparse routing"],
+    "terms": [
+      {
+        "term": "sparse routing",
+        "definition": "Routing each token to two of eight experts."
+      }
+    ],
+    "openQuestions": ["Does the gain persist at larger scale?"]
+  }
+}

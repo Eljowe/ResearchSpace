@@ -23,6 +23,7 @@
     "generate-labels": "node scripts/generate-labels.ts",
     "eval:anchors": "node tests/evals/resolve.eval.ts",
     "eval:reanchor": "node tests/evals/reanchor.eval.ts",
+    "eval:brief": "node tests/evals/brief.eval.ts",
     "eval:brief-live": "node scripts/live-brief.ts",
     "eval:ocr": "node scripts/ocr-eval.ts",
     "format": "prettier --write .",
