@@ -4,15 +4,15 @@ SQLite 3 (bundled via rusqlite, FTS5 enabled), WAL mode, `foreign_keys = ON`. Al
 ## 1. Relationships
 ```
 sources 1--n source_files, sections (self-tree), anchors, annotations, briefs, note_refs
-sources 1--n note_refs n--1 notes; collections 1--n collection_items n--1 sources
+sources 1--n note_refs n--1 notes
 board_nodes n--1 sources/notes; board_nodes n--1 board_nodes (parent); board_edges n--1 board_nodes; board_view 1--1 implicit board; jobs n--1 sources
 source_fts 1--1 sources; note_fts 1--1 notes
 ```
 
-Anchors use a polymorphic owner (`owner_kind`, `owner_id`) because the same resolved quote can belong to a brief claim, a note reference, or an annotation. `owner_id` is deliberately not a foreign key; referential cleanup happens in the same transaction that deletes the owner, and a weekly `maintenance.purge` job removes strays.
+Anchors use a polymorphic owner (`owner_kind`, `owner_id`) because the same resolved quote can belong to a brief claim, a note reference, or an annotation. `owner_id` is deliberately not a foreign key; referential cleanup happens in the same transaction that deletes the owner, and a weekly `maintenance.purge` job (planned, ARCHITECTURE section 9; no runner yet) removes strays.
 
 ## 2. DDL
-Schema as implemented in `src-tauri/migrations/0001_init.sql`. This document remains the source of truth; `0001_init.sql` must be regenerated from it, not the reverse.
+Schema as implemented in `src-tauri/migrations/0001_init.sql` through `0004_drop_collections.sql`. This document describes the result of all applied migrations and remains the source of truth for new DDL; applied files are never edited (section 4), so a change is the next numbered migration.
 
 ```sql
 PRAGMA journal_mode = WAL;
@@ -191,7 +191,7 @@ CREATE INDEX ix_briefs_source ON briefs(source_id, created_at DESC);
 CREATE INDEX ix_briefs_status ON briefs(status);
 ```
 
-The brief body stays in `brief.json`; the row exists for cache lookup, cost totals, coverage queries, and job status. Multiple briefs per paper are retained (different model/prompt), at most one marked `ready` per cache key.
+The brief body stays in `brief.json`; the row exists for cache lookup, cost totals, coverage queries, and its own status. Multiple briefs per paper are retained (different model/prompt), at most one marked `ready` per cache key. The row's `status` is written by `brief_save`, not by a job: no job runner exists yet (ARCHITECTURE section 9).
 
 ### notes and note_refs
 ```sql
@@ -228,32 +228,9 @@ A passage ref owns at most one anchor: `anchors.owner_kind = 'note_ref'`, `ancho
 
 `anchors.owner_id` is not a foreign key, so cleanup is explicit: deleting a ref deletes its anchor, and a note's cascade through `note_refs` takes those anchors with it (the note refresh path in `db::note_refs` does the same for rows a body no longer cites).
 
-### collections
+### collections (retired)
 
-The `collections` and `collection_items` tables are retained but unused by the UI in v1.
-
-```sql
-CREATE TABLE collections (
-  id         TEXT PRIMARY KEY,
-  name       TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 120),
-  parent_id  TEXT REFERENCES collections(id) ON DELETE CASCADE,
-  color      TEXT,
-  ord        INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-CREATE UNIQUE INDEX ux_collections_name
-  ON collections(COALESCE(parent_id,''), name COLLATE NOCASE);
-CREATE TABLE collection_items (
-  collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
-  source_id     TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
-  position      INTEGER NOT NULL DEFAULT 0,
-  added_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  PRIMARY KEY (collection_id, source_id)
-);
-CREATE INDEX ix_collection_items_source ON collection_items(source_id);
-```
-
-Uniqueness uses `COALESCE(parent_id,'')` because SQLite treats NULLs as distinct in unique indexes.
+`0004_drop_collections.sql` removes the dormant `collections` and `collection_items` tables created by `0001_init.sql`. They never had a UI in v1, so there is no data to migrate; the source rows they referenced stay untouched.
 
 ### board_nodes, board_edges and board_view
 
@@ -354,6 +331,8 @@ CREATE INDEX ix_jobs_source ON jobs(source_id, created_at DESC);
 CREATE INDEX ix_jobs_lease ON jobs(status, lease_until);
 ```
 
+The table and its kind CHECK are applied by `0001_init.sql`, but the queue behind them is planned: no runner claims a row and no command enqueues one, so the kinds are the target set from `docs/ARCHITECTURE.md` section 9 rather than a set in use. `merge` moves existing rows to the keeper and is the only writer. A new kind still needs the next migration (section 4) so the CHECK matches what a future handler can claim.
+
 ### settings
 ```sql
 CREATE TABLE settings (
@@ -367,9 +346,9 @@ Settings hold preferences, provider selection, model ids, budget caps, and key *
 
 `llm.baseUrl` holds the OpenAI-compatible chat-completions root (empty or `https://`); the `opencode` provider fails with `E_VALIDATION` until it is set to a non-empty https URL.
 
-### Planned (v2, projects)
+### projects
 
-NOT YET APPLIED. This is the design for a future `NNNN_projects.sql` (M7-01); `0001_init.sql` stays unchanged and the change is forward-only. Existing rows get `project_id = NULL`, so a v1 library upgrades as "All projects" with nothing to move.
+Applied in `0002_projects.sql` (M7-01), forward-only over `0001_init.sql`; `src-tauri/src/db/projects.rs` and the `projects_*` / `project_sources_*` commands are the readers and writers. Existing rows get `project_id = NULL`, so a v1 library upgrades as "All projects" with nothing to move.
 
 ```sql
 -- The switcher list. Archiving sets archived_at; the row, its memberships and
@@ -394,15 +373,15 @@ CREATE INDEX ix_project_sources_source ON project_sources(source_id);
 
 -- Scoping columns; NULL means visible in every project.
 ALTER TABLE notes       ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL;
-ALTER TABLE collections ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL;
 ALTER TABLE board_nodes ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL;
 CREATE INDEX ix_notes_project ON notes(project_id) WHERE project_id IS NOT NULL;
-CREATE INDEX ix_collections_project ON collections(project_id) WHERE project_id IS NOT NULL;
 CREATE INDEX ix_board_nodes_project ON board_nodes(project_id) WHERE project_id IS NOT NULL;
 ```
 
+`0002` also scoped `collections`; `0004_drop_collections.sql` retired that table, so only these two scoped columns remain.
+
+- `projects.name`: trimmed to 1-120 characters and unique case-insensitively (`COLLATE NOCASE`); archiving sets `archived_at` and keeps the row, its memberships and its scoped notes, and deleting a project is not offered in v1.
 - `notes.project_id`: a note belongs to the project it was written for, because a thesis-chapter note is not grant material; NULL keeps quick-capture notes and pre-projects notes visible everywhere.
-- `collections.project_id`: a collection is a reading list for one project, so it scopes with it; the built-in All papers / Starred / Read later rows stay NULL so they appear in every project.
 - `board_nodes.project_id`: a board is one project's argument map, so nodes and their edges scope with it; a node with NULL appears on every board and is the migration state of the existing board.
 
 `ON DELETE SET NULL` on the scoping columns is deliberate: deleting a project must never delete notes or board layout, it only files them back under All projects. Membership rows do cascade, but archiving is the normal off-switch and keeps them. SQLite accepts these `ALTER TABLE ... ADD COLUMN` forms because the default is NULL.
@@ -463,9 +442,9 @@ Search: `SELECT source_id, snippet(source_fts,3,'[',']','...',12) FROM source_ft
 ## 4. Migration policy
 - Files live in `src-tauri/migrations/NNNN_short_name.sql`, starting at `0001_init.sql`.
 - Applied in ascending order inside one transaction each; the runner records `schema_migrations` and refuses to start if the DB version is newer than the binary.
-- Forward-only. No down migrations. A mistake is fixed by the next migration; destructive changes require a backup first (the runner copies `app.db` to `backups/pre-migration-NNNN.db` when data exists). Never edit an applied file; reviews check the highest version against `schema_migrations` in a fixture DB.
+- Forward-only. No down migrations. A mistake is fixed by the next migration; destructive changes require a backup first (the migration runner copies `researchspace.db` to `<data dir>/backups/pre-migration-NNNN.db` when the database already has migrations applied, where NNNN is the newest pending version, after a WAL checkpoint). Never edit an applied file; reviews check the highest version against `schema_migrations` in a fixture DB.
 - Adding a table/column requires: migration, TS types in `src/db/types.ts`, serde structs, a migration test from the previous version, and an update to this document. `PRAGMA user_version` is set to the highest applied version as a fast check.
-- Startup sequence: open, `foreign_keys=ON`, `journal_mode=WAL`, migrate, integrity check (`PRAGMA quick_check`) at most weekly, then start job runners.
+- Startup sequence: open, `foreign_keys=ON`, `journal_mode=WAL`, migrate, integrity check (`PRAGMA quick_check`) at most weekly, then start job runners once they exist (planned, `docs/ARCHITECTURE.md` section 9; nothing starts them today).
 
 ## 5. CSL-JSON rationale
 - CSL-JSON is the only interchange format that citation-js renders to APA, Chicago, IEEE, Vancouver, and BibTeX/RIS without a lossy intermediate. Storing BibTeX would lose structured names and dates; storing a custom schema would require mapping both ways.
@@ -478,12 +457,14 @@ Search: `SELECT source_id, snippet(source_fts,3,'[',']','...',12) FROM source_ft
 ## 6. Deletion and retention
 | Action | Behaviour |
 |---|---|
-| Delete paper | `sources.deleted_at = now`; list, search and project membership counts exclude it; its notes, briefs, collection rows and `sources/<id>/` files stay until purge |
+| Delete paper | `sources.deleted_at = now`; list, search and project membership counts exclude it; its notes, briefs and `sources/<id>/` files stay until purge |
 | Purge paper | `maintenance.purge` deletes rows (cascade) and `sources/<id>/` |
 | Delete note | Soft delete; board node stays but renders "deleted note" until removed |
 | Delete annotation | Soft delete; anchors kept for note references |
 | Failed brief | Row retained with `status='failed'`; `brief.json` may be absent |
 | Orphaned anchor | Retained with `method='orphan'`; never auto-deleted |
+
+Deletion is soft today: `source_delete` sets `deleted_at` and leaves rows, `sources/<id>/` files and dependent anchors in place. The `maintenance.purge` job is not implemented (planned, `docs/ARCHITECTURE.md` section 9), so the "Purge paper" row above is the target behaviour, not a command that exists.
 
 The downloaded runtime (`<local data>/runtime/ollama/<version>/`) and model blobs (`<local data>/models`) live under the app local data directory, not in SQLite, so no row purge or migration touches them and uninstalling keeps them unless the user deletes that directory.
 

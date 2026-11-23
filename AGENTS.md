@@ -12,15 +12,15 @@ Windows 10/11 x64 is the primary target; WebView2 is assumed present. macOS 11+ 
 | UI | React 19.x, TypeScript 5.7+, Vite 7.x |
 | Routing | React Router 7.x (library mode) |
 | Styling | Plain CSS with design tokens in `src/styles/tokens.css`; no CSS-in-JS |
-| State | TanStack Query 5.x for server/DB state; React state for ephemeral UI; no Redux |
+| State | React state in the shell and features; services own I/O behind zod; no server-state library, no Redux |
 | Validation | zod 4.x at every boundary |
 | PDF | pdfjs-dist 5.x (renderer and extraction) |
 | SQLite | rusqlite (bundled SQLite with FTS5), WAL mode |
-| Jobs | In-process Tokio queue backed by the `jobs` table |
+| Jobs | Planned: SQLite `jobs` table with Rust and renderer consumers; no runner or writer yet |
 | LLM | Pluggable `LlmProvider`; Anthropic, OpenAI, Google first; mock always available |
 | Citations | `@citation-js/core` 0.7.x with `plugin-bibtex` and `plugin-csl` |
 | Board | `@xyflow/react` 12.x |
-| Tests | Vitest 3.x + Testing Library; Playwright for browser-mode e2e; `cargo test` |
+| Tests | Vitest 3.x; Playwright for browser-mode e2e; `cargo test`; no DOM testing library |
 | Node | 22 LTS, npm 10 |
 
 If a version must change, change it in one commit with the reason, and update this table.
@@ -29,28 +29,29 @@ If a version must change, change it in one commit with the reason, and update th
 
 Run from the repository root.
 
-Commands marked † arrive with the milestone shown in brackets and are not part of the definition of done until then.
+Milestones in brackets record when a command arrived; a row marked `(not installed)` does not exist yet and is not part of the definition of done until it does.
 
 | Command | What it does |
 |---|---|
 | `npm run dev` | Vite dev server only; Tauri IPC is mocked in the browser |
-| `npm run tauri dev` † | Full desktop app with Rust backend [M0] |
+| `npm run tauri dev` | Full desktop app with Rust backend [M0] |
 | `npm run build` | `tsc --noEmit` then Vite production build |
-| `npm run tauri build` † | Windows installer (MSI/NSIS) [M0] |
-| `npm run installer:windows` † | Windows release build: MSI + NSIS [M6-11] |
-| `npm run installer:macos` † | macOS release build: `.app` + `.dmg` (host architecture) [M6-11] |
-| `npm run installer:linux` † | Linux release build: `.deb` + AppImage [M6-11] |
+| `npm run tauri build` | Windows installer (MSI/NSIS) [M0] |
+| `npm run installer:windows` | Windows release build: MSI + NSIS [M6-11] |
+| `npm run installer:macos` | macOS release build: `.app` + `.dmg` (host architecture) [M6-11] |
+| `npm run installer:linux` | Linux release build: `.deb` + AppImage [M6-11] |
 | `npm test` | Vitest unit + integration tests, single run |
 | `npm run test:watch` | Vitest watch |
-| `npm run test:e2e` † | Playwright against `npm run dev` with mocked IPC [M1] |
+| `npm run test:e2e` | Playwright against `npm run dev` with mocked IPC [M1] |
 | `npm run lint` | ESLint flat config, zero warnings allowed |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run format` | Prettier write; `format:check` in review |
-| `npm run fixtures:fetch` † | Download eval PDFs into gitignored `tests/fixtures/pdfs/` [M0.5] |
-| `npm run eval:anchors` † | Run the anchor fixture eval and print metrics [M0.5] |
-| `npm run eval:brief` † | Run brief regression against recorded LLM responses [M2] |
-| `cargo test --manifest-path src-tauri/Cargo.toml` † | Rust tests [M0] |
-| `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings` † | Rust lint [M0] |
+| `npm run fixtures:fetch` | Download eval PDFs into gitignored `tests/fixtures/pdfs/` [M0.5] |
+| `npm run eval:anchors` | Run the anchor fixture eval and print metrics [M0.5] |
+| `npm run eval:reanchor` | Run the reanchor fixture eval: re-found rate, orphans, latency |
+| `npm run eval:brief` (not installed) | Planned brief regression against recorded LLM responses. It is not in `package.json`; the only brief script today is `npm run eval:brief-live`, which runs one paper against a live endpoint and needs credentials [M2] |
+| `cargo test --manifest-path src-tauri/Cargo.toml` | Rust tests [M0] |
+| `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings` | Rust lint [M0] |
 
 A task is not done while any of these fail for code you touched.
 
@@ -74,7 +75,7 @@ src-tauri/
   src/commands/            #[tauri::command] handlers; thin, validated, no business logic
   src/db/                  Connection, migrations runner, queries
   src/store/               App data dir, atomic file writes, path guards
-  src/jobs/                Job runner and per-kind handlers
+  src/jobs/                (planned) job runner and per-kind handlers; no module yet
   src/ingest/              PDF extraction, text assembly, hashing
   migrations/              NNNN_name.sql, forward-only
 prompts/                   Versioned prompt markdown (brief.v1.md, ...)
@@ -89,11 +90,13 @@ scripts/                   Fixture fetch, release helpers
 .github/workflows/         Release builds per platform (tags v*)
 ```
 
-Rules: `src/lib/**` may import only from `src/lib/**`. `src/services/**` may import `lib` and Tauri APIs. Components import services through hooks in `src/features/*/api.ts`, never `invoke` directly. Rust commands may call `db`, `store`, `jobs`, `ingest`; the reverse is forbidden.
+Rules: `src/lib/**` may import only from `src/lib/**`. `src/services/**` may import `lib` and Tauri APIs. Feature pages import services directly (`src/features/notes/api.ts` is the only per-feature data module); nothing outside `src/services` calls `invoke`. Rust commands may call `db`, `store`, `ingest` (and the planned `jobs`); the reverse is forbidden.
 
 ## 4. TypeScript rules
 
-`tsconfig.json` enables `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noFallthroughCasesInSwitch`, `verbatimModuleSyntax`.
+`tsconfig.json` enables `strict`, `noUncheckedIndexedAccess`, `noUnusedLocals`, `noUnusedParameters`, `noImplicitOverride`, `noFallthroughCasesInSwitch`, `verbatimModuleSyntax`.
+
+Neither `exactOptionalPropertyTypes` nor a server-state library (`@tanstack/react-query`) is in use; adding either is a separate decision with its own task and dependency note.
 
 - No `any`. Use `unknown` plus a zod schema at the boundary. Justified `as` needs a one-line comment and a runtime check.
 - No non-null assertions outside tests. Narrow explicitly.
@@ -110,7 +113,7 @@ Rules: `src/lib/**` may import only from `src/lib/**`. `src/services/**` may imp
 - Validate every command argument (paths, ids, sizes) before touching disk. Paths are resolved under the app data dir; reject `..`, absolute paths, and symlink escapes.
 - Use `thiserror` internally, map to `CommandError` at the edge.
 - SQL uses prepared statements with named params; no string interpolation of values.
-- Long work never blocks a command: enqueue a job and return its id.
+- Long work never blocks a command: enqueue a job and return its id. No runner and no `jobs` writer exists yet (the queue is planned, `docs/ARCHITECTURE.md` section 9), so until it lands long work runs inline in a command or the renderer; do not "comply" by calling a queue that is not there.
 - Migrations are embedded with `include_str!` and applied in order inside a transaction.
 
 ## 6. Tests
@@ -132,9 +135,9 @@ Rules: `src/lib/**` may import only from `src/lib/**`. `src/services/**` may imp
 
 **Add a migration.** Create `src-tauri/migrations/NNNN_short_name.sql` with the next number; never edit an applied file. Add the matching TS row type and a migration test that opens a v(N-1) fixture database and upgrades it.
 
-**Add a job kind.** Add the kind to the `jobs.kind` CHECK (new migration), a handler in `src-tauri/src/jobs/handlers/`, registration in the runner, progress events, a cancellation test, and a UI state for failure.
+**Add a job kind (planned; no runner yet).** There is no `src-tauri/src/jobs/` module and nothing claims a job, so this recipe describes the shape once the queue lands: add the kind to the `jobs.kind` CHECK (new migration), a handler in `src-tauri/src/jobs/handlers/`, registration in the runner, progress events, a cancellation test, and a UI state for failure. Until then, a new long-running task is a command or a renderer path, not a job.
 
-**Change a prompt.** Copy `prompts/brief.vN.md` to `prompts/brief.v(N+1).md`, bump `PROMPT_VERSION` in `src/services/llm/prompts.ts`, run `npm run eval:brief`, and include the metric delta in the PR body. Never edit a released prompt in place; cache keys depend on the version string.
+**Change a prompt.** Copy `prompts/brief.vN.md` to `prompts/brief.v(N+1).md`, bump `PROMPT_VERSION` in `src/services/llm/prompts.ts`, run the brief regression (`npm run eval:brief` is not in `package.json` yet; the only script today, `npm run eval:brief-live`, runs one paper against a live endpoint and needs credentials), and include the metric delta in the PR body. Never edit a released prompt in place; cache keys depend on the version string.
 
 ## 8. Prompt and cache rules
 

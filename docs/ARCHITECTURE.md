@@ -12,7 +12,7 @@
 
 | Process | Runtime | Responsibility |
 |---|---|---|
-| Tauri shell | Rust | Window, filesystem, SQLite, network metadata, job leasing for Rust-owned jobs, keychain, updater |
+| Tauri shell | Rust | Window, filesystem, SQLite, network metadata, keychain; job leasing for Rust-owned jobs and the updater are planned (sections 9 and 14) |
 | Renderer | WebView2 + React 19 | UI, pdf.js rendering and extraction, LLM calls, anchor resolution, citation rendering, board |
 | pdf.js worker | Web worker | PDF parsing and text extraction off the UI thread |
 | Python sidecar (not in v1) | CPython + Docling/GROBID | Future `ingest` implementation for hard PDFs; spawned and supervised by Rust, JSON over stdio |
@@ -21,7 +21,7 @@ Two runtimes already exist in Tauri (Rust shell + JS renderer); adding Python wo
 
 The local Ollama transport is the one LLM path that runs in the Rust process rather than the renderer, over a loopback endpoint the shell resolves; the shell can also own a private server started from the platform's bundled `ollama` binary, which it downloaded itself (section 8).
 
-The renderer can be reloaded; a job in progress is leased and resumes or is retried. No long-lived state lives only in JS memory.
+Reload survival is the target, not today's behaviour: with no job runner (section 9), the import queue lives in renderer memory, so a reload loses it. Once the queue lands, a job in progress is leased and resumes or is retried, and no long-lived state lives only in JS memory.
 
 ## 3. Layers and module boundaries
 
@@ -30,7 +30,7 @@ The renderer can be reloaded; a job in progress is leased and resumes or is retr
 | app/            router, shell, providers, error boundary       |
 +---------------------------------------------------------------+
 | features/       library | reader | notes | board | search | settings
-|                 one folder per screen; hooks + api.ts per feature
+|                 one folder per screen; feature code calls services
 +---------------------------------------------------------------+
 | components/     shared presentational UI (no I/O)              |
 +---------------------------------------------------------------+
@@ -43,12 +43,14 @@ The renderer can be reloaded; a job in progress is leased and resumes or is retr
         |  invoke(cmd, payload) / events
         v
 +---------------------------------------------------------------+
-| Rust: commands -> db | store | ingest | jobs | secrets         |
+| Rust: commands -> db | store | ingest | jobs* | secrets        |
 |       SQLite (WAL, FTS5) + filesystem under app data dir       |
 +---------------------------------------------------------------+
 ```
 
-Dependency rule: `lib` imports only `lib`; `services` imports `lib`; `features` imports `services`, `components`, `lib`; `components` imports `lib` and styles. `invoke` appears only in `src/services/ipc.ts` and `src/features/*/api.ts` wrappers. Rust modules never call Tauri commands; commands call modules.
+Dependency rule: `lib` imports only `lib`; `services` imports `lib`; `features` imports `services`, `components`, `lib`; `components` imports `lib` and styles. `invoke` appears only in `src/services/ipc.ts`; feature pages import services directly (`src/features/notes/api.ts` is the only per-feature data module, and it calls services too). Rust modules never call Tauri commands; commands call modules.
+
+`jobs*` in the Rust row is planned: no `src-tauri/src/jobs/` module exists yet (no `pub mod jobs`), only the `jobs` table in `0001_init.sql`; section 9 is the design.
 
 The local model path is Rust I/O: thin `commands/local_runtime.rs` and `commands/local_llm.rs` handlers validate the payload, then `src-tauri/src/local_runtime/` owns the portable-runtime download, checksum verification, unpacking and the private server, while `src-tauri/src/local_llm/` owns the HTTP request, response parsing, and status mapping to the resolved loopback endpoint. Nothing else in Rust opens a model connection.
 
@@ -59,17 +61,18 @@ Cross-boundary types are defined once: TS in `src/db/types.ts` and `src/services
 ```
 PDF file/DOI/arXiv
    -> import command (Rust): validate, hash, copy to sources/<id>/original.pdf, insert source
-   -> job ingest.metadata (Rust): Crossref/arXiv or manual, CSL-JSON, cite key
+   -> `job ingest.metadata` in the target flow: Crossref/arXiv or manual, CSL-JSON, cite key
    -> import/extract (renderer):
         pdf.js worker -> items + per-page text
         assemble docText + char ranges
         normalize -> segments
         detect sections
         source_fts_body_set (Rust): sources/<id>/search-body.txt + source_fts.body
-   -> job brief.generate (renderer): LLM -> zod -> brief.json
-   -> job brief.anchor (renderer): resolve quotes -> anchors rows -> coverage
+   -> `job brief.generate` / `job brief.anchor` in the target flow: LLM -> zod -> brief.json, then anchors rows -> coverage
    -> UI: reader, click-to-jump, annotations, notes, board, export
 ```
+
+The `job` labels are the design of section 9. No job runner exists yet: the import command and the renderer's import queue run these steps inline, and a brief is generated in the renderer, with no `jobs` row written.
 
 ## 5. Ingest pipeline
 
@@ -82,7 +85,7 @@ PDF file/DOI/arXiv
 7. **Normalisation.** `normalize(docText)` produces `norm` plus a segment map back to original offsets (section 6).
 8. **Sections.** `detectSections({ items, docText, norm, segments })` uses font-size/weight outliers and numbering patterns, returns a tree of ranges in original offsets. Fallback: one section per page.
 9. **Persist.** The import queue extracts once (density check and search body share the result) and, only when the job was a fresh `imported` outcome, calls `source_fts_body_set`. That Rust command strips control characters, caps the text at 8 MiB, writes the durable copy to `sources/<id>/search-body.txt`, and updates `source_fts.body`; it never rewrites `sources`. The structured `text.json`/`layout.json` cache and `sections` rows are part of the reader design but are **not written by today's import path**; opening a PDF re-extracts it. When they land they are the cache in section 12, not the search copy. On each launch, after `app:ready`, `sources_fts_backfill` re-reads `search-body.txt` for every live source and re-indexes it, without re-opening PDFs. This heals a body stored by an earlier session; a paper imported before `search-body.txt` existed has no copy and stays title/abstract-only.
-10. **Finish.** Set source status `ready` (or `needs_attention` with warnings), release the job, emit `source:updated`.
+10. **Finish.** Set source status `ready` (or `needs_attention` with warnings) and emit `source:updated`; releasing a job belongs to the planned queue (section 9), which does not run yet.
 
 Extraction warnings are user-visible: `low_text` (< 100 chars/page average), `encrypted`, `no_text_layer` (likely scanned), `partial` (some pages failed), `timeout`.
 
@@ -244,7 +247,7 @@ Output schema (zod, in `src/lib/brief/schema.ts`):
 }
 ```
 
-Validation failures: one retry with the zod error appended ("Your previous output failed validation: ..."), then job failure with `E_LLM_SCHEMA` and a "Try again" action. Claims with zero quotes are dropped before validation passes? No: validation rejects them; the retry instructs the model to add quotes or drop the claim. Dropped claims are logged in the brief's `warnings`.
+Validation failures: one retry with the zod error appended ("Your previous output failed validation: ..."), then brief failure with `E_LLM_SCHEMA` and a "Try again" action. Claims with zero quotes are dropped before validation passes? No: validation rejects them; the retry instructs the model to add quotes or drop the claim. Dropped claims are logged in the brief's `warnings`.
 
 Caching: brief JSON stored at `sources/<id>/brief.json` and indexed in `briefs`; key `(contentHash, promptVersion, model)`. `contentHash = sha256(normText + "\u0000" + sectionRanges.join(","))` so a re-extraction invalidates. Token usage is stored per brief; the cost estimate is derived at display time (section 10).
 
@@ -253,6 +256,8 @@ Caching: brief JSON stored at `sources/<id>/brief.json` and indexed in `briefs`;
 **Local prompt profile.** Hosted providers keep `prompts/brief.v3.md` (`brief@3`): one call per brief, with verbatim quote text. A provider with `promptProfile: 'local'` uses `prompts/brief.local.v1.md` (`brief-local@1`): each section is rendered with numbered sentences (`[1] ...`), and the model returns `cites` (1-3 sentence numbers) instead of quotes; the app copies the cited sentences verbatim into `quotes` before validation. The local runner calls the model once per section, sequentially, and validates each section; a section that fails twice is skipped, and successful sections merge in input order with claim ids scoped to their section (`s1:c1`). Terms and open questions are deduped and capped, then one final call writes the paper-level `tldr` (<= 60 words), falling back to the first section's tldr and then its summary; the merged brief is validated once. Usage and attempts sum every call, including failed ones. Local briefs store `promptVersion = brief-local@1`, so the cache key `(contentHash, promptVersion, model)` never collides with a hosted brief, and each prompt file bumps its own version.
 
 ## 9. Job queue
+
+**Status: planned.** No `src-tauri/src/jobs/` module exists, and nothing claims, leases or completes a job: the `jobs` table in `0001_init.sql` (with its kind CHECK) has no writer, and `merge` only moves existing rows to the keeper. Import, metadata lookup, brief generation and backup run inline in commands and the renderer today (sections 4, 5 and 12). The queue below is the target design, kept because the table and the split-consumer shape are already fixed.
 
 One SQLite-backed queue, two consumers:
 
@@ -320,7 +325,7 @@ Cache invalidation is explicit and visible: changing the model or prompt version
 | `E_NOT_FOUND` | Command or target does not exist; includes an unknown IPC command in browser mode | No | Check the target; a bug if the command should exist |
 | `E_INTERNAL` | Unparseable payload or invariant break; never exposes content | No | Bug; logged locally |
 
-Each error has `{ code, message, details?, retryable }`. The command layer implemented today emits `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, `E_INTERNAL`, `E_METADATA_UPSTREAM`, `E_PDF_CORRUPT` (URL import rejects a response that is not a readable PDF), and `E_PDF_NO_TEXT` (the density check flags fewer than 100 characters per page as likely scanned; `src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
+Each error is `{ code, message, details? }`; there is no `retryable` field, so the third column above describes the intended handling, not the payload. The command layer implemented today emits `E_VALIDATION`, `E_IO`, `E_NOT_FOUND`, `E_INTERNAL`, `E_METADATA_UPSTREAM`, `E_PDF_CORRUPT` (URL import rejects a response that is not a readable PDF), and `E_PDF_NO_TEXT` (the density check flags fewer than 100 characters per page as likely scanned; `src-tauri/src/error.rs`); the remaining codes are the planned per-feature surface. Messages are written for the user, not the developer; developer detail goes to the local log with paper text redacted.
 
 **Local provider outcomes.** The Rust transport reports expected local states as structured outcomes rather than errors: `notRunning`, `modelMissing`, `timeout`, and `upstream`. The renderer maps `notRunning`, `modelMissing`, and an unusable answer (`upstream`) to `E_LLM_UPSTREAM`, and the 600 s stop to `E_LLM_TIMEOUT`. The `modelMissing` message carries the command to run, `ollama pull <model>`, so the error is actionable without opening external docs.
 
@@ -347,9 +352,9 @@ Each error has `{ code, message, details?, retryable }`. The command layer imple
       sources\                      the whole store tree, one directory per source
       backup.json                   format, createdAt, schemaVersion, appVersion, sources
   logs\
-    app-2026-11-21.log              rotating, content-redacted
+    app-2026-11-21.log              planned rotating log (not written yet); content-redacted when it lands
   cache\
-    crossref\<doi-hash>.json
+    crossref\<doi-hash>.json        planned metadata cache (not written yet); lookups are not cached to disk today
 ```
 
 ```
@@ -363,7 +368,7 @@ Each error has `{ code, message, details?, retryable }`. The command layer imple
 
 The runtime and model blobs live under the app local data directory, not in SQLite: the database and its backups never include them, and uninstalling the app leaves them in place unless the user removes that directory. An external Ollama keeps its models in that install's own store.
 
-Paths are always derived from ids, never from user filenames. Deletion is soft in SQLite (`deleted_at`) and a `maintenance.purge` job removes files and rows after 30 days.
+Paths are always derived from ids, never from user filenames. Deletion is soft in SQLite (`deleted_at`); the `maintenance.purge` job that removes files and rows after 30 days is planned and does not run yet (section 9).
 
 **Backup deviation (M6-03).** A backup is a plain directory (`researchspace.db` + `sources/` + `backup.json`), not a zip: no archive dependency was permitted for this build. Create checkpoints the WAL and builds into a staging folder before renaming it into place, so a failure leaves no half-written backup. Restore validates the archive before touching live data, stages a copy, closes the database (Windows will not rename an open file), moves the live files into a kept `pre-restore-*` safety folder, installs the staged files, reopens with forward migrations, and rolls back on failure.
 
@@ -391,7 +396,7 @@ Paths are always derived from ids, never from user filenames. Deletion is soft i
 - **Untrusted LLM output.** Zod validation, quote length cap, rendered as text/Markdown with raw HTML disabled (`react-markdown` + `skipHtml`), URLs in output are not auto-linked.
 - **Logs.** No paper text, prompts, quotes, notes, keys. Log ids, hashes, lengths, durations, error codes.
 - **Local DB.** Not encrypted at rest; it lives in the user profile and inherits OS file permissions. Documented in settings; backup archives are unencrypted by default with a warning.
-- **Updater.** Signed updates only, public key pinned in the Tauri config; signature verification failure blocks install.
+- **Updater (planned).** Signed updates only, public key pinned in the Tauri config; signature verification failure blocks install. `tauri-plugin-updater` is not yet a dependency or registered in the shell.
 
 ## 15. Interfaces meant to change
 

@@ -7,22 +7,23 @@
 - The PDF is never replaced by the brief. Brief and paper sit side by side; jumping moves the paper, not the brief.
 - Failures are states, not alerts. Every async surface has empty, loading, partial, and failed variants.
 - Keyboard first for the reading loop; pointer for arranging the board.
-- Windows conventions (Ctrl, not Cmd). Shortcuts are listed in the app under `?`.
+- Windows conventions (Ctrl, not Cmd). The reader lists its shortcuts in a `?` sheet; there is no app-wide shortcut sheet.
 
 ## 2. Screens
 
 | Screen | Route | Purpose |
 |---|---|---|
-| Library | `/library` | Browse, filter, import, open papers |
-| Reader | `/reader/:sourceId` | PDF + brief + sections + annotations |
+| Library | `/` (alias `/library`); the `*` fallback is Not found | Browse, filter, import, open papers |
+| Reader | `/reader` (chooser), `/reader/:sourceId` | PDF + brief + sections + annotations |
 | Notes list | `/notes` | All notes, search, create |
-| Note editor | `/notes/:noteId` | Markdown editing, citations, backlinks |
+| Note editor | `/notes?note=<id>` | Markdown editing, citations, backlinks; opens inside the Notes screen |
 | Board | `/board` | Spatial arrangement of papers and notes |
 | Search | `/search?q=` | Search across papers and notes |
-| Settings | `/settings/:tab?` | Providers, models, storage, privacy, appearance |
+| Settings | `/settings` | Providers, model choice, storage, privacy |
+| Splash | `/splash` (its own window) | Startup progress until the database opens |
 | Import dialog | overlay on Library | Drop zone and Browse, PDF paths list, URL tab, queue |
 
-The shell is constant: title bar with app mark, primary nav (Library, Board, Notes), a search field, the project chip, and a settings button. The search field opens the command palette with `Ctrl+K`.
+The shell is constant: the rail carries the app mark and the primary nav (Library, Reader, Board, Notes, Search, Settings); the top bar holds the app name, the search field, the project chip and the model menu. There is no separate settings button. `Ctrl+K` focuses the search field.
 
 The top-bar status pill is a model menu. It lists the models this machine can actually run: the installed local (Ollama) tags, the models of providers with a stored key, and Mock. The current choice carries a check, and each row names its basis as a compact note (`installed`, `subscription`, the list price such as `$3 / $15 per 1M`, or `no price listed`). Choosing a row saves provider and model together through the settings store, so the shell and every screen follow without a reload. The menu also offers `Model settings…`, and it has loading (`Checking what you can use…`), empty (Mock only) and failed (one sentence with `Try again`) states.
 
@@ -54,15 +55,14 @@ The top-bar status pill is a model menu. It lists the models this machine can ac
 - Bulk actions on selection: tag, set status, export, delete.
 - Add by DOI / arXiv: the form sits in the toolbar with a "Project to add the paper to" select. It starts on the active project and follows active-project switches; an explicit choice holds until the next switch, and `No project` is the first, explicit way to leave the paper unfiled. A successful import says `Imported “<title>” into “<project>”.`; with `No project` it says `Imported “<title>”.`. If the paper imports but cannot join the project, the paper stays in the library and the form's problem line names the failure and the row's project action as the next step.
 - Duplicate dialog: when the Add by DOI / arXiv form hits a paper already in the library, the dialog keeps the form's project and offers `Add to <project>` beside Open (and beside Link file for a same-DOI paper), so one paper can join several projects in one click; adding twice reports `Already in <project>.` and never creates a second membership. The "Find duplicates" scan passes no project and shows no such action.
-- Collections are dormant in v1; the tables and commands remain for a future release.
 - Reading-status chip: `Any status` (rather than `All`) so it does not read as `All papers` or `All projects`; its value is unchanged.
 
 ### 3.1 Project switcher
 
-Projects scope the library, notes, board and search without splitting the data; a paper can be in several projects. v1 runs as one implicit library; this is the v2 design (PLAN section 8, TASKS M7).
+Projects scope the library, notes, board and search without splitting the data; a paper can be in several projects. Implemented in M7: the switcher, membership writes, scoping and `projects.activeId` persistence are live, and the behaviour below is shipped, not a v2 sketch.
 
 - Placement: the project list at the top of the library rail, and the same projects as a global chip in the top bar that shows the active project on every screen. The rail is the full list — `All projects` plus one row per project carrying its paper count and rename/archive icons, and a `+ New project` row; the chip opens the same projects as a menu.
-- Default and scope: "All projects" is the initial state and shows everything. Choosing a project scopes the library list (member papers only), the notes list, the board canvas and search.
+- Default and scope: "All projects" is the initial state and shows everything. Choosing a project scopes the library list (member papers only), the notes list, the board canvas and search. Unfiled notes and unfiled board nodes stay visible in every project, and an unfiled note matches search in every project.
 - Persistence: the active project id is stored in settings as `projects.activeId` and restored on launch; an archived or missing project falls back to "All projects" with a one-line notice.
 - Keyboard: the chip is a button with `aria-haspopup="listbox"`; arrow keys move in the menu, `Enter` selects, `Esc` closes and returns focus. The rail rows are buttons in the tab order (nav, then the project rows and their icons). Both announce the change in a live region ("Project: Thesis, 34 papers").
 - Search: results are scoped to the active project; the results header carries an "All projects" toggle that widens the same query without switching the active project.
@@ -285,7 +285,7 @@ Empty query shows recent searches and suggested tags. No results: "No matches fo
 
 ## 12. Settings and providers
 
-Tabs: Providers, Models, Reading, Storage, Appearance, Privacy, About.
+Status: today `SettingsPage.tsx` renders one page, “Providers and privacy”, with the Providers, Privacy and Storage sections in that order. The tab strip sketched below (Providers, Models, Reading, Storage, Appearance, Privacy, About) is the planned shape: Models, Reading, Appearance and About do not exist yet, and model choice, the monthly budget and the key forms live on the Providers section.
 
 ```
 +--------------------------------------------------------------------------+
@@ -302,11 +302,11 @@ Tabs: Providers, Models, Reading, Storage, Appearance, Privacy, About.
 +--------------------------------------------------------------------------+
 ```
 
-Providers tab per provider: key status ("Stored in Windows Credential Manager"), model list with context and price, "Test connection", default model. Missing key shows an inline field with "Save to keychain"; the key is never displayed after save, only "Replace". The model is chosen from a selector of that provider's known model ids, from the same registry the request path uses; the first id is the provider default and is marked `(default)` when the list has more than one. Local (Ollama) lists the models the running server already holds first, labelled `installed`, then the suggested tags labelled with their approximate download size (`qwen3:4b — about 2.5 GB`); choosing a tag that is not installed makes the local card offer its download. A final `Custom model id…` entry reveals a text field, so an id outside the list stays possible (Mock has no such entry). Switching provider preselects that provider's default, so a model id from another provider is never carried over. Under the selector, a billing line states the same basis as the brief: the list price per 1M input/output tokens for a listed hosted model, the subscription line for OpenCode Go, the local line for Mock and Local (Ollama), or "No list price is known for this model." The same provider-and-model switch is available from the top-bar pill without opening Settings.
+Providers section per provider: key status ("Stored in Windows Credential Manager"), model list with context and price, "Test connection", default model. Missing key shows an inline field with "Save to keychain"; the key is never displayed after save, only "Replace". The model is chosen from a selector of that provider's known model ids, from the same registry the request path uses; the first id is the provider default and is marked `(default)` when the list has more than one. Local (Ollama) lists the models the running server already holds first, labelled `installed`, then the suggested tags labelled with their approximate download size (`qwen3:4b — about 2.5 GB`); choosing a tag that is not installed makes the local card offer its download. A final `Custom model id…` entry reveals a text field, so an id outside the list stays possible (Mock has no such entry). Switching provider preselects that provider's default, so a model id from another provider is never carried over. Under the selector, a billing line states the same basis as the brief: the list price per 1M input/output tokens for a listed hosted model, the subscription line for OpenCode Go, the local line for Mock and Local (Ollama), or "No list price is known for this model." The same provider-and-model switch is available from the top-bar pill without opening Settings.
 
 **Local (Ollama).** A card, not a key form: Local shows no key fields and no "Save to keychain". It has a model selector (default `qwen3:4b`; the running server's installed models are listed first, and the suggested tags `qwen3:8b`, `gemma3:4b` and `llama3.2:3b` carry their approximate download size) and one "Set up local model" action. Both that action and a model download first open a modal info dialog: it names the two downloads (the runtime, about 180 MB on macOS and about 1.5-1.6 GB on Windows and Linux, once, from GitHub; the model, `<model>`, about its size, once, from the Ollama registry), the free space to have (about 7 GB for a 4B model including working room on Windows and Linux, less on macOS, more for a larger model) and the few minutes it takes, and says the app then starts a private server on this machine. It also says there is no separate Ollama install and no API key, the runtime is not bundled with the installer, paper text never leaves the computer, a cancelled download resumes by starting setup again, and the files live under the app's local data folder and can be removed there. "Start setup" (primary) begins it; "Not now", Cancel and Esc close the dialog and download nothing; focus moves into the dialog and back to the trigger, and it is a `role="dialog"` with `aria-modal="true"`. The install stage's paragraph on the card is one sentence about the one action and that nothing is bundled, because the sizes and caveats now live in the dialog. Setup runs through visible stages: runtime download with byte progress and Cancel, automatic private server start, model pull with progress and Cancel, then Ready with the endpoint, who serves it (your installed Ollama or the app's private one) and the installed models. An Ollama already running on `127.0.0.1:11434` is used as-is, without the runtime download or a server start, and the model pulls into that install's store. A failed step shows one plain sentence and "Try again"; browser mode says local models need the desktop app. A 4B model needs roughly 4-5 GB of RAM, and the first generation waits while the model loads into memory.
 
-Privacy tab states, in plain text: "Papers stay on this machine. Briefs send the text of selected sections to the provider you choose; Local (Ollama) keeps the call on this machine. Metadata lookups send DOIs/titles to Crossref and arXiv. No telemetry." First-time local setup downloads the Ollama runtime from GitHub and the selected model from Ollama's registry; neither carries paper text, and afterwards the model runs on this machine. Storage shows data dir, size, backup, restore, purge deleted. It lists backups in the app data directory and, below that, accepts an absolute folder path with "List backups there"; each listed backup has its own Restore, which uses the same confirmation, safety copy and result summary as the app-data list. After a restore the panel says to restart the app if any screen still shows the old library.
+Privacy section states, in plain text: "Papers stay on this machine. Briefs send the text of selected sections to the provider you choose; Local (Ollama) keeps the call on this machine. Metadata lookups send DOIs/titles to Crossref and arXiv. No telemetry." First-time local setup downloads the Ollama runtime from GitHub and the selected model from Ollama's registry; neither carries paper text, and afterwards the model runs on this machine. Storage shows data dir, size, backup, restore, purge deleted. It lists backups in the app data directory and, below that, accepts an absolute folder path with "List backups there"; each listed backup has its own Restore, which uses the same confirmation, safety copy and result summary as the app-data list. After a restore the panel says to restart the app if any screen still shows the old library.
 
 ### 12.1 Splash screen
 
@@ -390,7 +390,7 @@ Single-letter shortcuts are ignored while an input, textarea, select, or content
 
 ## 17. Design tokens
 
-CSS variables in `src/styles/tokens.css`; both themes defined, `prefers-color-scheme` by default, manual override in Appearance.
+CSS variables in `src/styles/tokens.css`; both themes are defined, and the shell's rail Theme button switches and stores the choice (`researchSpace.theme` in `localStorage`, default light). An Appearance setting is planned.
 
 | Token | Light | Dark |
 |---|---|---|
