@@ -25,6 +25,9 @@ export const COMMAND_ERROR_CODES = [
   'E_METADATA_UPSTREAM',
   'E_PDF_CORRUPT',
   'E_PDF_NO_TEXT',
+  // Renderer-only: the extractor refuses a document over 1,000 pages (M6-12).
+  // Rust never emits this code; it is listed so a parsed `CommandError` accepts it.
+  'E_PDF_TOO_LARGE',
 ] as const;
 
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number];

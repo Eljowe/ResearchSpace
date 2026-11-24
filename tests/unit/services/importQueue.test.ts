@@ -9,7 +9,9 @@
  * - a second `add` re-planned ids from `q0`, so repeated adds collided;
  * - a retried failure had already dropped the picked bytes;
  * - disposing the queue (the dialog's real unmount) must still let the
- *   in-flight job finish and report, so closing the dialog never loses a result.
+ *   in-flight job finish and report, so closing the dialog never loses a result;
+ * - an oversized PDF must fail its job before the import command creates a
+ *   source row (M6-12), while an unreadable page count must not.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -17,6 +19,7 @@ import type { PickedFile } from '../../../src/services/store';
 import { createImportQueue } from '../../../src/services/importQueue';
 import type { ImportResult } from '../../../src/services/contracts';
 import type { ImportJob } from '../../../src/features/library/importQueueModel';
+import { failureLabel } from '../../../src/features/library/importQueueModel';
 
 function pickedFile(name: string, size = 8): PickedFile {
   return {
@@ -49,6 +52,12 @@ function statuses(jobs: readonly ImportJob[]): string[] {
 /** No pdf.js and no IPC in these tests; the warning is covered elsewhere. */
 const noAnalysis = (): Promise<undefined> => Promise.resolve(undefined);
 
+/**
+ * The page-count pre-check loads pdf.js in production; tests inject a count
+ * unless the case is about the check itself.
+ */
+const smallPageCount = (): Promise<number> => Promise.resolve(1);
+
 describe('browser file batches', () => {
   it('runs every file in one batch through the browser path, not the desktop one', async () => {
     const seen: string[] = [];
@@ -63,6 +72,7 @@ describe('browser file batches', () => {
         return Promise.resolve({ status: 'imported', sourceId: `src-${seen.length}` });
       },
       analyze: noAnalysis,
+      countPages: smallPageCount,
     });
 
     queue.addBrowserFiles([pickedFile('first.pdf'), pickedFile('second.pdf')]);
@@ -89,6 +99,7 @@ describe('browser file batches', () => {
         return Promise.resolve({ status: 'imported', sourceId: 'src-retried' });
       },
       analyze: noAnalysis,
+      countPages: smallPageCount,
     });
 
     queue.addBrowserFiles([pickedFile('broken.pdf')]);
@@ -116,6 +127,7 @@ describe('repeated adds', () => {
         return Promise.resolve({ status: 'imported', sourceId: `src-${seen.length}` });
       },
       analyze: noAnalysis,
+      countPages: smallPageCount,
     });
 
     queue.addBrowserFiles([pickedFile('same.pdf')]);
@@ -231,6 +243,7 @@ describe('dispose during an import', () => {
             });
       },
       analyze: noAnalysis,
+      countPages: smallPageCount,
       onFinished: (job) => finished.push(`${job.name}:${job.status}`),
     });
 
@@ -246,6 +259,71 @@ describe('dispose during an import', () => {
     expect(started).toEqual(['slow.pdf']);
     expect(finished).toEqual(['slow.pdf:imported']);
     expect(statuses(queue.snapshot())).toEqual(['slow.pdf:imported', 'never.pdf:queued']);
+  });
+});
+
+describe('page-count refusal before import', () => {
+  it('fails a document over the page limit and never calls the import dependency', async () => {
+    const imported: string[] = [];
+    const counted: number[] = [];
+    const queue = createImportQueue({
+      importBrowserFile: (file) => {
+        imported.push(file.name);
+        return Promise.resolve({ status: 'imported', sourceId: 'src-huge' });
+      },
+      countPages: (bytes) => {
+        counted.push(bytes.byteLength);
+        return Promise.resolve(1_001);
+      },
+      analyze: noAnalysis,
+    });
+
+    queue.addBrowserFiles([pickedFile('huge.pdf')]);
+    await flush();
+
+    expect(counted).toEqual([8]);
+    expect(imported).toEqual([]);
+    expect(statuses(queue.snapshot())).toEqual(['huge.pdf:failed']);
+    const job = queue.snapshot()[0];
+    expect(job?.errorCode).toBe('E_PDF_TOO_LARGE');
+    expect(failureLabel(job?.errorCode)).toBe('Too many pages');
+  });
+
+  it('imports when the page count is accepted', async () => {
+    const imported: string[] = [];
+    const queue = createImportQueue({
+      importBrowserFile: (file) => {
+        imported.push(file.name);
+        return Promise.resolve({ status: 'imported', sourceId: 'src-ok' });
+      },
+      countPages: () => Promise.resolve(1_000),
+      analyze: noAnalysis,
+    });
+
+    queue.addBrowserFiles([pickedFile('long.pdf')]);
+    await flush();
+
+    expect(imported).toEqual(['long.pdf']);
+    expect(statuses(queue.snapshot())).toEqual(['long.pdf:imported']);
+    expect(queue.snapshot()[0]?.errorCode).toBeUndefined();
+  });
+
+  it('imports when the page count cannot be read', async () => {
+    const imported: string[] = [];
+    const queue = createImportQueue({
+      importBrowserFile: (file) => {
+        imported.push(file.name);
+        return Promise.resolve({ status: 'imported', sourceId: 'src-unreadable-count' });
+      },
+      countPages: () => Promise.reject(new Error('encrypted document')),
+      analyze: noAnalysis,
+    });
+
+    queue.addBrowserFiles([pickedFile('encrypted.pdf')]);
+    await flush();
+
+    expect(imported).toEqual(['encrypted.pdf']);
+    expect(statuses(queue.snapshot())).toEqual(['encrypted.pdf:imported']);
   });
 });
 

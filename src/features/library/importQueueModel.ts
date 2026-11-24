@@ -21,12 +21,16 @@ export type ImportJobStatus = 'queued' | 'working' | 'imported' | 'duplicate' | 
 /**
  * Why a successful import still needs a warning chip. `scanned` is the M6-01
  * low-text verdict: the PDF has too little text for search, anchors, or briefs,
- * and v1 does not OCR.
+ * and v1 does not OCR. `large` is the M6-12 page-count advisory for a document
+ * above 800 pages, which extracts but takes longer.
  */
-export type ImportWarning = 'scanned';
+export type ImportWarning = 'scanned' | 'large';
 
 /** The chip text for a warned job; shared by the dialog and its tests. */
 export const WARNED_LABEL = 'likely scanned - no text layer';
+
+/** The chip text for an 801-1,000 page document. */
+export const LARGE_WARNING_LABEL = 'large document - over 800 pages, extraction may take longer';
 
 /** One row in the import queue. */
 export interface ImportJob {
@@ -330,6 +334,7 @@ const FAILURE_LABELS: Readonly<Record<string, string>> = {
   E_METADATA_UPSTREAM: 'Remote request failed',
   E_PDF_CORRUPT: 'Not a readable PDF',
   E_PDF_NO_TEXT: 'No text layer',
+  E_PDF_TOO_LARGE: 'Too many pages',
 };
 
 export function failureLabel(errorCode: string | undefined): string {
@@ -378,8 +383,13 @@ export function isWarned(job: ImportJob): boolean {
 }
 
 /** The chip text for a warned job. */
+const WARNING_LABELS: Readonly<Record<ImportWarning, string>> = {
+  scanned: WARNED_LABEL,
+  large: LARGE_WARNING_LABEL,
+};
+
 export function warningLabel(warning: ImportWarning): string {
-  return warning === 'scanned' ? WARNED_LABEL : warning;
+  return WARNING_LABELS[warning];
 }
 
 const STATUS_LABELS: Readonly<Record<ImportJobStatus, string>> = {

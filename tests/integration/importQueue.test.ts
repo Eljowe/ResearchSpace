@@ -277,6 +277,7 @@ describe('URL and browser jobs in the queue', () => {
         seen.push(file);
         return Promise.resolve({ status: 'imported', sourceId: `src-${seen.length}` });
       },
+      countPages: () => Promise.resolve(5),
     });
 
     queue.addBrowserFiles([pickedFile('attention.pdf', 12)]);

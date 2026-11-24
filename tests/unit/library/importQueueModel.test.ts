@@ -263,9 +263,10 @@ describe('warned reason', () => {
     expect(reduceQueue(jobs, { type: 'warned', jobId: 'a', reason: 'scanned' })).toEqual(jobs);
   });
 
-  it('labels the chip with the shared OCR text', () => {
+  it('labels the chip with the shared OCR and large-document text', () => {
     expect(WARNED_LABEL).toBe('likely scanned - no text layer');
     expect(warningLabel('scanned')).toBe(WARNED_LABEL);
+    expect(warningLabel('large')).toContain('800 pages');
     expect(isWarned(job('a', 'imported'))).toBe(false);
   });
 

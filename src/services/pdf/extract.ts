@@ -18,6 +18,7 @@
  */
 
 import type { LayoutItem, PageLayout, PaperLayout } from '../../lib/anchor/types';
+import { pdfPageCountVerdict } from '../../lib/pdf/limits';
 import {
   EXTRACTOR_VERSION,
   extractionResultSchema,
@@ -78,7 +79,8 @@ export interface ExtractOptions {
   readonly boundsTolerance?: number;
 }
 
-export type PdfExtractionErrorCode = 'E_PDF_EMPTY' | 'E_PDF_UNAVAILABLE' | 'E_PDF_LOAD';
+export type PdfExtractionErrorCode =
+  'E_PDF_EMPTY' | 'E_PDF_UNAVAILABLE' | 'E_PDF_LOAD' | 'E_PDF_TOO_LARGE';
 
 export class PdfExtractionError extends Error {
   readonly code: PdfExtractionErrorCode;
@@ -239,6 +241,22 @@ async function readDocument(
   const warnings: string[] = [];
   let docText = '';
 
+  // Page-count guard (ARCHITECTURE section 13): refuse an oversized document
+  // before the page loop, so a 2,000-page file costs one parse, not minutes of
+  // extraction. 801-1,000 pages is accepted with a document-level warning.
+  const pageVerdict = pdfPageCountVerdict(document.numPages);
+  if (pageVerdict.status === 'refuse') {
+    throw new PdfExtractionError(
+      'E_PDF_TOO_LARGE',
+      `This PDF has ${pageVerdict.pageCount} pages, over the ${pageVerdict.limit}-page limit. Split the document, or open it in another reader.`,
+    );
+  }
+  if (pageVerdict.status === 'warn') {
+    warnings.push(
+      `document: ${pageVerdict.pageCount} pages is over the ${pageVerdict.threshold}-page threshold; extraction may take longer`,
+    );
+  }
+
   for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
     const page = await document.getPage(pageNumber);
     const viewport = page.getViewport({ scale: 1 });
@@ -322,6 +340,47 @@ async function quietly(release: Promise<unknown> | undefined): Promise<void> {
   }
 }
 
+/** Open a document with the injected handle, or the lazily loaded Node build. */
+async function openDocument(bytes: Uint8Array, opts: ExtractOptions): Promise<PdfTextDocument> {
+  const pdfjs = opts.pdfjs ?? (await loadDefaultPdfJs());
+  const task = pdfjs.getDocument({
+    data: bytes,
+    verbosity: 0,
+    isEvalSupported: false,
+  });
+
+  try {
+    return await task.promise;
+  } catch (error) {
+    await quietly(task.destroy?.());
+    throw new PdfExtractionError(
+      'E_PDF_LOAD',
+      `pdf.js could not open the document: ${messageOf(error)}`,
+    );
+  }
+}
+
+/**
+ * Read a PDF's page count without assembling text (ARCHITECTURE section 13).
+ *
+ * The import queue calls this on a picked file's bytes before it creates a
+ * source row, so an oversized document fails the job instead of importing and
+ * failing later in the reader. Only the document is parsed: no page objects,
+ * no text content.
+ */
+export async function countPdfPages(bytes: Uint8Array, opts: ExtractOptions = {}): Promise<number> {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) {
+    throw new PdfExtractionError('E_PDF_EMPTY', 'countPdfPages expects a non-empty Uint8Array');
+  }
+
+  const document = await openDocument(bytes, opts);
+  try {
+    return document.numPages;
+  } finally {
+    await quietly(document.destroy());
+  }
+}
+
 /**
  * Extract `docText` and the text-layer layout from a PDF's bytes (ARCHITECTURE
  * section 5, steps 5-6). Non-fatal problems are returned in `warnings`; only an
@@ -335,20 +394,8 @@ export async function extractPaper(
     throw new PdfExtractionError('E_PDF_EMPTY', 'extractPaper expects a non-empty Uint8Array');
   }
 
-  const pdfjs = opts.pdfjs ?? (await loadDefaultPdfJs());
   const tolerance = Math.max(0, opts.boundsTolerance ?? DEFAULT_BOUNDS_TOLERANCE);
-  const task = pdfjs.getDocument({ data: bytes, verbosity: 0, isEvalSupported: false });
-
-  let document: PdfTextDocument;
-  try {
-    document = await task.promise;
-  } catch (error) {
-    await quietly(task.destroy?.());
-    throw new PdfExtractionError(
-      'E_PDF_LOAD',
-      `pdf.js could not open the document: ${messageOf(error)}`,
-    );
-  }
+  const document = await openDocument(bytes, opts);
 
   try {
     return await readDocument(document, tolerance);

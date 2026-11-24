@@ -30,9 +30,11 @@ import {
   type QueueEvent,
   type QueueInput,
 } from '../features/library/importQueueModel';
+import { pdfPageCountVerdict } from '../lib/pdf/limits';
 import { importPdf, importPdfInBrowser } from './import';
 import { checkPdfDensity, isLikelyScanned, type PdfCounts } from './pdf/diagnostics';
 import { loadExtraction } from './pdf/extractionCache';
+import { countPdfPages } from './pdf/extract';
 import { createPdfJsExtractor } from './pdf/extractor';
 import { loadPdfJsHandle } from './pdf/render';
 import type { ExtractionResult } from './pdf/schema';
@@ -47,7 +49,7 @@ export type QueueFinishedListener = (job: ImportJob) => void;
 export interface ImportAnalysis {
   /** The paper's `docText`; indexed for search when non-empty. */
   text: string;
-  /** M6-01 scan warning, when the density check says so. */
+  /** M6-01 scan warning or M6-12 page-count advisory, when one applies. */
   warning?: ImportWarning;
 }
 
@@ -72,6 +74,12 @@ export interface ImportQueueDeps {
    * `source_fts_body_set` command, a no-op in a plain browser.
    */
   indexBody?: (sourceId: string, text: string) => Promise<void>;
+  /**
+   * Page count of a picked file's bytes, read before the import command runs.
+   * Defaults to `countPdfPages` with the browser pdf.js handle; a thrown error
+   * is treated as "unknown", so the import proceeds and reports its own failure.
+   */
+  countPages?: (bytes: Uint8Array) => Promise<number>;
   /** Notification for each finished job, including failures and duplicates. */
   onFinished?: QueueFinishedListener;
 }
@@ -179,9 +187,16 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
           extractOptions: { pdfjs },
         });
         const density = await checkPdfDensity(sourceId, countsOf(extraction));
+        // Page count wins over the density verdict when both apply: the
+        // M6-12 advisory is deterministic, and the row has one warning slot.
+        const pageVerdict = pdfPageCountVerdict(extraction.layout.pageCount);
         return {
           text: extraction.docText,
-          ...(isLikelyScanned(density) ? { warning: 'scanned' as const } : {}),
+          ...(pageVerdict.status === 'warn'
+            ? { warning: 'large' as const }
+            : isLikelyScanned(density)
+              ? { warning: 'scanned' as const }
+              : {}),
         };
       } catch {
         // Diagnostics and indexing are best effort: an unreadable file or a
@@ -191,6 +206,30 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
     });
 
   const indexBodyText = deps.indexBody ?? indexSourceBody;
+
+  const readPageCount =
+    deps.countPages ??
+    (async (bytes: Uint8Array): Promise<number> =>
+      countPdfPages(bytes, { pdfjs: await loadPdfJsHandle() }));
+
+  /**
+   * The failure code when a picked file is over the page limit, else undefined.
+   *
+   * The check runs before the import command, so a refused document never gets
+   * a source row (queue contract M1-08; TASKS M6-12). Only a picked file has
+   * bytes here; a desktop path's bytes arrive with its import. A failed read
+   * (corrupt or encrypted) returns undefined: the import path reports that
+   * itself, and this check must not fail a file that imports fine.
+   */
+  const oversizedRefusal = async (file: PickedFile | undefined): Promise<string | undefined> => {
+    if (file === undefined) return undefined;
+    try {
+      const verdict = pdfPageCountVerdict(await readPageCount(file.bytes));
+      return verdict.status === 'refuse' ? 'E_PDF_TOO_LARGE' : undefined;
+    } catch {
+      return undefined;
+    }
+  };
 
   const notify = (): void => {
     for (const listener of listeners) listener(jobs);
@@ -247,20 +286,25 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
         if (started === undefined || started.status !== 'working') break;
 
         try {
-          const outcome = await run(started);
-          apply(outcome);
-          if (outcome.type === 'imported') {
-            const analysis = await analyzeImport(outcome.sourceId, files.get(jobId));
-            if (analysis?.warning !== undefined) {
-              apply({ type: 'warned', jobId, reason: analysis.warning });
-            }
-            if (analysis !== undefined && analysis.text.length > 0) {
-              try {
-                await indexBodyText(outcome.sourceId, analysis.text);
-              } catch {
-                // Best effort: a failed index write must not turn a successful
-                // import into a failed job. The launch backfill heals stored
-                // text; a body that never reached the store stays absent.
+          const refusal = await oversizedRefusal(files.get(jobId));
+          if (refusal !== undefined) {
+            apply({ type: 'failed', jobId, errorCode: refusal });
+          } else {
+            const outcome = await run(started);
+            apply(outcome);
+            if (outcome.type === 'imported') {
+              const analysis = await analyzeImport(outcome.sourceId, files.get(jobId));
+              if (analysis?.warning !== undefined) {
+                apply({ type: 'warned', jobId, reason: analysis.warning });
+              }
+              if (analysis !== undefined && analysis.text.length > 0) {
+                try {
+                  await indexBodyText(outcome.sourceId, analysis.text);
+                } catch {
+                  // Best effort: a failed index write must not turn a successful
+                  // import into a failed job. The launch backfill heals stored
+                  // text; a body that never reached the store stays absent.
+                }
               }
             }
           }

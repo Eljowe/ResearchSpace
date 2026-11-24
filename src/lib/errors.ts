@@ -38,6 +38,8 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   E_PDF_EMPTY: 'This file is empty, so there is nothing to read.',
   E_PDF_UNAVAILABLE: 'PDF handling is not available in this build.',
   E_PDF_LOAD: 'The PDF could not be opened. Re-import it and try again.',
+  E_PDF_TOO_LARGE:
+    'This PDF has more than 1,000 pages, the most this app extracts. Split the document, or open it in another reader.',
   E_PDF_RENDER: 'A page could not be drawn. Scroll back to it and try again.',
   E_PDF_TEXT: 'The page text layer could not be read. Re-import the file and try again.',
   E_LLM_AUTH: 'The provider rejected the API key. Check it in Settings and try again.',
