@@ -1,6 +1,8 @@
 {
   "id": "v4-clean",
-  "note": "A clean v4 brief: overview present, one study-type tag and one abstract term, and a result value copied into its quote.",
+  "note": "A clean v4 brief: overview present, one study-type tag and one abstract term, and a result value copied into its quote. The model and usage are representative of a hosted recording, not recorded.",
+  "model": "claude-sonnet-4-6",
+  "usage": { "inputTokens": 2240, "outputTokens": 780 },
   "expected": {
     "accepted": true,
     "codes": []

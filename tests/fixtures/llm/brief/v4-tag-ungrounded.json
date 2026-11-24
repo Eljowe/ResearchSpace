@@ -1,6 +1,8 @@
 {
   "id": "v4-tag-ungrounded",
-  "note": "A tag names a family of models that appears nowhere in the title, abstract or section text.",
+  "note": "A tag names a family of models that appears nowhere in the title, abstract or section text. The model and usage are representative of a hosted recording, not recorded.",
+  "model": "claude-sonnet-4-6",
+  "usage": { "inputTokens": 2100, "outputTokens": 710 },
   "expected": {
     "accepted": false,
     "codes": ["E_BRIEF_TAG"]

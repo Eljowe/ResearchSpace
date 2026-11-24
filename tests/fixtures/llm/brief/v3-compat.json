@@ -1,6 +1,8 @@
 {
   "id": "v3-compat",
-  "note": "A brief@3-shaped recording with no overview or tags, replayed as the raw provider string, proving the v4 fields stay optional.",
+  "note": "A brief@3-shaped recording with no overview or tags, replayed as the raw provider string, proving the v4 fields stay optional. The model and usage are representative of a hosted recording, not recorded.",
+  "model": "claude-sonnet-4-6",
+  "usage": { "inputTokens": 1980, "outputTokens": 690 },
   "expected": {
     "accepted": true,
     "codes": []

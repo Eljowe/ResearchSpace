@@ -1,6 +1,8 @@
 {
   "id": "v4-number-mismatch",
-  "note": "A result states +3.2 points while its quote reports 8%, so the value is not copied from the source.",
+  "note": "A result states +3.2 points while its quote reports 8%, so the value is not copied from the source. The model and usage are representative of a hosted recording, not recorded.",
+  "model": "claude-sonnet-4-6",
+  "usage": { "inputTokens": 2060, "outputTokens": 700 },
   "expected": {
     "accepted": false,
     "codes": ["E_BRIEF_NUMBER"]

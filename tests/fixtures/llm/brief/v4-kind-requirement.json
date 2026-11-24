@@ -1,6 +1,8 @@
 {
   "id": "v4-kind-requirement",
-  "note": "The clean v4 brief with a requirement sentence tagged result instead of claim.",
+  "note": "The clean v4 brief with a requirement sentence tagged result instead of claim. The model and usage are representative of a hosted recording, not recorded.",
+  "model": "claude-sonnet-4-6",
+  "usage": { "inputTokens": 2090, "outputTokens": 715 },
   "expected": {
     "accepted": false,
     "codes": ["E_BRIEF_KIND"]

@@ -1,6 +1,8 @@
 {
   "id": "v4-kind-and-tag",
-  "note": "A requirement tagged result and an invented tag, so one validation pass must report both codes.",
+  "note": "A requirement tagged result and an invented tag, so one validation pass must report both codes. The model and usage are representative of a hosted recording, not recorded.",
+  "model": "claude-sonnet-4-6",
+  "usage": { "inputTokens": 2110, "outputTokens": 705 },
   "expected": {
     "accepted": false,
     "codes": ["E_BRIEF_KIND", "E_BRIEF_TAG"]
