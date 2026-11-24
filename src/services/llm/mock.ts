@@ -124,6 +124,7 @@ export function buildMockBrief(request: SummariseRequest): Brief {
 
   return {
     tldr,
+    truncation: [],
     sections: [
       {
         sectionId: 'findings',
@@ -197,6 +198,7 @@ export function buildMockCompletionBrief(prompt: string): Brief {
 
   return {
     tldr: 'Deterministic offline fixture: the mock provider performs no model inference.',
+    truncation: [],
     sections: [
       {
         sectionId,
@@ -478,6 +480,7 @@ export function buildDocumentBrief(prompt: string, call: number): Brief {
     tldr:
       'Document-mode mock brief: every claim quotes a real sentence, so grounding, ' +
       'coverage and click-to-jump can be exercised without a model call.',
+    truncation: [],
     sections: sections.map((section) => ({
       sectionId: section.sectionId,
       summary: 'Claims below quote sentences taken directly from this section.',
