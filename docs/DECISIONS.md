@@ -17,6 +17,9 @@ Architecture Decision Records. Statuses: `accepted`, `deferred`, `superseded`. D
 | ADR-011 | Local model via Ollama, loopback from the Rust shell | superseded | 2026-11-22 |
 | ADR-012 | On-demand portable Ollama runtime | superseded | 2026-11-22 |
 | ADR-013 | Per-platform portable Ollama runtime | accepted | 2026-11-22 |
+| ADR-014 | No job runner in v1 | accepted | 2026-11-24 |
+| ADR-015 | No server-state library in v1 | accepted | 2026-11-24 |
+| ADR-016 | `exactOptionalPropertyTypes` stays off | accepted | 2026-11-24 |
 
 ## ADR-001: Tauri v2 over Electron
 
@@ -121,6 +124,30 @@ Architecture Decision Records. Statuses: `accepted`, `deferred`, `superseded`. D
 **Decision.** Pin one archive per platform family from the same Ollama v0.40.17 release, each with the byte count and SHA-256 published in the release's `sha256sum.txt`: the Windows zip (`ollama-windows-amd64.zip`, `ollama-windows-arm64.zip`), the universal macOS `ollama-darwin.tgz`, and the Linux `ollama-linux-amd64.tar.zst` / `ollama-linux-arm64.tar.zst`. zstd is decoded in pure Rust with `ruzstd`, which sets the MSRV at 1.87. Extraction keeps the archive's own shape — `ollama.exe` on Windows, a flat bundle on macOS, and `bin/` plus `lib/ollama/` on Linux, where the binary finds its runner libraries at `<exe dir>/../lib/ollama` — rejects absolute paths, `..` and drive prefixes, skips symlinks, and preserves the tar header's mode so the Linux binary stays executable. The result is the same everywhere: `<app local data dir>/runtime/ollama/<version>/`, an already-running Ollama on `127.0.0.1:11434` preferred, else a private `serve` on a loopback port, `OLLAMA_NO_CLOUD=1`, models under the app local data dir, and the child killed on exit. A platform with no pinned archive says so and uses an external server.
 
 **Consequences.** One code path with a per-platform table replaces a Windows-only one, so a runtime update remains an app release on every platform. The download is about 180 MB on macOS against roughly 1.5 GB on Linux and 1.6 GB on Windows, and the model (~2.5 GB) still needs the network; the installer ships no runtime either way. Windows arm64 is covered by the same table rather than a special case. macOS and Linux remain unproven until a build runs there: the archives and the extraction code were exercised on a Windows host, not the resulting application. Offline first-run and a bundled installer still need their own ADR.
+
+## ADR-014: No job runner in v1
+
+**Context.** ADR-010 chose one SQLite job queue with Rust and renderer consumers, but no runner or writer exists. Brief generation runs synchronously in the renderer with visible phases, PDF extraction and OCR run in renderer workers, and import queues live in the dialog. Shipping a runner now would duplicate those paths before a consumer needs it.
+
+**Decision.** v1 ships without the `jobs` runner. ADR-010 stays the target design; the `jobs` table and kind column remain reserved, and no code may pretend to enqueue.
+
+**Consequences.** No cross-restart resume and no work while the window is closed; cancellation is per renderer path. When generation, export or OCR move off the renderer, the runner lands with them and this ADR is superseded.
+
+## ADR-015: No server-state library in v1
+
+**Context.** Services own I/O behind zod and features hold React state; the app has no server, so "server state" is the local database behind IPC. TanStack Query would add a cache, retry and invalidation layer over commands that are already typed.
+
+**Decision.** No TanStack Query (or equivalent) in v1. Features re-read explicitly after mutations.
+
+**Consequences.** More explicit refresh code and no background refetch; a smaller dependency surface and one obvious source of truth per screen. Revisit in a dedicated task if cross-screen invalidation (library, reader, board, search) starts causing stale views.
+
+## ADR-016: `exactOptionalPropertyTypes` stays off
+
+**Context.** The project already requires `strict`, `noUncheckedIndexedAccess` and `verbatimModuleSyntax`; `exactOptionalPropertyTypes` would force every optional field to spell out `| undefined`, which is noisy against zod-inferred payloads and React props that routinely pass `undefined` explicitly.
+
+**Decision.** Keep it off. Where the distinction matters (persisted shapes, IPC payloads), write `| undefined` explicitly and validate with zod.
+
+**Consequences.** Optional-property widening can be missed by the compiler at object-literal boundaries; zod parsing at every boundary covers the cases that matter. A dedicated typing task can turn it on later.
 
 ## How decisions change
 
