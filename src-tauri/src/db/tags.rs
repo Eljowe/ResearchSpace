@@ -132,6 +132,41 @@ pub fn set_source_tags(
     })
 }
 
+/// Reads one live source's tags without writing anything.
+///
+/// An unknown or soft-deleted id is [`TagError::NotFound`], exactly as the
+/// setter reports it. The stored JSON is parsed here because the column is
+/// authoritative; malformed JSON is a data fault, not a missing row.
+pub fn get_source_tags(
+    connection: &Connection,
+    source_id: &str,
+) -> Result<SourceTagsRow, TagError> {
+    let stored: Option<(String, String)> = connection
+        .query_row(
+            "SELECT tags_json, updated_at FROM sources
+              WHERE id = :id AND deleted_at IS NULL",
+            named_params! { ":id": source_id },
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+
+    let Some((tags_json, updated_at)) = stored else {
+        return Err(TagError::NotFound(source_id.to_string()));
+    };
+
+    let tags = serde_json::from_str::<Vec<String>>(&tags_json).map_err(|error| {
+        TagError::Db(DbError::Config(format!(
+            "the stored tag list for {source_id} could not be parsed: {error}"
+        )))
+    })?;
+
+    Ok(SourceTagsRow {
+        source_id: source_id.to_string(),
+        tags,
+        updated_at,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +195,11 @@ mod tests {
     fn set(db: &Db, id: &str, tags: &[&str]) -> Result<SourceTagsRow, TagError> {
         let owned: Vec<String> = tags.iter().map(|tag| (*tag).to_string()).collect();
         db.with_connection(|connection| Ok(set_source_tags(connection, id, &owned)))
+            .expect("the connection should be available")
+    }
+
+    fn get(db: &Db, id: &str) -> Result<SourceTagsRow, TagError> {
+        db.with_connection(|connection| Ok(get_source_tags(connection, id)))
             .expect("the connection should be available")
     }
 
@@ -339,5 +379,49 @@ mod tests {
             .expect("the row should be readable");
         assert_eq!(after, row.updated_at);
         assert!(!row.updated_at.is_empty());
+    }
+
+    #[test]
+    fn reads_back_what_the_setter_wrote() {
+        let (_temp, db) = open("tags-get");
+        insert_source(&db, "src-1");
+
+        let written = set(&db, "src-1", &[" ML ", "ml", "Deep Learning"]).expect("the write");
+        let read = get(&db, "src-1").expect("the read");
+
+        assert_eq!(read, written);
+        assert_eq!(read.source_id, "src-1");
+        assert_eq!(read.tags, vec!["ML", "Deep Learning"]);
+        assert_eq!(read.updated_at, written.updated_at);
+    }
+
+    #[test]
+    fn reports_a_missing_source_on_read() {
+        let (_temp, db) = open("tags-get-missing");
+
+        let error = get(&db, "missing").expect_err("a missing source must fail");
+        assert!(matches!(error, TagError::NotFound(ref id) if id == "missing"));
+
+        insert_source(&db, "src-1");
+        db.with_connection(|connection| {
+            connection.execute(
+                "UPDATE sources SET deleted_at = '2026-11-21T10:00:00.000Z' WHERE id = ?1",
+                params!["src-1"],
+            )?;
+            Ok(())
+        })
+        .expect("the soft delete should succeed");
+
+        let error = get(&db, "src-1").expect_err("a deleted source must fail");
+        assert!(matches!(error, TagError::NotFound(_)));
+    }
+
+    #[test]
+    fn reports_an_empty_id_on_read() {
+        let (_temp, db) = open("tags-get-empty");
+        insert_source(&db, "src-1");
+
+        let error = get(&db, "").expect_err("an empty id must fail");
+        assert!(matches!(error, TagError::NotFound(ref id) if id.is_empty()));
     }
 }

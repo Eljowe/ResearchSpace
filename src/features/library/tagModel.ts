@@ -1,86 +1,28 @@
 /**
- * Tag rules and the library tag filter.
+ * The library's tag filter.
  *
- * The same rules are enforced in `src-tauri/src/db/tags.rs` and repeated here
- * before a write so the UI can explain a rejection without a round trip:
- * trim, drop empties, dedupe case-insensitively (first spelling wins), and keep
- * at most `TAG_LIMIT` tags. Tag matching for the filter is case-insensitive but
- * otherwise exact: `JSON` finds `json`, not `json-ld`.
+ * The tag rules themselves live in `src/lib/tags.ts` so the services and the
+ * reader can import them without reaching into this feature; they are
+ * re-exported here so the library UI keeps one import for everything it needs.
+ * Tag matching for the filter is case-insensitive but otherwise exact: `JSON`
+ * finds `json`, not `json-ld`.
  */
 
-import { TAG_LIMIT } from '../../services/contracts';
-
-/** Shown inline when the tag list is full. */
-export const TAG_LIMIT_MESSAGE = `A paper can carry at most ${TAG_LIMIT} tags.`;
-
-/** Shown inline when the typed tag is already on the paper. */
-export const TAG_DUPLICATE_MESSAGE = 'That tag is already on this paper.';
-
-export type AddTagOutcome = 'added' | 'duplicate' | 'limit' | 'empty';
-
-export interface AddTagResult {
-  /** The list to store; unchanged for `duplicate`, `limit`, and `empty`. */
-  tags: string[];
-  outcome: AddTagOutcome;
-}
+export {
+  TAG_DUPLICATE_MESSAGE,
+  TAG_LIMIT,
+  TAG_LIMIT_MESSAGE,
+  addTag,
+  hasTag,
+  normalizeTags,
+  planTagsToAdd,
+  removeTag,
+} from '../../lib/tags';
+export type { AddTagOutcome, AddTagResult } from '../../lib/tags';
 
 /** Case-insensitive identity of one tag; the stored spelling is preserved. */
 function tagKey(tag: string): string {
   return tag.trim().toLowerCase();
-}
-
-/** Trims each tag, drops empties, and removes case-insensitive duplicates. */
-export function normalizeTags(tags: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const normalized: string[] = [];
-
-  for (const tag of tags) {
-    const trimmed = tag.trim();
-    if (trimmed.length === 0) continue;
-
-    const key = trimmed.toLowerCase();
-    if (seen.has(key)) continue;
-
-    seen.add(key);
-    normalized.push(trimmed);
-  }
-
-  return normalized;
-}
-
-/** True when `candidate` is on the list, ignoring case and surrounding space. */
-export function hasTag(tags: readonly string[], candidate: string): boolean {
-  const key = tagKey(candidate);
-  return key.length > 0 && tags.some((tag) => tagKey(tag) === key);
-}
-
-/**
- * Appends one tag, reporting why nothing was added.
- *
- * `limit` is checked after normalisation, so duplicates never push a full list
- * over the cap.
- */
-export function addTag(tags: readonly string[], candidate: string): AddTagResult {
-  const current = [...tags];
-  const trimmed = candidate.trim();
-
-  if (trimmed.length === 0) {
-    return { tags: current, outcome: 'empty' };
-  }
-  if (hasTag(current, trimmed)) {
-    return { tags: current, outcome: 'duplicate' };
-  }
-  if (normalizeTags(current).length >= TAG_LIMIT) {
-    return { tags: current, outcome: 'limit' };
-  }
-
-  return { tags: [...current, trimmed], outcome: 'added' };
-}
-
-/** Removes one tag case-insensitively; an absent tag changes nothing. */
-export function removeTag(tags: readonly string[], candidate: string): string[] {
-  const key = tagKey(candidate);
-  return tags.filter((tag) => tagKey(tag) !== key);
 }
 
 /**

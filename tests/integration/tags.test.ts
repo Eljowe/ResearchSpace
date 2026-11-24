@@ -3,11 +3,17 @@ import {
   TAG_LIMIT,
   commandResultSchemas,
   resultSchemaFor,
+  sourceTagsGetPayloadSchema,
   sourceTagsResultSchema,
   sourceTagsSchema,
   sourceTagsSetPayloadSchema,
 } from '../../src/services/contracts';
-import { readBrowserTags, resetBrowserTags, setSourceTags } from '../../src/services/tags';
+import {
+  getSourceTags,
+  readBrowserTags,
+  resetBrowserTags,
+  setSourceTags,
+} from '../../src/services/tags';
 
 const ROW = {
   sourceId: 'src-1',
@@ -61,6 +67,24 @@ describe('source_tags_set contract', () => {
     expect(sourceTagsSchema.safeParse({ ...ROW, tags: [''] }).success).toBe(false);
     expect(sourceTagsSchema.safeParse({ ...ROW, updatedAt: '' }).success).toBe(false);
     expect(sourceTagsResultSchema.safeParse({ source: null }).success).toBe(false);
+  });
+});
+
+describe('source_tags_get contract', () => {
+  it('registers the command and its result schema', () => {
+    expect(resultSchemaFor('source_tags_get')).toBeDefined();
+    expect(commandResultSchemas).toHaveProperty('source_tags_get');
+  });
+
+  it('parses the payload, trimming the source id', () => {
+    expect(sourceTagsGetPayloadSchema.parse({ sourceId: '  src-1  ' })).toEqual({
+      sourceId: 'src-1',
+    });
+  });
+
+  it('rejects a blank or missing source id', () => {
+    expect(sourceTagsGetPayloadSchema.safeParse({ sourceId: '   ' }).success).toBe(false);
+    expect(sourceTagsGetPayloadSchema.safeParse({}).success).toBe(false);
   });
 });
 
@@ -125,5 +149,32 @@ describe('browser tag fallback', () => {
       code: 'E_VALIDATION',
     });
     expect(readBrowserTags('   ')).toBeUndefined();
+  });
+
+  it('reads back the tags a write stored', async () => {
+    const saved = await setSourceTags('src-1', [' ML ', 'ml', 'Deep Learning']);
+
+    const read = await getSourceTags('src-1');
+
+    expect(read.sourceId).toBe('src-1');
+    expect(read.tags).toEqual(saved.tags);
+    expect(read.updatedAt).toBe(saved.updatedAt);
+  });
+
+  it('answers a source that was never written with no tags', async () => {
+    const read = await getSourceTags('src-unknown');
+
+    expect(read).toEqual({
+      sourceId: 'src-unknown',
+      tags: [],
+      updatedAt: expect.any(String),
+    });
+    expect(Number.isNaN(Date.parse(read.updatedAt))).toBe(false);
+  });
+
+  it('rejects a blank source id on read', async () => {
+    await expect(getSourceTags('   ')).rejects.toMatchObject({
+      code: 'E_VALIDATION',
+    });
   });
 });

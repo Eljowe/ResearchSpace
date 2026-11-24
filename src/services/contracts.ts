@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { briefSchema } from '../lib/brief/schema';
 import { cslItemSchema } from '../lib/csl/schema';
 import { BOARD_EDGE_KINDS, BOARD_NODE_KINDS } from '../lib/db/types';
+import { TAG_LIMIT } from '../lib/tags';
 import { isHttpsUrl } from './llm/openai-compatible';
 import { pageTextSchema, paperLayoutSchema } from './pdf/schema';
 
@@ -1144,13 +1145,17 @@ export type BacklinksForSourceResult = z.infer<typeof backlinksForSourceResultSc
  * argument checks in `src-tauri/src/commands/tags.rs`.
  *
  * Tags ride on the `sources` row (`tags_json`), so one `source_tags_set` call
- * both writes the list and returns the updated row. The same rules are applied
- * here and in Rust: trim each tag, drop empties, dedupe case-insensitively, and
- * keep at most `TAG_LIMIT`.
+ * both writes the list and returns the updated row; `source_tags_get` reads the
+ * same row without touching it. The same rules are applied here and in Rust:
+ * trim each tag, drop empties, dedupe case-insensitively, and keep at most
+ * `TAG_LIMIT`.
  */
 
-/** Hard cap on tags per source; mirrors `TAG_LIMIT` in Rust and the DDL CHECK. */
-export const TAG_LIMIT = 50;
+/**
+ * Hard cap on tags per source; defined in `src/lib/tags.ts` beside the rules
+ * and re-exported here so existing importers of the contracts keep compiling.
+ */
+export { TAG_LIMIT };
 
 export const sourceTagsSetPayloadSchema = z.object({
   sourceId: z.string().trim().min(1),
@@ -1158,6 +1163,13 @@ export const sourceTagsSetPayloadSchema = z.object({
 });
 
 export type SourceTagsSetPayload = z.infer<typeof sourceTagsSetPayloadSchema>;
+
+/** `source_tags_get` payload. */
+export const sourceTagsGetPayloadSchema = z.object({
+  sourceId: z.string().trim().min(1),
+});
+
+export type SourceTagsGetPayload = z.infer<typeof sourceTagsGetPayloadSchema>;
 
 /** One source row's tags after a write. */
 export const sourceTagsSchema = z.object({
@@ -1168,7 +1180,7 @@ export const sourceTagsSchema = z.object({
 
 export type SourceTags = z.infer<typeof sourceTagsSchema>;
 
-/** `source_tags_set` response: the updated row wrapped in `{ source }`. */
+/** `source_tags_set` / `source_tags_get` response: the row wrapped in `{ source }`. */
 export const sourceTagsResultSchema = z.object({ source: sourceTagsSchema });
 
 export type SourceTagsResult = z.infer<typeof sourceTagsResultSchema>;
@@ -2020,6 +2032,7 @@ export const commandResultSchemas = {
   passage_ref_save: noteRefResultSchema,
   backlinks_for_source: backlinksForSourceResultSchema,
   source_tags_set: sourceTagsResultSchema,
+  source_tags_get: sourceTagsResultSchema,
   brief_save: briefResultSchema,
   brief_get: briefGetResultSchema,
   briefs_list: briefsListResultSchema,

@@ -11,7 +11,7 @@
 import { repository as defaultRepository } from '../db/memory';
 import type { Repository, Source } from '../lib/db/types';
 import type { CslItem } from '../lib/csl/types';
-import { normalizeTags } from '../features/library/tagModel';
+import { normalizeTags } from '../lib/tags';
 import { normalizeDoi } from '../features/library/mergeModel';
 import {
   IpcError,

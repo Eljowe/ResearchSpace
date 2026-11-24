@@ -86,4 +86,4 @@ pub use sources::{
     SourcesListResult, UpdateSourceMetadataResult,
 };
 pub use store::{store_delete, store_read, store_write, StoredFile};
-pub use tags::source_tags_set;
+pub use tags::{source_tags_get, source_tags_set};

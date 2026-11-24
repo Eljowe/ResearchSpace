@@ -131,6 +131,7 @@ pub fn run() {
             commands::store::store_write,
             commands::store::store_read,
             commands::store::store_delete,
+            commands::tags::source_tags_get,
             commands::tags::source_tags_set,
         ]);
 

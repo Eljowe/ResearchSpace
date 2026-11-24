@@ -43,6 +43,34 @@ pub fn source_tags_set(
     Ok(SourceTagsResult { source })
 }
 
+/// Reads the tags of one source without changing them.
+#[tauri::command]
+pub fn source_tags_get(
+    db: State<'_, Db>,
+    source_id: String,
+) -> Result<SourceTagsResult, CommandError> {
+    if source_id.trim().is_empty() {
+        return Err(CommandError::validation("A source id is required.")
+            .with_details(json!({ "field": "sourceId" })));
+    }
+
+    let outcome = db
+        .with_connection(|connection| Ok(tags::get_source_tags(connection, &source_id)))
+        .map_err(|error| {
+            CommandError::internal("The library database could not read the tags.")
+                .with_details(json!({ "reason": error.to_string() }))
+        })?;
+    let source = outcome.map_err(|error| match error {
+        TagError::Db(source) => {
+            CommandError::internal("The library database could not read the tags.")
+                .with_details(json!({ "reason": source.to_string() }))
+        }
+        other => CommandError::from(other),
+    })?;
+
+    Ok(SourceTagsResult { source })
+}
+
 impl From<TagError> for CommandError {
     fn from(error: TagError) -> Self {
         match error {
