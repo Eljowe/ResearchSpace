@@ -571,8 +571,9 @@ export function BriefPane({
               <span className="brief-tags__label">Tags</span>
               <span className="brief-tags__list">
                 {tags.map((chip) => (
-                  <span
+                  <Link
                     key={chip.tag}
+                    to={`/?tag=${encodeURIComponent(chip.tag)}`}
                     className={chip.studyType === null ? 'brief-tag' : 'brief-tag brief-tag--study'}
                     title={
                       chip.studyType === null
@@ -582,7 +583,7 @@ export function BriefPane({
                   >
                     {chip.studyType === null ? null : <span className="sr-only">Study type: </span>}
                     {chip.label}
-                  </span>
+                  </Link>
                 ))}
               </span>
               {sourceId === undefined ? null : (
