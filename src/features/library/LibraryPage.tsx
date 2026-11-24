@@ -699,11 +699,6 @@ export default function Library() {
     if (duplicateBusy) return;
     setNotice(null);
 
-    if (!isDesktop) {
-      setNotice('Duplicate scan needs the desktop app.');
-      return;
-    }
-
     setDuplicateBusy(true);
 
     void scanDuplicates()

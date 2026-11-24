@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { IpcError, type SourceDuplicateRow } from '../../../src/services/contracts';
-import { duplicateEntry, groupDuplicates, scanDuplicates } from '../../../src/services/duplicates';
+import type { SourceDuplicateRow } from '../../../src/services/contracts';
+import { duplicateEntry, groupDuplicates } from '../../../src/services/duplicates';
 
 interface RowInput {
   doi?: string | null;
@@ -144,15 +144,5 @@ describe('duplicateEntry', () => {
     expect(() => duplicateEntry({ kind: 'same-hash', key: 'hash-a', rows: [] })).toThrow(
       /at least two rows/,
     );
-  });
-});
-
-describe('scanDuplicates in a plain browser', () => {
-  it('refuses to scan the seed rows with a typed desktop-only error', async () => {
-    await expect(scanDuplicates()).rejects.toMatchObject({
-      code: 'E_VALIDATION',
-      message: 'Duplicate scan needs the desktop app.',
-    });
-    await expect(scanDuplicates()).rejects.toBeInstanceOf(IpcError);
   });
 });

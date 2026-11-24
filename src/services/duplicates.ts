@@ -2,20 +2,29 @@
  * Duplicate grouping for the library scan (TASKS M1-03).
  *
  * Desktop: `source_duplicates_scan` returns one row per live source with its DOI
- * and preferred file hash. Grouping is pure here, so the rules are tested
- * without SQLite and the dialog receives only real groups.
+ * and preferred file hash. A plain browser has no byte store, so the scan groups
+ * the session repository's rows by DOI only — the same rule `checkDuplicate`
+ * applies there — and skips the ids merged away in this session, like the
+ * desktop scan's `sources.deleted_at` filter. Grouping is pure in either mode,
+ * so the rules are tested without SQLite and the dialog receives only real
+ * groups.
  *
  * A shared file hash is the strongest claim (identical bytes); a shared DOI with
  * different bytes is `same-doi`, and the dialog then offers one merge for the
- * whole paper. A plain browser has no database behind the renderer, so the scan
- * refuses with a typed error rather than grouping the in-memory sample rows,
- * which would report duplicates the library does not have.
+ * whole paper.
  */
 
+import { repository as defaultRepository } from '../db/memory';
 import type { DuplicateEntry } from '../features/library/mergeModel';
 import { normalizeDoi } from '../features/library/mergeModel';
-import { IpcError, type SourceDuplicateRow, type SourceDuplicatesScanResult } from './contracts';
+import type { Repository } from '../lib/db/types';
+import {
+  sourceDuplicateRowSchema,
+  type SourceDuplicateRow,
+  type SourceDuplicatesScanResult,
+} from './contracts';
 import { invoke, isTauriRuntime } from './ipc';
+import { hiddenBrowserSourceIds } from './merge';
 
 /** Why the rows belong together: identical bytes, or one paper behind two files. */
 export type DuplicateGroupKind = 'same-hash' | 'same-doi';
@@ -117,19 +126,38 @@ export function duplicateEntry(group: ScannedDuplicateGroup): DuplicateEntry {
   };
 }
 
+/** Seams for the browser scan; tests replace them with seeded fakes. */
+export interface BrowserScanDeps {
+  repository?: Pick<Repository, 'listSources'>;
+  /** Ids merged away in this session; defaults to the merge service's set. */
+  hiddenIds?: ReadonlySet<string>;
+}
+
 /**
  * Scans the library for duplicates.
  *
- * @throws {IpcError} `E_VALIDATION` with "Duplicate scan needs the desktop app"
- * in a plain browser; the command's own error code when the scan fails.
+ * Browser: every session repository row that was not merged away, grouped by
+ * DOI (there is no hash store to group by bytes). Desktop: `source_duplicates_scan`.
+ *
+ * @throws {IpcError} the command's own error code when the desktop scan fails.
  */
-export async function scanDuplicates(): Promise<ScannedDuplicateGroup[]> {
+export async function scanDuplicates(deps: BrowserScanDeps = {}): Promise<ScannedDuplicateGroup[]> {
   if (!isTauriRuntime()) {
-    throw new IpcError({
-      code: 'E_VALIDATION',
-      message: 'Duplicate scan needs the desktop app.',
-      details: { field: 'scan' },
-    });
+    const repository = deps.repository ?? defaultRepository;
+    const hidden = deps.hiddenIds ?? hiddenBrowserSourceIds();
+    const rows = repository
+      .listSources()
+      .filter((source) => !hidden.has(source.id))
+      .map((source) =>
+        sourceDuplicateRowSchema.parse({
+          id: source.id,
+          title: source.title,
+          doi: source.doi ?? null,
+          contentHash: null,
+        }),
+      );
+
+    return groupDuplicates(rows);
   }
 
   const result = await invoke<SourceDuplicatesScanResult>('source_duplicates_scan');

@@ -322,18 +322,12 @@ test('flow 7: Find duplicates is honest in browser mode', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Find duplicates' }).click();
 
-  const duplicateDialog = page.getByRole('dialog', { name: /Duplicate papers found/ });
-  if ((await duplicateDialog.count()) > 0) {
-    await expect(duplicateDialog).toBeVisible();
-    console.log('flow7: a duplicate dialog opened');
-  } else {
-    await expect(page.getByText('Duplicate scan needs the desktop app.')).toBeVisible();
-    console.log('flow7: the desktop-only line is shown, no dialog');
-  }
+  // The scan is browser-capable, so the desktop-only line must never appear.
+  await expect(page.getByText('Duplicate scan needs the desktop app.')).toHaveCount(0);
 
-  // No fake queued duplicate rows anywhere on the page.
-  await expect(page.getByText('Merging…')).toHaveCount(0);
-  await expect(page.getByText('Duplicate papers found')).toHaveCount(0);
+  const duplicateDialog = page.getByRole('dialog', { name: /Duplicate papers found/ });
+  await expect(duplicateDialog.or(page.getByText('No duplicates found.'))).toBeVisible();
+  console.log('flow7: the browser scan either opened a dialog or reported none');
 
   await shoot(page, 'duplicates.png');
   await scanOddities(page, 'flow7');
