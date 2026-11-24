@@ -12,6 +12,8 @@ import {
   commandResultSchemas,
   sourceDeletePayloadSchema,
   sourceDeleteResultSchema,
+  sourceLastReadSetPayloadSchema,
+  sourceLastReadSetResultSchema,
   sourceReadingStatusSetPayloadSchema,
   updateSourceMetadataPayloadSchema,
   updateSourceMetadataResultSchema,
@@ -21,8 +23,10 @@ import {
   deleteSource,
   getSourceOverview,
   listSources,
+  resetBrowserLastReadAt,
   resetBrowserReadingStatus,
   setReadingStatus,
+  setSourceLastRead,
   updateSourceMetadata,
 } from '../../src/services/sources';
 
@@ -328,6 +332,43 @@ describe('source reading status payload', () => {
     await expect(setReadingStatus('missing', 'read')).rejects.toMatchObject({
       code: 'E_NOT_FOUND',
     });
+  });
+});
+
+describe('source_last_read_set contracts', () => {
+  it('registers the command result and trims the payload id', () => {
+    expect(commandResultSchemas).toHaveProperty('source_last_read_set');
+    expect(sourceLastReadSetPayloadSchema.parse({ id: '  src-001  ' })).toEqual({ id: 'src-001' });
+
+    const result = { id: 'src-001', lastReadAt: '2026-11-21T10:00:00.000Z' };
+    expect(sourceLastReadSetResultSchema.parse(result)).toEqual(result);
+  });
+
+  it.each([
+    ['a blank id', { id: '   ' }],
+    ['a missing id', {}],
+    ['a non-string id', { id: 42 }],
+  ])('rejects %s', (_label, payload) => {
+    expect(sourceLastReadSetPayloadSchema.safeParse(payload).success).toBe(false);
+  });
+});
+
+describe('setSourceLastRead browser fallback', () => {
+  it('stamps a listed row with the write time and rejects an unknown id', async () => {
+    resetBrowserLastReadAt();
+
+    const before = (await listSources()).find((row) => row.id === 'src-001');
+    expect(before?.lastReadAt).toBeNull();
+
+    const written = await setSourceLastRead('src-001');
+    expect(Number.isNaN(Date.parse(written.lastReadAt))).toBe(false);
+
+    const after = (await listSources()).find((row) => row.id === 'src-001');
+    expect(after?.lastReadAt).toBe(written.lastReadAt);
+
+    await expect(setSourceLastRead('missing')).rejects.toMatchObject({ code: 'E_NOT_FOUND' });
+
+    resetBrowserLastReadAt();
   });
 });
 

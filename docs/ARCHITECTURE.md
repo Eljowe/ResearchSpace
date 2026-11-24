@@ -414,7 +414,7 @@ Paths are always derived from ids, never from user filenames. Deletion is soft i
 | Large PDFs | Stream text extraction page by page; cap worker memory. A desktop import has no renderer bytes before the import command, so the 1,000-page limit is enforced at extraction and the reader names it on open; warns above 800 pages | 200 MB / 1,000 pages extracts < 90 s |
 | Text size | Normalised text of a 30-page paper ~80-120 KB; page text kept only in files | Reader open < 300 ms warm |
 | Anchor pass | Single pass per brief; exact `indexOf` first; fuzzy capped at 200 candidates | p95 < 150 ms per claim |
-| Library list | Virtualised rows; paginated/keyset queries | 2,000 rows scroll smoothly |
+| Library list | Virtualised rows; paginated/keyset queries. Sortable by last read, with never-read rows last in both directions | 2,000 rows scroll smoothly |
 | Search | FTS5, `bm25()`, snippet(); prefix index on metadata | < 200 ms on 2,000 papers |
 | Board | React Flow with `onlyRenderVisibleElements`, positions debounced 250 ms | 200 nodes drag >= 50 fps |
 | Brief streaming | Optional token streaming into the pane; final validation only at end | First text < 3 s after request |

@@ -832,7 +832,7 @@ mod tests {
         }
 
         let upgraded = Db::open(&path).expect("the v1 database should upgrade");
-        assert_eq!(upgraded.schema_version().expect("user_version"), 4);
+        assert_eq!(upgraded.schema_version().expect("user_version"), 5);
 
         upgraded
             .with_connection(|connection| {
@@ -852,7 +852,8 @@ mod tests {
                         (1, "init".to_string()),
                         (2, "projects".to_string()),
                         (3, "board".to_string()),
-                        (4, "drop_collections".to_string())
+                        (4, "drop_collections".to_string()),
+                        (5, "last_read".to_string())
                     ]
                 );
 

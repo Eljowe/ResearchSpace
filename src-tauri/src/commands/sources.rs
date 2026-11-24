@@ -22,8 +22,8 @@ use tauri::{Manager, State};
 use crate::commands::import::MAX_PDF_BYTES;
 use crate::db::sources::{self, SourceDeleteError, SourceMetadataError, SourceMetadataRow};
 use crate::db::sources_list::{
-    self, ReadingStatus, SortOrder, SourceListRow, SourceReadingStatusRow, SourceSort,
-    SourceStatusError,
+    self, ReadingStatus, SortOrder, SourceLastReadRow, SourceListRow, SourceReadingStatusRow,
+    SourceSort, SourceStatusError,
 };
 use crate::db::{Db, DbError};
 use crate::error::CommandError;
@@ -193,6 +193,37 @@ pub(crate) fn set_reading_status_into(
     })
     .map_err(database_error)?
     .map_err(CommandError::from)
+}
+
+/// Records that the reader opened one paper.
+///
+/// The timestamp is written once per open, not on scroll, so the library's
+/// last-read sort stays stable. The result is `{ id, lastReadAt }`; mirrors
+/// `sourceLastReadSetResultSchema` in `src/services/contracts.ts`.
+#[tauri::command]
+pub fn source_last_read_set(
+    db: State<'_, Db>,
+    id: String,
+) -> Result<SourceLastReadRow, CommandError> {
+    set_last_read_into(db.inner(), &id)
+}
+
+/// Validates the id, then stamps `last_read_at` with the current UTC time.
+///
+/// A blank id never reaches the database. An unknown or soft-deleted id is
+/// `E_NOT_FOUND` through [`SourceStatusError`].
+pub(crate) fn set_last_read_into(
+    db: &Db,
+    source_id: &str,
+) -> Result<SourceLastReadRow, CommandError> {
+    let source_id = source_id.trim();
+    if source_id.is_empty() {
+        return Err(invalid_field("id", "A source id is required."));
+    }
+
+    db.with_connection(|connection| Ok(sources_list::set_last_read(connection, source_id)))
+        .map_err(database_error)?
+        .map_err(CommandError::from)
 }
 
 /// Soft-deletes one paper; its files stay on disk for `maintenance.purge`.
@@ -831,5 +862,99 @@ trailer\n<< /Root 1 0 R >>\n%%EOF\n";
         let unknown = set_reading_status_into(&env.db, &source_id, "archived", true)
             .expect_err("an unknown status must fail even for a manual write");
         assert_eq!(unknown.code, ErrorCode::Validation);
+    }
+
+    fn stored_last_read(env: &PdfEnv, source_id: &str) -> Option<String> {
+        env.db
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT last_read_at FROM sources WHERE id = ?1",
+                    [source_id],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("the row should be readable")
+    }
+
+    #[test]
+    fn records_the_open_on_the_last_read_column() {
+        let env = PdfEnv::new("source-last-read-set");
+        let (source_id, _) = env.import();
+
+        assert_eq!(stored_last_read(&env, &source_id), None, "never read yet");
+
+        let result = set_last_read_into(&env.db, &source_id).expect("the open should be recorded");
+
+        assert_eq!(result.id, source_id);
+        assert!(
+            result.last_read_at.ends_with('Z'),
+            "the timestamp is UTC: {}",
+            result.last_read_at
+        );
+        assert_eq!(
+            stored_last_read(&env, &source_id),
+            Some(result.last_read_at)
+        );
+    }
+
+    #[test]
+    fn setting_twice_moves_the_timestamp_forward() {
+        let env = PdfEnv::new("source-last-read-again");
+        let (source_id, _) = env.import();
+
+        let first = set_last_read_into(&env.db, &source_id).expect("the first open should record");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let second =
+            set_last_read_into(&env.db, &source_id).expect("the second open should record");
+
+        // ISO-8601 UTC sorts lexicographically, and the column keeps
+        // millisecond precision, so a later open is a greater string.
+        assert!(
+            second.last_read_at > first.last_read_at,
+            "{} did not advance past {}",
+            second.last_read_at,
+            first.last_read_at
+        );
+        assert_eq!(
+            stored_last_read(&env, &source_id),
+            Some(second.last_read_at)
+        );
+    }
+
+    #[test]
+    fn rejects_blank_unknown_and_deleted_ids_for_a_last_read_write() {
+        let env = PdfEnv::new("source-last-read-invalid");
+        let (source_id, _) = env.import();
+
+        for id in ["", "   ", "\t\n"] {
+            let error = set_last_read_into(&env.db, id).expect_err("a blank id must fail");
+            assert_eq!(error.code, ErrorCode::Validation, "accepted {id:?}");
+            assert_eq!(error.details, Some(serde_json::json!({ "field": "id" })));
+        }
+
+        let unknown = set_last_read_into(&env.db, "0192f3a1-7c4b-7d2e-9f00-1a2b3c4d5e6f")
+            .expect_err("an unknown id must fail");
+        assert_eq!(unknown.code, ErrorCode::NotFound);
+
+        env.db
+            .with_connection(|connection| -> Result<(), DbError> {
+                connection.execute(
+                    "UPDATE sources
+                        SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                      WHERE id = ?1",
+                    [&source_id],
+                )?;
+                Ok(())
+            })
+            .expect("the soft delete should succeed");
+
+        let deleted = set_last_read_into(&env.db, &source_id)
+            .expect_err("a soft-deleted source must not record an open");
+        assert_eq!(deleted.code, ErrorCode::NotFound);
+        assert_eq!(
+            stored_last_read(&env, &source_id),
+            None,
+            "nothing was written"
+        );
     }
 }

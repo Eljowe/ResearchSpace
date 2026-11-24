@@ -44,6 +44,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "drop_collections",
         sql: include_str!("../../migrations/0004_drop_collections.sql"),
     },
+    Migration {
+        version: 5,
+        name: "last_read",
+        sql: include_str!("../../migrations/0005_last_read.sql"),
+    },
 ];
 
 /// What a migration run did.
@@ -206,8 +211,9 @@ mod tests {
         MIGRATIONS[1],
         MIGRATIONS[2],
         MIGRATIONS[3],
+        MIGRATIONS[4],
         Migration {
-            version: 5,
+            version: 6,
             name: "add_note_pins",
             sql: "CREATE TABLE note_pins (id TEXT PRIMARY KEY);",
         },
@@ -268,7 +274,7 @@ mod tests {
             Err(error) => error,
         };
         match error {
-            DbError::FutureSchema(message) => assert!(message.contains('5')),
+            DbError::FutureSchema(message) => assert!(message.contains('6')),
             other => panic!("unexpected error: {other}"),
         }
     }
@@ -285,10 +291,58 @@ mod tests {
             UPGRADE_MIGRATIONS,
         )
         .expect("the upgrade should work");
-        assert_eq!(report.applied, vec![5]);
+        assert_eq!(report.applied, vec![6]);
 
-        let backup = temp.join("backups").join("pre-migration-0005.db");
+        let backup = temp.join("backups").join("pre-migration-0006.db");
         assert!(backup.is_file(), "an upgrade should back up the database");
+    }
+
+    #[test]
+    fn upgrades_a_v4_database_with_a_nullable_last_read_column() {
+        let temp = TempDir::new("migrate-last-read");
+        let path = temp.join("researchspace.db");
+
+        {
+            let v4 = Db::open_with_migrations(&path, &MIGRATIONS[..4])
+                .expect("the version 4 database should open");
+            assert_eq!(v4.schema_version().expect("user_version"), 4);
+            v4.with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO sources (id, csl_json, cite_key, title)
+                     VALUES ('src-1', '{\"id\":\"src-1\"}', 'doe2024', 'A paper')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .expect("the v4 row should insert");
+        }
+
+        let upgraded = Db::open(&path).expect("the v4 database should upgrade");
+        assert_eq!(upgraded.schema_version().expect("user_version"), 5);
+
+        let (declared_type, not_null) = upgraded
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT type, \"notnull\" FROM pragma_table_info('sources')
+                      WHERE name = 'last_read_at'",
+                    [],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                )?)
+            })
+            .expect("the upgraded column should be listed");
+        assert_eq!(declared_type, "TEXT");
+        assert_eq!(not_null, 0, "last_read_at is nullable");
+
+        let last_read: Option<String> = upgraded
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT last_read_at FROM sources WHERE id = 'src-1'",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .expect("the row should survive the upgrade");
+        assert_eq!(last_read, None, "a v4 row has never been read");
     }
 
     #[test]

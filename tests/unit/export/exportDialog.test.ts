@@ -181,6 +181,7 @@ describe('sourceFromRow', () => {
     tags: ['ml'],
     metadataIncomplete: false,
     addedAt: '2026-01-02T03:04:05.000Z',
+    lastReadAt: null,
   };
 
   it('maps a desktop list row onto the export source shape', () => {

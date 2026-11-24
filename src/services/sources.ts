@@ -26,12 +26,14 @@ import { canTransition, type ReadingStatus } from '../lib/readingStatus';
 import {
   IpcError,
   sourceDeletePayloadSchema,
+  sourceLastReadSetPayloadSchema,
   sourcePdfReadPayloadSchema,
   sourceReadingStatusSetPayloadSchema,
   sourcesListPayloadSchema,
   updateSourceMetadataPayloadSchema,
   type SourceDeletePayload,
   type SourceDeleteResult,
+  type SourceLastReadSetResult,
   type SourceListResult,
   type SourceListRow,
   type SourceMetadata,
@@ -73,6 +75,23 @@ export function readBrowserReadingStatus(sourceId: string): ReadingStatus | unde
 }
 
 /**
+ * Browser fallback last-read stamps. The desktop column lives in `sources`; in a
+ * browser the session map stands in so the chooser and the library sort still
+ * see that a paper was opened.
+ */
+const browserLastReadAt = new Map<string, string>();
+
+/** Resets the browser last-read store; tests call this between cases. */
+export function resetBrowserLastReadAt(): void {
+  browserLastReadAt.clear();
+}
+
+/** The browser store's timestamp for one source, if the reader opened it. */
+export function readBrowserLastReadAt(sourceId: string): string | undefined {
+  return browserLastReadAt.get(sourceId);
+}
+
+/**
  * The reader's view of one source: display fields plus the real cite key the
  * note composer writes into a body as `[@citeKey]`.
  */
@@ -90,6 +109,11 @@ export interface SourceOverview {
    * already carries it, so reading it costs no extra call.
    */
   abstract: string | null;
+  /**
+   * When the reader last opened this paper; null means never. The desktop column
+   * is `sources.last_read_at`, written by `source_last_read_set`.
+   */
+  lastReadAt: string | null;
 }
 
 /** A whitespace-only abstract is the same as none, for the prompt and the hash. */
@@ -150,6 +174,7 @@ async function listSourcesInBrowser(
     readTags: (source) => readBrowserTags(source.id) ?? source.tags,
     readReadingStatus: (source) =>
       readBrowserReadingStatus(source.id) ?? legacyReadingStatus(source),
+    readLastReadAt: (source) => readBrowserLastReadAt(source.id) ?? null,
   });
 
   return sortLibraryRows(
@@ -204,6 +229,7 @@ export async function getSourceOverview(sourceId: string): Promise<SourceOvervie
       venue: venue.length > 0 ? venue : null,
       citeKey: noteRefSourceFor(source).citeKey,
       abstract: storedAbstract(source.abstract),
+      lastReadAt: readBrowserLastReadAt(id) ?? null,
     };
   }
 
@@ -217,6 +243,7 @@ export async function getSourceOverview(sourceId: string): Promise<SourceOvervie
     venue: row.container,
     citeKey: row.citeKey,
     abstract: storedAbstract(row.abstract),
+    lastReadAt: row.lastReadAt,
   };
 }
 
@@ -296,6 +323,51 @@ export async function setReadingStatus(
     readingStatus: effective,
     updatedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * Records that the reader opened one paper.
+ *
+ * Desktop: `source_last_read_set` stamps `sources.last_read_at` with the
+ * current UTC time. Browser: the session map stands in for the column, and an
+ * unknown id is `E_NOT_FOUND` like the desktop path, so the caller can treat
+ * both answers alike.
+ *
+ * @throws {IpcError} `E_VALIDATION` for a blank id, `E_NOT_FOUND` when no live
+ * source has that id.
+ */
+export async function setSourceLastRead(id: string): Promise<SourceLastReadSetResult> {
+  const parsed = sourceLastReadSetPayloadSchema.safeParse({ id });
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    throw new IpcError({
+      code: 'E_VALIDATION',
+      message: first?.message ?? 'A source id is required.',
+      details: {
+        issues: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          code: issue.code,
+        })),
+      },
+    });
+  }
+
+  if (isTauriRuntime()) {
+    return invoke<SourceLastReadSetResult>('source_last_read_set', parsed.data);
+  }
+
+  const sourceId = parsed.data.id;
+  if (repository.getSource(sourceId) === undefined) {
+    throw new IpcError({
+      code: 'E_NOT_FOUND',
+      message: `No source with id ${sourceId}.`,
+    });
+  }
+
+  const lastReadAt = new Date().toISOString();
+  browserLastReadAt.set(sourceId, lastReadAt);
+
+  return { id: sourceId, lastReadAt };
 }
 
 /** Deleting a paper is soft and desktop-only. */

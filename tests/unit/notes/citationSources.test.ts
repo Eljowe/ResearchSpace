@@ -18,6 +18,7 @@ const ROW: SourceListRow = {
   tags: ['routing'],
   metadataIncomplete: false,
   addedAt: '2026-10-02T09:14:00.000Z',
+  lastReadAt: null,
 };
 
 const SOURCE: Source = {

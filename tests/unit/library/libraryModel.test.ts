@@ -42,6 +42,7 @@ function row(overrides: Partial<LibraryRow> = {}): LibraryRow {
     tags: ['ml'],
     metadataIncomplete: false,
     addedAt: '2026-01-01T00:00:00.000Z',
+    lastReadAt: null,
     ...overrides,
   };
 }
@@ -61,6 +62,7 @@ describe('rowFromSource', () => {
       tags: ['nlp', 'transformers'],
       metadataIncomplete: false,
       addedAt: '2026-01-01T00:00:00.000Z',
+      lastReadAt: null,
     });
 
     const incomplete = rowFromSource(
@@ -135,6 +137,25 @@ describe('sortLibraryRows', () => {
       'old',
       'mid',
       'new',
+    ]);
+  });
+
+  it('sorts by last read and keeps never-read rows last in both directions', () => {
+    const read = [
+      row({ id: 'recent', lastReadAt: '2026-03-05T10:00:00.000Z' }),
+      row({ id: 'old', lastReadAt: '2026-01-05T10:00:00.000Z' }),
+      row({ id: 'never', lastReadAt: null }),
+    ];
+
+    expect(sortLibraryRows(read, 'lastRead', 'desc').map((entry) => entry.id)).toEqual([
+      'recent',
+      'old',
+      'never',
+    ]);
+    expect(sortLibraryRows(read, 'lastRead', 'asc').map((entry) => entry.id)).toEqual([
+      'old',
+      'recent',
+      'never',
     ]);
   });
 

@@ -124,6 +124,7 @@ pub fn run() {
             commands::secrets::llm_settings_get,
             commands::secrets::llm_settings_set,
             commands::sources::source_delete,
+            commands::sources::source_last_read_set,
             commands::sources::source_pdf_read,
             commands::sources::source_reading_status_set,
             commands::sources::sources_list,

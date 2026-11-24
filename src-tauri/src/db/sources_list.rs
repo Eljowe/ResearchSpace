@@ -63,6 +63,7 @@ pub enum SourceSort {
     Added,
     Year,
     Title,
+    LastRead,
 }
 
 impl SourceSort {
@@ -71,6 +72,7 @@ impl SourceSort {
             "added" => Some(Self::Added),
             "year" => Some(Self::Year),
             "title" => Some(Self::Title),
+            "lastRead" => Some(Self::LastRead),
             _ => None,
         }
     }
@@ -78,7 +80,7 @@ impl SourceSort {
     /// Newest first for dates, alphabetical for titles.
     pub fn default_order(self) -> SortOrder {
         match self {
-            Self::Added | Self::Year => SortOrder::Desc,
+            Self::Added | Self::Year | Self::LastRead => SortOrder::Desc,
             Self::Title => SortOrder::Asc,
         }
     }
@@ -130,6 +132,8 @@ pub struct SourceListRow {
     pub tags: Vec<String>,
     pub metadata_incomplete: bool,
     pub added_at: String,
+    /// When the reader last opened the paper; null means never read.
+    pub last_read_at: Option<String>,
 }
 
 /// The CSL record of one live source, as the exporters consume it; mirrors
@@ -158,6 +162,7 @@ struct RawSourceListRow {
     tags_json: String,
     metadata_incomplete: i64,
     added_at: String,
+    last_read_at: Option<String>,
 }
 
 fn raw_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawSourceListRow> {
@@ -174,6 +179,7 @@ fn raw_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawSourceListRow> {
         tags_json: row.get(9)?,
         metadata_incomplete: row.get(10)?,
         added_at: row.get(11)?,
+        last_read_at: row.get(12)?,
     })
 }
 
@@ -199,11 +205,16 @@ pub fn list_sources(
             format!("(s.year IS NULL) ASC, s.year {order_sql}, s.id ASC")
         }
         SourceSort::Title => format!("s.title COLLATE NOCASE {order_sql}, s.id ASC"),
+        // Never-read rows (`last_read_at IS NULL`) sort last in both directions.
+        SourceSort::LastRead => {
+            format!("(s.last_read_at IS NULL) ASC, s.last_read_at {order_sql}, s.id ASC")
+        }
     };
 
     let sql = format!(
         "SELECT s.id, s.title, s.authors_text, s.year, s.container, s.abstract, s.url,
-                s.reading_status, s.cite_key, s.tags_json, s.metadata_incomplete, s.added_at
+                s.reading_status, s.cite_key, s.tags_json, s.metadata_incomplete, s.added_at,
+                s.last_read_at
            FROM sources s
           WHERE s.deleted_at IS NULL
             AND (:reading_status IS NULL OR s.reading_status = :reading_status)
@@ -262,6 +273,7 @@ pub fn list_sources(
                 tags,
                 metadata_incomplete: raw.metadata_incomplete != 0,
                 added_at: raw.added_at,
+                last_read_at: raw.last_read_at,
             })
         })
         .collect()
@@ -347,6 +359,47 @@ pub struct SourceReadingStatusRow {
     pub source_id: String,
     pub reading_status: ReadingStatus,
     pub updated_at: String,
+}
+
+/// One source's last-read timestamp after a write; mirrors
+/// `sourceLastReadSetResultSchema` in `src/services/contracts.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceLastReadRow {
+    pub id: String,
+    pub last_read_at: String,
+}
+
+/// Records that the reader opened one live source, stamping the current UTC
+/// time. Called on open rather than on every scroll, so the value stays stable
+/// enough to sort by. An unknown or soft-deleted id is `NotFound`.
+pub fn set_last_read(
+    connection: &Connection,
+    source_id: &str,
+) -> Result<SourceLastReadRow, SourceStatusError> {
+    let transaction = connection.unchecked_transaction()?;
+
+    let timestamp: String =
+        transaction.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |row| {
+            row.get(0)
+        })?;
+
+    let updated = transaction.execute(
+        "UPDATE sources
+            SET last_read_at = :last_read_at
+          WHERE id = :id AND deleted_at IS NULL",
+        named_params! { ":last_read_at": timestamp, ":id": source_id },
+    )?;
+    if updated == 0 {
+        return Err(SourceStatusError::NotFound(source_id.to_string()));
+    }
+
+    transaction.commit()?;
+
+    Ok(SourceLastReadRow {
+        id: source_id.to_string(),
+        last_read_at: timestamp,
+    })
 }
 
 /// Sets the reading status, never downgrading an automatic report.
@@ -632,6 +685,66 @@ mod tests {
 
         let year_asc = list(&db, SourceSort::Year, SortOrder::Asc, None, None);
         assert_eq!(ids(&year_asc), vec!["src-old", "src-mid", "src-new"]);
+    }
+
+    #[test]
+    fn sorts_by_last_read_with_never_read_rows_last_in_both_directions() {
+        let (_temp, db) = open("sources-list-last-read");
+        insert_source(
+            &db,
+            "src-recent",
+            "Recent",
+            None,
+            "2026-01-01T00:00:00.000Z",
+            "read",
+            &[],
+        );
+        insert_source(
+            &db,
+            "src-old",
+            "Old",
+            None,
+            "2026-01-02T00:00:00.000Z",
+            "read",
+            &[],
+        );
+        insert_source(
+            &db,
+            "src-never",
+            "Never",
+            None,
+            "2026-01-03T00:00:00.000Z",
+            "unread",
+            &[],
+        );
+        db.with_connection(|connection| {
+            connection.execute(
+                "UPDATE sources SET last_read_at = ?1 WHERE id = 'src-recent'",
+                params!["2026-05-01T00:00:00.000Z"],
+            )?;
+            connection.execute(
+                "UPDATE sources SET last_read_at = ?1 WHERE id = 'src-old'",
+                params!["2026-02-01T00:00:00.000Z"],
+            )?;
+            Ok(())
+        })
+        .expect("the last-read stamps should update");
+
+        let desc = list(&db, SourceSort::LastRead, SortOrder::Desc, None, None);
+        assert_eq!(ids(&desc), vec!["src-recent", "src-old", "src-never"]);
+        assert_eq!(
+            desc[0].last_read_at.as_deref(),
+            Some("2026-05-01T00:00:00.000Z"),
+            "the row carries its last-read stamp"
+        );
+        assert_eq!(desc[2].last_read_at, None, "a never-read row stays null");
+
+        let asc = list(&db, SourceSort::LastRead, SortOrder::Asc, None, None);
+        assert_eq!(ids(&asc), vec!["src-old", "src-recent", "src-never"]);
+
+        // The wire key is `lastReadAt`, matching `sourceListRowSchema`.
+        let serialised = serde_json::to_value(&desc[0]).expect("the row should serialise");
+        assert_eq!(serialised["lastReadAt"], "2026-05-01T00:00:00.000Z");
     }
 
     #[test]

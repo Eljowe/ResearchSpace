@@ -386,7 +386,7 @@ export const readingStatusSchema = z.enum(READING_STATUSES);
 
 export type ReadingStatus = z.infer<typeof readingStatusSchema>;
 
-export const LIBRARY_SORTS = ['added', 'year', 'title'] as const;
+export const LIBRARY_SORTS = ['added', 'year', 'title', 'lastRead'] as const;
 
 export const librarySortSchema = z.enum(LIBRARY_SORTS);
 
@@ -429,6 +429,8 @@ export const sourceListRowSchema = z.object({
   tags: z.array(z.string().min(1)),
   metadataIncomplete: z.boolean(),
   addedAt: z.string().min(1),
+  /** When the reader last opened the paper; null means never read. */
+  lastReadAt: z.string().nullable(),
 });
 
 export type SourceListRow = z.infer<typeof sourceListRowSchema>;
@@ -476,6 +478,25 @@ export type SourceReadingStatus = z.infer<typeof sourceReadingStatusSchema>;
 export const sourceReadingStatusResultSchema = z.object({ source: sourceReadingStatusSchema });
 
 export type SourceReadingStatusResult = z.infer<typeof sourceReadingStatusResultSchema>;
+
+/**
+ * `source_last_read_set` payload; mirrors the `id` argument of the command in
+ * `src-tauri/src/commands/sources.rs`. The id is trimmed before it crosses IPC,
+ * so a whitespace-only id never reaches Rust.
+ */
+export const sourceLastReadSetPayloadSchema = z.object({
+  id: z.string().trim().min(1),
+});
+
+export type SourceLastReadSetPayload = z.infer<typeof sourceLastReadSetPayloadSchema>;
+
+/** `source_last_read_set` response: the id and the UTC timestamp written. */
+export const sourceLastReadSetResultSchema = z.object({
+  id: z.string().min(1),
+  lastReadAt: z.string().min(1),
+});
+
+export type SourceLastReadSetResult = z.infer<typeof sourceLastReadSetResultSchema>;
 
 /**
  * `source_pdf_read` payload; mirrors the `source_id` argument in
@@ -2002,6 +2023,7 @@ export const commandResultSchemas = {
   update_source_metadata: updateSourceMetadataResultSchema,
   sources_list: sourceListResultSchema,
   source_reading_status_set: sourceReadingStatusResultSchema,
+  source_last_read_set: sourceLastReadSetResultSchema,
   source_delete: sourceDeleteResultSchema,
   source_pdf_read: sourcePdfReadResultSchema,
   extraction_cache_read: extractionCacheReadSchema,

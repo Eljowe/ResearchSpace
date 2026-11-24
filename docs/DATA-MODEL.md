@@ -49,6 +49,7 @@ CREATE TABLE sources (
   starred             INTEGER NOT NULL DEFAULT 0 CHECK (starred IN (0,1)),
   added_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  last_read_at        TEXT,
   deleted_at          TEXT,
   CHECK (json_array_length(tags_json) <= 50)
 );
@@ -62,7 +63,7 @@ CREATE INDEX ix_sources_year  ON sources(year);
 CREATE INDEX ix_sources_status ON sources(reading_status) WHERE deleted_at IS NULL;
 ```
 
-`csl_json` is authoritative for bibliographic data. `title`, `authors_text`, `year`, `container`, `doi`, `arxiv_id`, `url`, `abstract` are derived columns written by `syncSourceColumns(csl)` in the same transaction; they exist for sorting, filtering, duplicate checks, and FTS. `abstract` and `url` are stored from the CSL record and exposed read-only on `sources_list` for display (the board card's summary and origin line). Never update them without updating `csl_json`. Tags are a JSON array rather than a join table because the target is 300 papers and tag filtering via `json_each` is fast at that size; revisit only if tags become first-class entities.
+`csl_json` is authoritative for bibliographic data. `title`, `authors_text`, `year`, `container`, `doi`, `arxiv_id`, `url`, `abstract` are derived columns written by `syncSourceColumns(csl)` in the same transaction; they exist for sorting, filtering, duplicate checks, and FTS. `abstract` and `url` are stored from the CSL record and exposed read-only on `sources_list` for display (the board card's summary and origin line). Never update them without updating `csl_json`. Tags are a JSON array rather than a join table because the target is 300 papers and tag filtering via `json_each` is fast at that size; revisit only if tags become first-class entities. `last_read_at` is nullable ISO-8601 UTC, written when the reader opens the paper (not on scroll) by `source_last_read_set`; null means never read in this library.
 
 ### source_files
 ```sql

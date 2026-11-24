@@ -10,7 +10,7 @@
 import type { Source } from '../../lib/db/types';
 import type { ReadingStatus } from '../../lib/readingStatus';
 
-export type LibrarySort = 'added' | 'year' | 'title';
+export type LibrarySort = 'added' | 'year' | 'title' | 'lastRead';
 export type LibrarySortOrder = 'asc' | 'desc';
 
 /** Fixed row height in CSS pixels; the windowing math assumes it. */
@@ -40,12 +40,16 @@ export interface LibraryRow {
   tags: string[];
   metadataIncomplete: boolean;
   addedAt: string;
+  /** When the reader last opened the paper; null means never read. */
+  lastReadAt: string | null;
 }
 
-/** Reads overrides from UI overlays (saved tags, manual status) or the source. */
+/** Reads overrides from UI overlays (saved tags, manual status, opens) or the source. */
 export interface LibraryRowOptions {
   readTags?: (source: Source) => readonly string[];
   readReadingStatus?: (source: Source) => ReadingStatus;
+  /** Last-read timestamp from the session overlay; null means never read. */
+  readLastReadAt?: (source: Source) => string | null;
 }
 
 /**
@@ -63,6 +67,7 @@ export function rowFromSource(
   source: Source,
   readingStatus: ReadingStatus,
   tags: readonly string[] = source.tags,
+  lastReadAt: string | null = null,
 ): LibraryRow {
   const container = source.venue.trim();
   const hasIdentifier = container.length > 0 || (source.doi ?? '').trim().length > 0;
@@ -80,6 +85,7 @@ export function rowFromSource(
     tags: [...tags],
     metadataIncomplete: source.authors.length === 0 || source.year === null || !hasIdentifier,
     addedAt: source.addedAt,
+    lastReadAt,
   };
 }
 
@@ -90,8 +96,11 @@ export function buildLibraryRows(
 ): LibraryRow[] {
   const readTags = options.readTags ?? ((source: Source) => source.tags);
   const readStatus = options.readReadingStatus ?? legacyReadingStatus;
+  const readLastReadAt = options.readLastReadAt ?? (() => null);
 
-  return sources.map((source) => rowFromSource(source, readStatus(source), readTags(source)));
+  return sources.map((source) =>
+    rowFromSource(source, readStatus(source), readTags(source), readLastReadAt(source)),
+  );
 }
 
 export interface LibraryRowFilter {
@@ -129,8 +138,9 @@ function compareText(left: string, right: string): number {
 }
 
 /**
- * Sorts rows. A missing year always sorts last, in both directions, so an
- * undated import never interrupts the year scan at one end.
+ * Sorts rows. A missing year or last-read timestamp always sorts last, in both
+ * directions, so an undated import or a never-read paper never interrupts the
+ * scan at one end.
  */
 export function sortLibraryRows(
   rows: readonly LibraryRow[],
@@ -146,6 +156,17 @@ export function sortLibraryRows(
       else if (left.year === null) return 1;
       else if (right.year === null) return -1;
       else comparison = (left.year - right.year) * direction;
+    } else if (sort === 'lastRead') {
+      if (left.lastReadAt === null && right.lastReadAt === null) comparison = 0;
+      else if (left.lastReadAt === null) return 1;
+      else if (right.lastReadAt === null) return -1;
+      else
+        comparison =
+          left.lastReadAt < right.lastReadAt
+            ? -direction
+            : left.lastReadAt > right.lastReadAt
+              ? direction
+              : 0;
     } else if (sort === 'title') {
       comparison = compareText(left.title, right.title) * direction;
     } else {

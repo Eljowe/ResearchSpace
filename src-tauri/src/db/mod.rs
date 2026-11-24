@@ -256,13 +256,14 @@ mod tests {
                 (1, "init".to_string()),
                 (2, "projects".to_string()),
                 (3, "board".to_string()),
-                (4, "drop_collections".to_string())
+                (4, "drop_collections".to_string()),
+                (5, "last_read".to_string())
             ]
         );
         assert_eq!(
             db.schema_version()
                 .expect("user_version should be readable"),
-            4
+            5
         );
     }
 
@@ -300,9 +301,9 @@ mod tests {
             })
             .expect("schema_migrations should be readable");
 
-        assert_eq!(count, 4);
+        assert_eq!(count, 5);
         assert_eq!(applied_at, applied_at_after);
-        assert_eq!(second.schema_version().expect("user_version"), 4);
+        assert_eq!(second.schema_version().expect("user_version"), 5);
     }
 
     #[test]
@@ -381,8 +382,8 @@ mod tests {
             .expect("the version 3 rows should insert");
         }
 
-        let upgraded = Db::open(&path).expect("the database should upgrade to version 4");
-        assert_eq!(upgraded.schema_version().expect("user_version"), 4);
+        let upgraded = Db::open(&path).expect("the database should upgrade to version 5");
+        assert_eq!(upgraded.schema_version().expect("user_version"), 5);
 
         let (tables, sources, briefs, notes) = upgraded
             .with_connection(|connection| {

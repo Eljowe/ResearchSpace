@@ -81,7 +81,7 @@ pub use secrets::{
     LlmKeyRead,
 };
 pub use sources::{
-    source_delete, source_pdf_read, source_reading_status_set, sources_list,
+    source_delete, source_last_read_set, source_pdf_read, source_reading_status_set, sources_list,
     update_source_metadata, SourceDeleteResult, SourcePdfResult, SourceReadingStatusResult,
     SourcesListResult, UpdateSourceMetadataResult,
 };
