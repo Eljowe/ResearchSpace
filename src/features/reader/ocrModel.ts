@@ -95,6 +95,34 @@ export function ocrNote(recognised: number, total: number): string {
   return `Text recognised from page images on ${recognised} of ${total} ${pageWord}. Digital pages keep their own text layer.`;
 }
 
+/** The re-anchor counts a merge reports next to the OCR result. */
+export interface OcrReanchorNotice {
+  /** Highlights whose stored geometry followed the recognised text. */
+  moved: number;
+  /** Highlights the new text cannot re-find; the rail flags them. */
+  orphaned: number;
+  /** Writes that were rejected; those rows kept their old geometry. */
+  failed: number;
+}
+
+/**
+ * One sentence for `role="status"` after a merge. It counts rows only: a moved
+ * highlight is done, an orphan needs the user, and a failure kept its old spot.
+ */
+export function ocrReanchorNotice(notice: OcrReanchorNotice): string {
+  let sentence: string;
+  if (notice.orphaned > 0) {
+    sentence = `Moved ${notice.moved}; ${notice.orphaned} no longer match the text and need Locate manually.`;
+  } else {
+    const highlight = notice.moved === 1 ? 'highlight' : 'highlights';
+    sentence = `Moved ${notice.moved} ${highlight} to the recognised text.`;
+  }
+  if (notice.failed > 0) {
+    sentence += ` ${notice.failed} could not be saved.`;
+  }
+  return sentence;
+}
+
 /* ------------------------------------------------------------- transitions */
 
 function isPositiveInt(value: number): boolean {

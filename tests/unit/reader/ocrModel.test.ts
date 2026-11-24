@@ -27,6 +27,7 @@ import {
   ocrNote,
   ocrPageCount,
   ocrPercent,
+  ocrReanchorNotice,
   SCANNED_TEXT_HINT,
   shouldShowScannedBanner,
   type OcrProgress,
@@ -404,6 +405,45 @@ describe('copy and progress selectors', () => {
     expect(OCR_CANCEL_LABEL).toBe('Cancel');
     expect(OCR_AGAIN_LABEL).toBe('Recognise again');
     expect(OCR_RETRY_LABEL).toBe('Try again');
+  });
+});
+
+describe('ocrReanchorNotice', () => {
+  const cases: Array<{
+    label: string;
+    notice: Parameters<typeof ocrReanchorNotice>[0];
+    expected: string;
+  }> = [
+    {
+      label: 'moved highlights only',
+      notice: { moved: 3, orphaned: 0, failed: 0 },
+      expected: 'Moved 3 highlights to the recognised text.',
+    },
+    {
+      label: 'one moved highlight',
+      notice: { moved: 1, orphaned: 0, failed: 0 },
+      expected: 'Moved 1 highlight to the recognised text.',
+    },
+    {
+      label: 'highlights that no longer match',
+      notice: { moved: 2, orphaned: 1, failed: 0 },
+      expected: 'Moved 2; 1 no longer match the text and need Locate manually.',
+    },
+    {
+      label: 'a failed write appended',
+      notice: { moved: 2, orphaned: 1, failed: 1 },
+      expected:
+        'Moved 2; 1 no longer match the text and need Locate manually. 1 could not be saved.',
+    },
+    {
+      label: 'failures without orphans',
+      notice: { moved: 1, orphaned: 0, failed: 2 },
+      expected: 'Moved 1 highlight to the recognised text. 2 could not be saved.',
+    },
+  ];
+
+  it.each(cases)('reports $label', ({ notice, expected }) => {
+    expect(ocrReanchorNotice(notice)).toBe(expected);
   });
 });
 

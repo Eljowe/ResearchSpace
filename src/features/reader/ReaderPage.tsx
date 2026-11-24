@@ -105,6 +105,8 @@ import {
   type BriefRegenerateFailure,
 } from './BriefPane';
 import { AnnotationInspector } from './AnnotationInspector';
+import { planAnnotationReanchor } from './annotationReanchor';
+import { applyAnnotationReanchor } from './annotationReanchorApply';
 import {
   annotationCountsBySection,
   compareAnnotations,
@@ -141,8 +143,10 @@ import {
   ocrAnnouncement,
   ocrNote,
   ocrPercent,
+  ocrReanchorNotice,
   SCANNED_TEXT_HINT,
   shouldShowScannedBanner,
+  type OcrReanchorNotice,
 } from './ocrModel';
 import { useOcrRun } from './useOcrRun';
 import ReaderSelect from './ReaderSelect';
@@ -667,6 +671,17 @@ function ReaderArticle() {
   };
 
   const [annotations, setAnnotations] = useState<AnnotationRecord[]>([]);
+  /** What the OCR merge reports about the highlights it moved or failed to move. */
+  const [ocrReanchor, setOcrReanchor] = useState<OcrReanchorNotice | null>(null);
+  /**
+   * The merge callback runs from the OCR pipeline, so it reads the latest rows
+   * through a ref rather than through a dependency that would rebuild it.
+   */
+  const annotationsRef = useRef(annotations);
+  useEffect(() => {
+    annotationsRef.current = annotations;
+  }, [annotations]);
+
   const [annotationsLoading, setAnnotationsLoading] = useState(false);
   const [annotationError, setAnnotationError] = useState<ReaderErrorView | null>(null);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
@@ -694,6 +709,7 @@ function ReaderArticle() {
     let cancelled = false;
     setAnnotationsLoading(true);
     setAnnotationError(null);
+    setOcrReanchor(null);
 
     listAnnotations(effectiveSourceId)
       .then((rows) => {
@@ -2035,6 +2051,38 @@ function ReaderArticle() {
           });
         });
       }
+
+      // The page text changed underneath the stored anchors. Re-find each
+      // quote against the merged index and move the row best effort; the merge
+      // is never gated on the writes. Only counts reach the status line.
+      const plan = planAnnotationReanchor(annotationsRef.current, index);
+      if (plan.updates.length > 0 || plan.orphans.length > 0) {
+        void applyAnnotationReanchor(plan)
+          .then((applied) => {
+            if (applied.records.length > 0) {
+              setAnnotations((previous) => {
+                const updatedRows = new Map(
+                  applied.records.map((record) => [record.id, record] as const),
+                );
+                return previous
+                  .map((row) => updatedRows.get(row.id) ?? row)
+                  .sort(compareAnnotations);
+              });
+            }
+            setOcrReanchor({
+              moved: applied.moved,
+              orphaned: applied.orphaned,
+              failed: applied.failed,
+            });
+          })
+          .catch((error: unknown) => {
+            console.warn('Highlights were not re-anchored.', {
+              updates: plan.updates.length,
+              orphans: plan.orphans.length,
+              errorChars: messageOf(error).length,
+            });
+          });
+      }
     },
     [detached, effectiveSourceId],
   );
@@ -2048,6 +2096,11 @@ function ReaderArticle() {
     },
     { onMerged: handleOcrMerged },
   );
+
+  /** A new run must not carry the previous run's re-anchor counts. */
+  useEffect(() => {
+    if (ocr.state.status === 'running') setOcrReanchor(null);
+  }, [ocr.state.status]);
 
   const ocrDisabledReason =
     pdfBytesRef.current === null
@@ -3320,6 +3373,11 @@ function ReaderArticle() {
                 ) : null}
                 {ocr.state.status === 'done' ? (
                   <p className="field__hint">{ocrNote(ocr.state.recognised, ocr.state.total)}</p>
+                ) : null}
+                {ocrReanchor !== null ? (
+                  <p className="field__hint" role="status">
+                    {ocrReanchorNotice(ocrReanchor)}
+                  </p>
                 ) : null}
                 {ocr.state.status === 'cancelled' || ocr.state.status === 'failed' ? (
                   <p className="field__hint" role="status">
