@@ -996,6 +996,41 @@ export const annotationUpdatePayloadSchema = z.object({
 
 export type AnnotationUpdatePayload = z.infer<typeof annotationUpdatePayloadSchema>;
 
+/**
+ * The geometry a re-extraction re-found for one annotation anchor; mirrors
+ * `ReanchorGeometry` in `src-tauri/src/commands/annotations.rs`.
+ *
+ * `annotation_update` only edits the colour and body, so moving a highlight
+ * needs its own command. Only the two re-anchoring methods are accepted here:
+ * `fuzzy` belongs to first resolution and an orphan is sent as a null anchor.
+ */
+export const annotationReanchorGeometrySchema = z
+  .object({
+    page: z.number().int().min(1),
+    rects: z.array(anchorRectSchema).max(ANCHOR_RECTS_MAX),
+    charStart: z.number().int().min(0),
+    charEnd: z.number().int().min(0),
+    prefix: z.string().max(400),
+    suffix: z.string().max(400),
+    method: z.enum(['exact', 'context']),
+    confidence: z.number().finite().min(0).max(1),
+  })
+  .refine((anchor) => anchor.charEnd > anchor.charStart, nonEmptyRange);
+
+export type AnnotationReanchorGeometry = z.infer<typeof annotationReanchorGeometrySchema>;
+
+/**
+ * `annotation_reanchor` payload. `anchor: null` marks the annotation's anchor an
+ * orphan (`method = 'orphan'`, no page, no rects) while the annotation keeps its
+ * last known page and rects so "Locate manually" starts from that spot.
+ */
+export const annotationReanchorPayloadSchema = z.object({
+  id: z.string().trim().min(1),
+  anchor: annotationReanchorGeometrySchema.nullable(),
+});
+
+export type AnnotationReanchorPayload = z.infer<typeof annotationReanchorPayloadSchema>;
+
 /** `annotation_delete` payload; the delete is hard, the UI defers it for undo. */
 export const annotationDeletePayloadSchema = z.object({ id: z.string().trim().min(1) });
 
@@ -1977,6 +2012,7 @@ export const commandResultSchemas = {
   annotations_list: annotationsListResultSchema,
   annotation_create: annotationResultSchema,
   annotation_update: annotationResultSchema,
+  annotation_reanchor: annotationResultSchema,
   annotation_delete: annotationDeleteResultSchema,
   note_refs_sync: noteRefsListResultSchema,
   note_refs_list: noteRefsListResultSchema,

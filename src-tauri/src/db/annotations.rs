@@ -53,11 +53,26 @@ pub struct NewAnnotation<'a> {
     pub char_end: i64,
 }
 
+/// The geometry a re-extraction re-found for one annotation's anchor.
+#[derive(Debug, Clone)]
+pub struct AnchorGeometryUpdate<'a> {
+    pub page: i64,
+    pub rects: &'a [AnchorRect],
+    pub char_start: i64,
+    pub char_end: i64,
+    pub prefix: &'a str,
+    pub suffix: &'a str,
+    pub method: &'a str,
+    pub confidence: f64,
+}
+
 /// Failures from an annotation write.
 #[derive(Debug, Error)]
 pub enum AnnotationError {
     #[error("no annotation with id {0}")]
     NotFound(String),
+    #[error("annotation {0} has no anchor to re-anchor")]
+    AnchorMissing(String),
     #[error("no source with id {0}")]
     SourceNotFound(String),
     #[error(transparent)]
@@ -272,6 +287,106 @@ pub fn update_annotation(
     get_annotation(connection, id)?.ok_or_else(|| AnnotationError::NotFound(id.to_string()))
 }
 
+/// Moves one annotation and its anchor to new geometry, or orphans the anchor.
+///
+/// Both rows move in one transaction so the overlay and the anchor never
+/// disagree about where the highlight is. `geometry: None` marks the anchor an
+/// orphan: page, rects, offsets and confidence are cleared and `orphaned_at` is
+/// stamped, while the annotation keeps its page and rects as the last known
+/// spot for "Locate manually".
+pub fn reanchor_annotation(
+    connection: &Connection,
+    id: &str,
+    geometry: Option<&AnchorGeometryUpdate<'_>>,
+) -> Result<AnnotationRow, AnnotationError> {
+    let transaction = connection.unchecked_transaction()?;
+
+    let stored: Option<Option<String>> = transaction
+        .query_row(
+            "SELECT anchor_id FROM annotations WHERE id = :id AND deleted_at IS NULL",
+            named_params! { ":id": id },
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    let Some(anchor_id) = stored else {
+        return Err(AnnotationError::NotFound(id.to_string()));
+    };
+    let Some(anchor_id) = anchor_id else {
+        return Err(AnnotationError::AnchorMissing(id.to_string()));
+    };
+
+    match geometry {
+        Some(geometry) => {
+            let rects = anchors::rects_json(geometry.rects)?;
+
+            let updated = transaction.execute(
+                "UPDATE anchors
+                    SET page = :page,
+                        rects_json = :rects_json,
+                        char_start = :char_start,
+                        char_end = :char_end,
+                        prefix = :prefix,
+                        suffix = :suffix,
+                        method = :method,
+                        confidence = :confidence,
+                        orphaned_at = NULL,
+                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                  WHERE id = :anchor_id",
+                named_params! {
+                    ":page": geometry.page,
+                    ":rects_json": rects,
+                    ":char_start": geometry.char_start,
+                    ":char_end": geometry.char_end,
+                    ":prefix": geometry.prefix,
+                    ":suffix": geometry.suffix,
+                    ":method": geometry.method,
+                    ":confidence": geometry.confidence,
+                    ":anchor_id": anchor_id,
+                },
+            )?;
+            if updated == 0 {
+                return Err(AnnotationError::AnchorMissing(id.to_string()));
+            }
+
+            transaction.execute(
+                "UPDATE annotations
+                    SET page = :page,
+                        rects_json = :rects_json,
+                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                  WHERE id = :id",
+                named_params! {
+                    ":page": geometry.page,
+                    ":rects_json": rects,
+                    ":id": id,
+                },
+            )?;
+        }
+        None => {
+            let updated = transaction.execute(
+                "UPDATE anchors
+                    SET method = 'orphan',
+                        page = NULL,
+                        rects_json = '[]',
+                        char_start = NULL,
+                        char_end = NULL,
+                        confidence = 0,
+                        orphaned_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                  WHERE id = :anchor_id",
+                named_params! { ":anchor_id": anchor_id },
+            )?;
+            if updated == 0 {
+                return Err(AnnotationError::AnchorMissing(id.to_string()));
+            }
+        }
+    }
+
+    transaction.commit()?;
+
+    get_annotation(connection, id)?.ok_or_else(|| AnnotationError::NotFound(id.to_string()))
+}
+
 /// Hard-deletes one annotation and the anchor it owns.
 pub fn delete_annotation(connection: &Connection, id: &str) -> Result<(), AnnotationError> {
     let transaction = connection.unchecked_transaction()?;
@@ -476,6 +591,172 @@ mod tests {
             })
             .expect("the connection should be available");
         assert!(matches!(outcome, Err(AnnotationError::SourceNotFound(ref id)) if id == "src-1"));
+    }
+
+    #[test]
+    fn reanchors_both_rows_to_the_new_geometry() {
+        let (_temp, db) = open("annotations-reanchor");
+        insert_source(&db, "src-1");
+        let rects = rects();
+        let created = create(&db, &annotation_for(&rects));
+
+        let moved = vec![AnchorRect {
+            page: 5,
+            x: 80.0,
+            y: 200.0,
+            w: 200.0,
+            h: 12.0,
+        }];
+        let geometry = AnchorGeometryUpdate {
+            page: 5,
+            rects: &moved,
+            char_start: 1200,
+            char_end: 1218,
+            prefix: "a shifted ",
+            suffix: " in the new text",
+            method: "context",
+            confidence: 0.75,
+        };
+
+        let reanchored = db
+            .with_connection(|connection| {
+                Ok(reanchor_annotation(
+                    connection,
+                    &created.id,
+                    Some(&geometry),
+                ))
+            })
+            .expect("the connection should be available")
+            .expect("the re-anchor should run");
+
+        assert_eq!(reanchored.page, 5);
+        assert_eq!(reanchored.rects, moved);
+        assert_eq!(reanchored.kind, "highlight");
+        assert_eq!(reanchored.color, "yellow");
+
+        let anchor = reanchored
+            .anchor
+            .as_ref()
+            .expect("the anchor should be joined");
+        assert_eq!(anchor.page, Some(5));
+        assert_eq!(anchor.rects, moved);
+        assert_eq!(anchor.char_start, Some(1200));
+        assert_eq!(anchor.char_end, Some(1218));
+        assert_eq!(anchor.prefix, "a shifted ");
+        assert_eq!(anchor.suffix, " in the new text");
+        assert_eq!(anchor.method, "context");
+        assert_eq!(anchor.confidence, 0.75);
+        assert_eq!(anchor.orphaned_at, None);
+        assert_eq!(anchor.quote, "Routing is stable.");
+    }
+
+    #[test]
+    fn orphans_the_anchor_and_keeps_the_annotation_geometry() {
+        let (_temp, db) = open("annotations-orphan");
+        insert_source(&db, "src-1");
+        let rects = rects();
+        let created = create(&db, &annotation_for(&rects));
+
+        let orphaned = db
+            .with_connection(|connection| Ok(reanchor_annotation(connection, &created.id, None)))
+            .expect("the connection should be available")
+            .expect("the orphan should store");
+
+        // The annotation keeps the last known spot for "Locate manually".
+        assert_eq!(orphaned.page, 2);
+        assert_eq!(orphaned.rects, rects);
+
+        let anchor = orphaned
+            .anchor
+            .as_ref()
+            .expect("the anchor should be joined");
+        assert_eq!(anchor.method, "orphan");
+        assert_eq!(anchor.page, None);
+        assert!(anchor.rects.is_empty());
+        assert_eq!(anchor.char_start, None);
+        assert_eq!(anchor.char_end, None);
+        assert_eq!(anchor.confidence, 0.0);
+        assert!(anchor.orphaned_at.is_some());
+        assert_eq!(anchor.quote, "Routing is stable.");
+    }
+
+    #[test]
+    fn reanchor_reports_missing_ids_and_missing_anchors() {
+        let (_temp, db) = open("annotations-reanchor-missing");
+        insert_source(&db, "src-1");
+
+        let missing = db
+            .with_connection(|connection| Ok(reanchor_annotation(connection, "missing", None)))
+            .expect("the connection should be available");
+        assert!(matches!(missing, Err(AnnotationError::NotFound(ref id)) if id == "missing"));
+
+        let rects = rects();
+        let created = create(&db, &annotation_for(&rects));
+        db.with_connection(|connection| {
+            connection.execute(
+                "UPDATE annotations SET anchor_id = NULL WHERE id = :id",
+                named_params! { ":id": created.id },
+            )?;
+            Ok(())
+        })
+        .expect("the anchor should detach");
+
+        let detached = db
+            .with_connection(|connection| Ok(reanchor_annotation(connection, &created.id, None)))
+            .expect("the connection should be available");
+        assert!(matches!(detached, Err(AnnotationError::AnchorMissing(_))));
+    }
+
+    #[test]
+    fn reanchoring_twice_with_the_same_geometry_is_stable() {
+        let (_temp, db) = open("annotations-reanchor-stable");
+        insert_source(&db, "src-1");
+        let rects = rects();
+        let created = create(&db, &annotation_for(&rects));
+
+        let moved = rects.clone();
+        let geometry = AnchorGeometryUpdate {
+            page: 2,
+            rects: &moved,
+            char_start: 10,
+            char_end: 28,
+            prefix: "we show that ",
+            suffix: " across seeds",
+            method: "exact",
+            confidence: 1.0,
+        };
+
+        let first = db
+            .with_connection(|connection| {
+                Ok(reanchor_annotation(
+                    connection,
+                    &created.id,
+                    Some(&geometry),
+                ))
+            })
+            .expect("the connection should be available")
+            .expect("the first re-anchor should run");
+        let second = db
+            .with_connection(|connection| {
+                Ok(reanchor_annotation(
+                    connection,
+                    &created.id,
+                    Some(&geometry),
+                ))
+            })
+            .expect("the connection should be available")
+            .expect("the second re-anchor should run");
+
+        assert_eq!(second.page, first.page);
+        assert_eq!(second.rects, first.rects);
+        let first_anchor = first.anchor.as_ref().expect("the anchor should be joined");
+        let second_anchor = second.anchor.as_ref().expect("the anchor should be joined");
+        assert_eq!(second_anchor.page, first_anchor.page);
+        assert_eq!(second_anchor.rects, first_anchor.rects);
+        assert_eq!(second_anchor.char_start, first_anchor.char_start);
+        assert_eq!(second_anchor.char_end, first_anchor.char_end);
+        assert_eq!(second_anchor.method, first_anchor.method);
+        assert_eq!(second_anchor.orphaned_at, None);
     }
 
     #[test]

@@ -53,6 +53,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::annotations::annotation_create,
             commands::annotations::annotation_delete,
+            commands::annotations::annotation_reanchor,
             commands::annotations::annotation_update,
             commands::annotations::annotations_list,
             commands::app::app_info,

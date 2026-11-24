@@ -4,8 +4,9 @@
  *
  * Desktop: `annotation_create` stores the resolved anchor and the annotation
  * in one Rust transaction, `annotations_list` joins the anchor back for the
- * overlay and rail, and `annotation_update` / `annotation_delete` edit and
- * remove. Every response is parsed against `src/services/contracts.ts`.
+ * overlay and rail, `annotation_update` / `annotation_delete` edit and remove,
+ * and `annotation_reanchor` moves the geometry after a re-extraction (TASKS
+ * M8-05). Every response is parsed against `src/services/contracts.ts`.
  *
  * Browser: there is no SQLite, so a module-level store mirrors the same rows.
  * It starts from the seeded annotations of the demo paper so the stub reader
@@ -20,11 +21,13 @@ import {
   annotationsListPayloadSchema,
   annotationCreatePayloadSchema,
   annotationDeletePayloadSchema,
+  annotationReanchorPayloadSchema,
   annotationUpdatePayloadSchema,
   type AnnotationColor,
   type AnnotationCreatePayload,
   type AnnotationDeletePayload,
   type AnnotationDeleteResult,
+  type AnnotationReanchorPayload,
   type AnnotationRecord,
   type AnnotationResult,
   type AnnotationsListPayload,
@@ -181,6 +184,14 @@ function parseDeletePayload(input: unknown): AnnotationDeletePayload {
   return parsed.data;
 }
 
+function parseReanchorPayload(input: unknown): AnnotationReanchorPayload {
+  const parsed = annotationReanchorPayloadSchema.safeParse(input);
+  if (!parsed.success) {
+    throw validationError('The annotation could not be re-anchored.', parsed.error.issues);
+  }
+  return parsed.data;
+}
+
 function browserSourceExists(sourceId: string): boolean {
   return repository.listSources().some((source) => source.id === sourceId);
 }
@@ -288,6 +299,74 @@ export async function updateAnnotation(input: AnnotationUpdatePayload): Promise<
   }
 
   const result = await invoke<AnnotationResult>('annotation_update', payload);
+  return result.annotation;
+}
+
+/**
+ * Moves one annotation and its anchor to the geometry a re-extraction found, or
+ * marks the anchor an orphan when the quote could not be re-found.
+ *
+ * `annotation_update` is colour and body only by design, so the write path for
+ * geometry is this command. Orphaning clears the anchor's page, rects, offsets
+ * and confidence and stamps `orphanedAt`; the annotation keeps its own page and
+ * rects so "Locate manually" starts from the last known spot.
+ */
+export async function reanchorAnnotation(
+  input: AnnotationReanchorPayload,
+): Promise<AnnotationRecord> {
+  const payload = parseReanchorPayload(input);
+
+  if (!isTauriRuntime()) {
+    const record = store().find((candidate) => candidate.id === payload.id);
+    if (record === undefined) {
+      throw new IpcError({
+        code: 'E_NOT_FOUND',
+        message: `No annotation with id ${payload.id}.`,
+      });
+    }
+    if (record.anchor === null) {
+      throw new IpcError({
+        code: 'E_VALIDATION',
+        message: `Annotation ${payload.id} has no anchor to re-anchor.`,
+      });
+    }
+
+    const updatedAt = nowIso();
+    const anchor = payload.anchor;
+    if (anchor === null) {
+      record.anchor = {
+        ...record.anchor,
+        page: null,
+        rects: [],
+        charStart: null,
+        charEnd: null,
+        method: 'orphan',
+        confidence: 0,
+        updatedAt,
+        orphanedAt: updatedAt,
+      };
+    } else {
+      record.anchor = {
+        ...record.anchor,
+        page: anchor.page,
+        rects: anchor.rects.map((rect) => ({ ...rect })),
+        charStart: anchor.charStart,
+        charEnd: anchor.charEnd,
+        prefix: anchor.prefix,
+        suffix: anchor.suffix,
+        method: anchor.method,
+        confidence: anchor.confidence,
+        updatedAt,
+        orphanedAt: null,
+      };
+      record.page = anchor.page;
+      record.rects = anchor.rects.map((rect) => ({ ...rect }));
+    }
+    record.updatedAt = updatedAt;
+    return cloneRecord(record);
+  }
+
+  const result = await invoke<AnnotationResult>('annotation_reanchor', payload);
   return result.annotation;
 }
 

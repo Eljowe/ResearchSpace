@@ -15,7 +15,9 @@ use serde_json::json;
 use tauri::State;
 
 use crate::db::anchors::AnchorRect;
-use crate::db::annotations::{self, AnnotationError, AnnotationRow, NewAnnotation};
+use crate::db::annotations::{
+    self, AnchorGeometryUpdate, AnnotationError, AnnotationRow, NewAnnotation,
+};
 use crate::db::Db;
 use crate::error::CommandError;
 
@@ -33,6 +35,9 @@ const ANNOTATION_KINDS: &[&str] = &["highlight", "underline", "strike", "note"];
 /// An annotation never starts as an orphan: it exists only from a resolved
 /// selection, so the three locating methods are the only accepted values.
 const ANNOTATION_METHODS: &[&str] = &["exact", "fuzzy", "context"];
+/// A re-extraction re-finds a quote exactly or from its context; `fuzzy` is a
+/// first-resolution outcome and an orphan is sent as a null anchor instead.
+const REANCHOR_METHODS: &[&str] = &["exact", "context"];
 
 /// `annotation_create` anchor payload; mirrors `anchorSelectionSchema`.
 #[derive(Debug, Clone, Deserialize)]
@@ -47,6 +52,20 @@ pub struct AnchorInput {
     pub confidence: f64,
     pub char_start: i64,
     pub char_end: i64,
+}
+
+/// `annotation_reanchor` anchor payload; mirrors `annotationReanchorGeometrySchema`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReanchorGeometry {
+    pub page: i64,
+    pub rects: Vec<AnchorRect>,
+    pub char_start: i64,
+    pub char_end: i64,
+    pub prefix: String,
+    pub suffix: String,
+    pub method: String,
+    pub confidence: f64,
 }
 
 /// `annotations_list` result; mirrors `annotationsListResultSchema`.
@@ -198,6 +217,29 @@ fn validate_anchor(anchor: &AnchorInput) -> Result<(), CommandError> {
     )
 }
 
+/// Checks the geometry a re-extraction resolved: the shared anchor rules, then
+/// the two methods this path may store.
+fn validate_reanchor(anchor: &ReanchorGeometry) -> Result<(), CommandError> {
+    if anchor.prefix.chars().count() > ANCHOR_CONTEXT_MAX_LENGTH
+        || anchor.suffix.chars().count() > ANCHOR_CONTEXT_MAX_LENGTH
+    {
+        return Err(CommandError::validation(format!(
+            "Anchor context is limited to {ANCHOR_CONTEXT_MAX_LENGTH} characters per side."
+        ))
+        .with_details(json!({ "field": "anchor.prefix" })));
+    }
+
+    validate_anchor_geometry(
+        anchor.page,
+        &anchor.rects,
+        &anchor.method,
+        anchor.confidence,
+        anchor.char_start,
+        anchor.char_end,
+    )?;
+    validate_choice("method", &anchor.method, REANCHOR_METHODS)
+}
+
 fn database_error(error: crate::db::DbError) -> CommandError {
     CommandError::internal("The annotations database could not complete the request.")
         .with_details(json!({ "reason": error.to_string() }))
@@ -207,6 +249,9 @@ fn annotation_error(error: AnnotationError) -> CommandError {
     match error {
         AnnotationError::NotFound(id) => {
             CommandError::not_found(format!("No annotation with id {id}."))
+        }
+        AnnotationError::AnchorMissing(id) => {
+            CommandError::validation(format!("Annotation {id} has no anchor to re-anchor."))
         }
         AnnotationError::SourceNotFound(id) => {
             CommandError::not_found(format!("No source with id {id}."))
@@ -303,6 +348,49 @@ pub fn annotation_update(
     Ok(AnnotationResult { annotation })
 }
 
+/// Moves one annotation and its anchor to re-found geometry, or orphans it.
+///
+/// `anchor: null` marks the anchor an orphan: the quote, context and offsets are
+/// kept, but the page, rects and confidence are cleared and `orphanedAt` is
+/// stamped, so the claim stays visible with "Locate manually". The annotation
+/// keeps its own page and rects as the last known spot.
+#[tauri::command]
+pub fn annotation_reanchor(
+    db: State<'_, Db>,
+    id: String,
+    anchor: Option<ReanchorGeometry>,
+) -> Result<AnnotationResult, CommandError> {
+    validate_id("id", &id)?;
+    if let Some(anchor) = anchor.as_ref() {
+        validate_reanchor(anchor)?;
+    }
+
+    let annotation = db
+        .with_connection(|connection| {
+            Ok(annotations::reanchor_annotation(
+                connection,
+                &id,
+                anchor
+                    .as_ref()
+                    .map(|anchor| AnchorGeometryUpdate {
+                        page: anchor.page,
+                        rects: &anchor.rects,
+                        char_start: anchor.char_start,
+                        char_end: anchor.char_end,
+                        prefix: &anchor.prefix,
+                        suffix: &anchor.suffix,
+                        method: &anchor.method,
+                        confidence: anchor.confidence,
+                    })
+                    .as_ref(),
+            ))
+        })
+        .map_err(database_error)?
+        .map_err(annotation_error)?;
+
+    Ok(AnnotationResult { annotation })
+}
+
 /// Hard-deletes one annotation; the renderer defers this call for its undo.
 #[tauri::command]
 pub fn annotation_delete(
@@ -340,6 +428,25 @@ mod tests {
             confidence: 1.0,
             char_start: 10,
             char_end: 28,
+        }
+    }
+
+    fn reanchor_geometry() -> ReanchorGeometry {
+        ReanchorGeometry {
+            page: 3,
+            rects: vec![AnchorRect {
+                page: 3,
+                x: 72.0,
+                y: 140.0,
+                w: 220.0,
+                h: 12.0,
+            }],
+            char_start: 120,
+            char_end: 138,
+            prefix: "we show that ".to_string(),
+            suffix: " across seeds".to_string(),
+            method: "exact".to_string(),
+            confidence: 1.0,
         }
     }
 
@@ -423,10 +530,49 @@ mod tests {
     }
 
     #[test]
+    fn accepts_reanchor_geometry_but_only_the_two_reanchor_methods() {
+        assert!(validate_reanchor(&reanchor_geometry()).is_ok());
+
+        for method in ["fuzzy", "orphan", "manual"] {
+            let mut geometry = reanchor_geometry();
+            geometry.method = method.to_string();
+            assert_eq!(
+                validate_reanchor(&geometry)
+                    .expect_err("a re-anchor cannot store this method")
+                    .code,
+                ErrorCode::Validation,
+                "method {method}"
+            );
+        }
+
+        let mut bad_range = reanchor_geometry();
+        bad_range.char_end = bad_range.char_start;
+        assert_eq!(
+            validate_reanchor(&bad_range)
+                .expect_err("an empty range is rejected")
+                .code,
+            ErrorCode::Validation
+        );
+
+        let mut long_context = reanchor_geometry();
+        long_context.prefix = "x".repeat(ANCHOR_CONTEXT_MAX_LENGTH + 1);
+        assert_eq!(
+            validate_reanchor(&long_context)
+                .expect_err("context over the cap is rejected")
+                .code,
+            ErrorCode::Validation
+        );
+    }
+
+    #[test]
     fn maps_missing_rows_to_not_found() {
         assert_eq!(
             annotation_error(AnnotationError::NotFound("ann-1".to_string())).code,
             ErrorCode::NotFound
+        );
+        assert_eq!(
+            annotation_error(AnnotationError::AnchorMissing("ann-1".to_string())).code,
+            ErrorCode::Validation
         );
         assert_eq!(
             annotation_error(AnnotationError::SourceNotFound("src-1".to_string())).code,

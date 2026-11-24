@@ -28,8 +28,8 @@ pub mod store;
 pub mod tags;
 
 pub use annotations::{
-    annotation_create, annotation_delete, annotation_update, annotations_list, AnnotationResult,
-    AnnotationsListResult,
+    annotation_create, annotation_delete, annotation_reanchor, annotation_update, annotations_list,
+    AnnotationResult, AnnotationsListResult,
 };
 pub use app::{app_info, AppInfo};
 pub use backup::{backup_create, backup_list, backup_list_in, backup_restore, backup_restore_from};

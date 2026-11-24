@@ -208,6 +208,8 @@ Runs per source after re-extraction or an extractor version change:
 2. Prefix/suffix context: find the 32-char prefix exactly; within `expected_len * 1.5` chars of its end, find the suffix; fuzzy-compare the middle; accept >= 0.90 inside the window.
 3. Otherwise mark `method = 'orphan'`, `orphaned_at = now`, clear rects. The claim stays visible with a warning and "Locate manually" action. Never delete a claim because its anchor failed.
 
+Stored annotation anchors are written back through the `annotation_reanchor` command, which moves the anchor row and the annotation's painted page and rects in one transaction; a quote that cannot be re-found is orphaned the same way (`method = 'orphan'`, `orphaned_at` set) instead of leaving stale rectangles over the new text. The reader wiring follows in the same task.
+
 Report: `{ exact, fuzzy, context, orphaned, total }` shown after re-extraction.
 
 ### 7.6 Coverage

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UNDO_WINDOW_MS, undoWindow } from '../../src/features/reader/annotationModel';
 import {
   anchorRecordSchema,
@@ -13,6 +13,7 @@ import {
   createAnnotation,
   deleteAnnotation,
   listAnnotations,
+  reanchorAnnotation,
   resetBrowserAnnotations,
   updateAnnotation,
 } from '../../src/services/annotations';
@@ -68,6 +69,7 @@ const COMMANDS = [
   'annotations_list',
   'annotation_create',
   'annotation_update',
+  'annotation_reanchor',
   'annotation_delete',
 ] as const;
 
@@ -199,6 +201,84 @@ describe('browser annotation store', () => {
     const created = await create({ kind: 'note', body: 'Temporary.' });
     const cleared = await updateAnnotation({ id: created.id, body: '   ' });
     expect(cleared.bodyMd).toBeNull();
+  });
+
+  it('moves the annotation and its anchor to the geometry a re-extraction found', async () => {
+    const created = await create();
+    const createdAnchor = created.anchor;
+    if (createdAnchor === null) throw new Error('test setup: the annotation has no anchor');
+
+    const moved = [{ page: 4, x: 90, y: 210, w: 180, h: 12 }];
+    const payload = {
+      id: created.id,
+      anchor: {
+        page: 4,
+        rects: moved,
+        charStart: 640,
+        charEnd: 658,
+        prefix: 'a shifted ',
+        suffix: ' in the new text',
+        method: 'context' as const,
+        confidence: 0.88,
+      },
+    };
+
+    // Pin the clock so the refreshed `updatedAt` and the stable second call are
+    // both checked without depending on millisecond timing.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-01T09:00:00.000Z'));
+
+      const reanchored = await reanchorAnnotation(payload);
+      expect(reanchored.page).toBe(4);
+      expect(reanchored.rects).toEqual(moved);
+
+      const anchor = reanchored.anchor;
+      if (anchor === null) throw new Error('the anchor should still be joined');
+      expect(anchor.page).toBe(4);
+      expect(anchor.rects).toEqual(moved);
+      expect(anchor.charStart).toBe(640);
+      expect(anchor.charEnd).toBe(658);
+      expect(anchor.prefix).toBe('a shifted ');
+      expect(anchor.suffix).toBe(' in the new text');
+      expect(anchor.method).toBe('context');
+      expect(anchor.confidence).toBe(0.88);
+      expect(anchor.orphanedAt).toBeNull();
+      expect(anchor.quote).toBe(ANCHOR.quote);
+      expect(anchor.updatedAt).toBe('2026-12-01T09:00:00.000Z');
+      expect(anchor.updatedAt).not.toBe(createdAnchor.updatedAt);
+      expect(reanchored.updatedAt).toBe('2026-12-01T09:00:00.000Z');
+
+      const again = await reanchorAnnotation(payload);
+      expect(again).toEqual(reanchored);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const listed = await listAnnotations('src-001');
+    expect(listed[0]).toMatchObject({ page: 4, rects: moved });
+    expect(listed[0]?.anchor?.charStart).toBe(640);
+  });
+
+  it('orphans the anchor and keeps the annotation geometry for Locate manually', async () => {
+    const created = await create();
+
+    const orphaned = await reanchorAnnotation({ id: created.id, anchor: null });
+
+    // The annotation keeps the last known spot the manual locate starts from.
+    expect(orphaned.page).toBe(created.page);
+    expect(orphaned.rects).toEqual(created.rects);
+
+    const anchor = orphaned.anchor;
+    if (anchor === null) throw new Error('the anchor should still be joined');
+    expect(anchor.method).toBe('orphan');
+    expect(anchor.page).toBeNull();
+    expect(anchor.rects).toEqual([]);
+    expect(anchor.charStart).toBeNull();
+    expect(anchor.charEnd).toBeNull();
+    expect(anchor.confidence).toBe(0);
+    expect(anchor.orphanedAt).not.toBeNull();
+    expect(anchor.quote).toBe(ANCHOR.quote);
   });
 
   it('reports a missing source and a missing annotation', async () => {
