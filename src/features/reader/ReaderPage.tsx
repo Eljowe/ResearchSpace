@@ -161,6 +161,7 @@ import {
   readBriefSplit,
   writeBriefSplit,
 } from './briefSplit';
+import { useBriefHeadSplit } from './useBriefHeadSplit';
 import { ReaderNotesPanel } from './ReaderNotesPanel';
 import { ShortcutSheet } from './ShortcutSheet';
 import { claimStep, shouldIgnoreShortcut } from './shortcuts';
@@ -490,6 +491,12 @@ function ReaderArticle() {
     lookup: sourceLookup,
     pdfStatus: pdfState.status,
   });
+
+  /**
+   * The stub brief's summary/claims split. The real pane owns its own through
+   * `BriefPane`; both call this hook, so the two boundaries cannot drift.
+   */
+  const stubHeadSplit = useBriefHeadSplit(briefPaneRef, documentView === 'stub', 120);
 
   /**
    * The window names the open paper once the library answers. The overview can
@@ -3069,6 +3076,7 @@ function ReaderArticle() {
           className="brief reader-brief"
           aria-label="Brief"
           ref={briefPaneRef}
+          style={documentView === 'stub' ? stubHeadSplit.style : undefined}
         >
           {documentView === 'stub' ? (
             <>
@@ -3087,6 +3095,19 @@ function ReaderArticle() {
                   anchored and highlighted without a model.
                 </p>
               </div>
+
+              <ResizeHandle
+                orientation="horizontal"
+                // The value is the head's height, the pane above the handle.
+                valueSide="above"
+                className="resize-handle--brief-head"
+                label="Resize brief summary"
+                value={stubHeadSplit.value}
+                min={stubHeadSplit.min}
+                max={stubHeadSplit.max}
+                onChange={stubHeadSplit.onChange}
+                onCommit={stubHeadSplit.onCommit}
+              />
 
               <div className="brief__scroll">
                 {stubBriefSections.map((section) => (

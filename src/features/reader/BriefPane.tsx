@@ -12,7 +12,7 @@
  * brief stays on screen while that re-run resolves and generates.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { anchorsForClaim, sectionCoverage } from '../../lib/brief/coverage';
 import { estimateBriefCost } from '../../lib/brief/pricing';
@@ -63,6 +63,8 @@ import {
 } from './briefView';
 import { ClaimRow } from './ClaimRow';
 import { CoverageBadge } from './CoverageBadge';
+import { ResizeHandle } from './ResizeHandle';
+import { useBriefHeadSplit } from './useBriefHeadSplit';
 import './brief-progress.css';
 import './brief-view.css';
 
@@ -147,6 +149,9 @@ const DEFAULT_PROVIDER: BriefProviderInfo = {
   label: providerLabelForId('mock'),
   model: 'mock',
 };
+
+/** Reported by the separator before the head has been measured. */
+const BRIEF_HEAD_REST_HEIGHT = 240;
 
 const ACK_PANEL_STYLE = {
   margin: '0 8px 10px',
@@ -247,6 +252,14 @@ export function BriefPane({
   }, [busy]);
 
   const ready = state.status === 'ready' ? state.result : busy ? previousReady : null;
+  /**
+   * The summary/claims boundary. The handle's value is the head's height, the
+   * pane ABOVE it, so `valueSide="above"` makes a downward drag grow the head
+   * and ArrowDown step it taller. The head keeps its natural height until a drag
+   * stores one.
+   */
+  const paneRef = useRef<HTMLDivElement>(null);
+  const headSplit = useBriefHeadSplit(paneRef, ready !== null, BRIEF_HEAD_REST_HEIGHT);
   const coverageSections = ready === null ? [] : sectionCoverage(ready.brief, ready.anchors);
   const record = recordFor(state, ready);
   const providerModel = effectiveModelLabel(provider.id, provider.model);
@@ -390,52 +403,29 @@ export function BriefPane({
         : '';
 
   return (
-    <div className="brief-pane">
+    <div className="brief-pane" ref={paneRef} style={headSplit.style}>
       <div className="brief__head">
         <div className="brief__head-row">
           <h2 className="pane-title">Brief</h2>
-          <span className="brief-pane__model">{record === null ? modelLabel : provenanceLine}</span>
+          <span className="brief-pane__model" title={record === null ? modelLabel : provenanceLine}>
+            {record === null ? modelLabel : provenanceLine}
+          </span>
         </div>
 
+        {/*
+          One muted usage line under the header: tokens, attempts and the
+          estimated cost of the record. It replaces the boxed provider panel,
+          which repeated the provider and model the header already names.
+        */}
         {record !== null ? (
-          <div
-            aria-label="Brief provider"
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'baseline',
-              gap: 6,
-              marginTop: 2,
-              padding: '5px 8px',
-              border: '1px solid var(--line)',
-              borderRadius: 'var(--radius-md)',
-              background: 'var(--panel-2)',
-              color: 'var(--muted-2)',
-              fontFamily: 'var(--font-sans)',
-              fontSize: 12,
-              lineHeight: 1.45,
-              fontVariantNumeric: 'tabular-nums',
-            }}
-          >
-            <span
-              aria-hidden="true"
-              style={{
-                width: 6,
-                height: 6,
-                flex: '0 0 6px',
-                borderRadius: 1,
-                alignSelf: 'center',
-                background: record.failed ? 'var(--danger)' : 'var(--accent)',
-              }}
-            />
+          <p className="brief-usage">
             <span className="meta-line">
-              <span>{provenanceLine}</span>
               <span>{recordMeta}</span>
               {cost !== null ? (
                 <span title={costEstimateTitle(cost)}>{formatCostEstimate(cost)}</span>
               ) : null}
             </span>
-          </div>
+          </p>
         ) : null}
 
         {/*
@@ -602,6 +592,21 @@ export function BriefPane({
           </p>
         ) : null}
       </div>
+
+      {headSplit.enabled ? (
+        <ResizeHandle
+          orientation="horizontal"
+          // The value is the head's height, the pane above the handle.
+          valueSide="above"
+          className="resize-handle--brief-head"
+          label="Resize brief summary"
+          value={headSplit.value}
+          min={headSplit.min}
+          max={headSplit.max}
+          onChange={headSplit.onChange}
+          onCommit={headSplit.onCommit}
+        />
+      ) : null}
 
       <div className="brief__scroll">
         {ackOpen ? (

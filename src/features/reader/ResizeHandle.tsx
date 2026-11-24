@@ -14,12 +14,18 @@ export interface ResizeHandleProps {
   direction?: 'right' | 'left';
   /**
    * `'vertical'` (the default) separates two columns and follows pointer X.
-   * `'horizontal'` separates two stacked panes and follows pointer Y: the value
-   * is the height of the pane BELOW the handle, so moving the handle up grows
-   * that pane (value increases) and moving it down shrinks it (value decreases).
-   * ArrowUp therefore increases the value by 16 px and ArrowDown decreases it.
+   * `'horizontal'` separates two stacked panes and follows pointer Y; which
+   * pane its value measures is `valueSide`.
    */
   orientation?: 'vertical' | 'horizontal';
+  /**
+   * Which side of a horizontal handle the value measures. `'below'` (the
+   * default) is the lower pane's height: dragging up or pressing ArrowUp grows
+   * it. `'above'` is the upper pane's height: dragging down or pressing
+   * ArrowDown grows it. Home and End are the value's min and max either way.
+   * Ignored for a vertical handle.
+   */
+  valueSide?: 'below' | 'above';
   onChange: (value: number) => void;
   onCommit: (value: number) => void;
   className?: string;
@@ -36,10 +42,12 @@ function clamp(value: number, min: number, max: number): number {
  *
  * Pointer drag updates continuously; the commit callback fires once on release
  * so storage is not written on every pixel. Arrow keys move 16 px, Home/End jump
- * to the value's limits. A horizontal handle's value is the lower pane's height,
- * so dragging or stepping down shrinks it and dragging or stepping up grows it.
- * The separator is focusable and labelled for screen readers, and carries a
- * matching `title` so a mouse user sees the drag hint too.
+ * to the value's limits. A horizontal handle follows the pointer in the value's
+ * own sense: with the default `'below'` the value is the lower pane's height, so
+ * dragging or stepping up grows it; with `'above'` the value is the upper pane's
+ * height, so dragging or stepping down grows it. The separator is focusable and
+ * labelled for screen readers, and carries a matching `title` so a mouse user
+ * sees the drag hint too.
  */
 export function ResizeHandle({
   value,
@@ -48,6 +56,7 @@ export function ResizeHandle({
   label,
   direction = 'right',
   orientation = 'vertical',
+  valueSide = 'below',
   onChange,
   onCommit,
   className,
@@ -57,12 +66,16 @@ export function ResizeHandle({
   const latest = useRef(value);
 
   const horizontal = orientation === 'horizontal';
+  /** True when a horizontal handle's value is the upper pane's height. */
+  const growsWithPointerDown = horizontal && valueSide === 'above';
 
   /** Drag distance in the value's own sense: positive grows the pane. */
   const dragDelta = (event: PointerEvent<HTMLDivElement>, start: number): number => {
-    // A horizontal handle's value is the height of the pane BELOW it, so the
-    // pane grows when the handle moves up and shrinks when it moves down.
-    if (horizontal) return start - event.clientY;
+    // A horizontal handle's value measures the pane on its `valueSide`, so the
+    // pane grows when the handle moves away from it.
+    if (horizontal) {
+      return growsWithPointerDown ? event.clientY - start : start - event.clientY;
+    }
     return direction === 'left' ? start - event.clientX : event.clientX - start;
   };
 
@@ -94,10 +107,13 @@ export function ResizeHandle({
     if (event.key === 'Home') next = min;
     else if (event.key === 'End') next = max;
     else if (horizontal) {
-      // Down shortens the pane below the handle, up grows it: the boundary
-      // follows the pointer, and Home/End stay the value's min and max.
-      if (event.key === 'ArrowDown') next = value - KEYBOARD_STEP;
-      else if (event.key === 'ArrowUp') next = value + KEYBOARD_STEP;
+      // The arrows follow the drag sense: down grows a `'above'` value (the
+      // upper pane), up grows a `'below'` one. Home/End stay its min and max.
+      if (event.key === 'ArrowDown') {
+        next = growsWithPointerDown ? value + KEYBOARD_STEP : value - KEYBOARD_STEP;
+      } else if (event.key === 'ArrowUp') {
+        next = growsWithPointerDown ? value - KEYBOARD_STEP : value + KEYBOARD_STEP;
+      }
     } else if (event.key === 'ArrowLeft') {
       // Vertical arrows follow the same sense as the drag: a `'left'` pane
       // grows with ArrowLeft and shrinks with ArrowRight.
