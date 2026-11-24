@@ -226,6 +226,17 @@ export default function ImportDialog({
   // with, so changing the picker while work is in flight cannot refile it.
   const targetProjectRef = useRef<string | null>(defaultProjectId);
   targetProjectRef.current = targetProjectId === '' ? null : targetProjectId;
+  // The project store can be emptied between queueing and filing (a reload, or
+  // a test that clears it), so the name is captured while the picker still
+  // knows it and the notice keeps naming the chosen project.
+  const projectNamesRef = useRef(new Map<string, string>());
+  const projectsRef = useRef(projects.projects);
+  projectsRef.current = projects.projects;
+  const rememberTargetName = useCallback((projectId: string | null): void => {
+    if (projectId === null) return;
+    const name = projectsRef.current.find((project) => project.id === projectId)?.name;
+    if (name !== undefined) projectNamesRef.current.set(projectId, name);
+  }, []);
   const baseId = useId();
   const titleId = `import-title-${baseId}`;
   const pathId = `import-paths-${baseId}`;
@@ -262,7 +273,9 @@ export default function ImportDialog({
     const projectId = job.targetProjectId;
     if (projectId === undefined || job.sourceId === undefined) return;
     const projectName =
-      projects.projects.find((project) => project.id === projectId)?.name ?? 'the project';
+      projectNamesRef.current.get(projectId) ??
+      projects.projects.find((project) => project.id === projectId)?.name ??
+      'the project';
     void addProjectSource(projectId, job.sourceId)
       .then(() => refreshProjects())
       .catch((error: unknown) => {
@@ -310,6 +323,7 @@ export default function ImportDialog({
       // Capture the picker at the user's action, before the bytes are read, so
       // a switch made while reading cannot change where this batch lands.
       const projectId = targetProjectRef.current;
+      rememberTargetName(projectId);
       const batch = await readBrowserFiles(files);
       const nextIssues: string[] = [];
       if (batch.skipped > 0) {
@@ -322,7 +336,7 @@ export default function ImportDialog({
 
       if (batch.picked.length > 0) queue.addBrowserFiles(batch.picked, projectId);
     },
-    [queue],
+    [queue, rememberTargetName],
   );
 
   // Desktop Browse: the OS picker returns absolute paths, so the files follow
@@ -331,13 +345,16 @@ export default function ImportDialog({
   const browseDesktop = useCallback(async (): Promise<void> => {
     try {
       const paths = await pickPdfPaths();
-      if (paths.length > 0) queue.addPaths(paths, targetProjectRef.current);
+      if (paths.length > 0) {
+        rememberTargetName(targetProjectRef.current);
+        queue.addPaths(paths, targetProjectRef.current);
+      }
     } catch {
       // A dismissed picker resolves `[]`; a plugin or permission failure throws.
       // Never spell out the caught error: it can carry the user's paths.
       setIssues(['The file picker could not open — drag PDFs here or paste their paths instead.']);
     }
-  }, [queue]);
+  }, [queue, rememberTargetName]);
 
   // The batch the Library page dropped before opening the dialog is claimed
   // once per mounted component. StrictMode replays this effect, and the queue
@@ -351,9 +368,12 @@ export default function ImportDialog({
     const paths = initialPathsRef.current;
     const files = initialFilesRef.current;
     const projectId = targetProjectRef.current;
-    if (paths.length > 0) queue.addPaths(paths, projectId);
+    if (paths.length > 0) {
+      rememberTargetName(projectId);
+      queue.addPaths(paths, projectId);
+    }
     if (files.length > 0) void addFiles(files);
-  }, [queue, addFiles]);
+  }, [queue, addFiles, rememberTargetName]);
 
   // In Tauri the OS owns drag and drop; the webview reports real paths. A
   // subscription that cannot register is surfaced in the dialog, because the
@@ -370,6 +390,7 @@ export default function ImportDialog({
           setDragging(false);
           if (outcome.paths.length > 0) {
             setIssues([]);
+            rememberTargetName(targetProjectRef.current);
             queue.addPaths(outcome.paths, targetProjectRef.current);
           } else if (outcome.skipped > 0) {
             setIssues([skippedDropText(outcome.skipped)]);
@@ -398,7 +419,7 @@ export default function ImportDialog({
       cancelled = true;
       unlisten?.();
     };
-  }, [isDesktop, queue]);
+  }, [isDesktop, queue, rememberTargetName]);
 
   const close = useCallback((): void => {
     queue.cancel();
@@ -439,6 +460,7 @@ export default function ImportDialog({
     const { paths, invalid } = parsePathList(pathText);
     setIssues(invalid.length === 0 ? [] : invalid.map((line) => `Not an absolute path: ${line}`));
     if (paths.length > 0) {
+      rememberTargetName(targetProjectRef.current);
       queue.addPaths(paths, targetProjectRef.current);
       setPathText('');
     }
@@ -449,6 +471,7 @@ export default function ImportDialog({
     const { urls, invalid } = parseUrlList(urlText);
     setIssues(invalid.length === 0 ? [] : invalid.map((line) => `Not an https:// URL: ${line}`));
     if (urls.length > 0) {
+      rememberTargetName(targetProjectRef.current);
       queue.addUrls(urls, targetProjectRef.current);
       setUrlText('');
     }
