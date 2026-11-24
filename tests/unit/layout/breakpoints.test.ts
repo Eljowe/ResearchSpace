@@ -5,7 +5,6 @@ import {
   shellModeFor,
   type ShellMode,
 } from '../../../src/lib/layout/breakpoints';
-import { AUXILIARY_PANE_BREAKPOINT } from '../../../src/features/reader/paneLayout';
 
 describe('shellModeFor', () => {
   const cases: { label: string; width: number; expected: ShellMode }[] = [
@@ -37,9 +36,8 @@ describe('breakpoint constants', () => {
   });
 
   it('reserves the reader ladder the reader CSS and paneLayout share', () => {
-    expect(READER_BREAKPOINTS).toEqual({ overlay: 900, rails: 1100, auxiliary: 1680 });
+    expect(READER_BREAKPOINTS).toEqual({ overlay: 900, rails: 1100 });
     // The reader owns these numbers today; the reserved copy must not drift.
-    expect(READER_BREAKPOINTS.auxiliary).toBe(AUXILIARY_PANE_BREAKPOINT);
     expect(READER_BREAKPOINTS.rails).toBe(SHELL_BREAKPOINTS.full);
     expect(READER_BREAKPOINTS.overlay).toBe(SHELL_BREAKPOINTS.compact);
   });

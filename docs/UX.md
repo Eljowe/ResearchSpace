@@ -106,7 +106,7 @@ Import states per item: `queued`, `copying`, `hashing`, `metadata`, `extracting`
 
 ## 5. Reader
 
-Three panes, resizable, widths persisted per window size. Minimum window 640x480. The rail keeps its labels at 1100 px and up, becomes a glyph strip below that, and can be collapsed entirely with a persisted toggle; the brief and notes sit inline at 900 px and up and float over the document below it; below 1680 px only one auxiliary pane stays open. The document keeps a 420 px measure in `full`/`compact`, 320 px in `narrow` and 300 px in `tight`.
+Three panes, resizable, widths persisted per window size. Minimum window 640x480. The rail keeps its labels at 1100 px and up, becomes a glyph strip below that, and can be collapsed entirely with a persisted toggle; the brief and notes sit inline at 900 px and up and float over the document below it. When both auxiliary panes are open they keep their columns while the rail, both panes, their resize handles and the document's minimum measure fit the measured body; otherwise only the pane just opened stays open. That limit is computed from the body width, not a fixed window size. The document keeps a 420 px measure in `full`/`compact`, 320 px in `narrow` and 300 px in `tight`.
 
 ```
 +--------------------------------------------------------------------------+
@@ -137,7 +137,7 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 ### 5.1 Rail
 
 - The rail resizes between 180 and 420 px (220 px by default) with a drag handle, and its head carries a collapse toggle that persists across reloads; below 1100 px it shows as a 48 px glyph strip.
-- The section list and the annotation inspector share the rail through a horizontal drag handle; the split is remembered under `researchSpace.reader.railSplit.v1`, moves in 16 px Arrow Up/Down steps, and clamps so neither pane falls under its floor when the window shrinks.
+- The section list and the annotation inspector share the rail through a horizontal drag handle; the split is remembered under `researchSpace.reader.railSplit.v2`, moves in 16 px Arrow Up/Down steps, and clamps so neither pane falls under its floor when the window shrinks. The value is the inspector's height, so moving the handle down shrinks the inspector and grows the section list; the fresh inspector opens at 340 px.
 - Sections tree from detection, indented by level; current section highlighted from scroll position.
 - Toggle between Sections and Annotations; annotations listed by page with colour dot and first words.
 - Clicking a section scrolls the PDF to its start; clicking an annotation jumps to its rects.
@@ -145,9 +145,10 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 
 ### 5.2 Brief pane
 
-- The brief is closed by default on a fresh window below 900 px; its toggle exists at every width, and the pane is an inline column at 900 px and up while it floats over the document below that.
+- The brief is closed by default on a fresh window below 900 px; its toggle exists at every width, and the pane is an inline column at 900 px and up while it floats over the document below that. It resizes between 280 and 720 px (340 px by default), so a results or methods claim can be read wide.
 - Header: coverage badge, model used (small), regenerate menu (whole paper / this section).
 - Header model chip reads "Local, <model>" when the brief came from Local (Ollama); hosted briefs keep their provider and model label.
+- Provenance is one compact muted row under the header: `Generated with <provider>, <model>` followed by a ghost action `Run with <provider>, <model>` when the shown brief is stale, or `Regenerate brief` when it is current. A narrow pane wraps it to two lines; it never becomes a paragraph block with its own button row. The row keeps `aria-label="Brief provenance"` and announces staleness with `role="status"`.
 - Local privacy: under the chip, one line says "Runs on this machine via Ollama; no text leaves this computer." The first-generation acknowledgement is not required for Mock or Local.
 - Local generation runs one section at a time, so it can take a little longer and a weak section is skipped rather than failing the whole brief; the progress line still shows the phase and elapsed time. Hosted providers keep the single call.
 - Meta line under the header: tokens, attempts, and an estimated cost for this brief, not a running total. It reads `~$0.018` for a listed hosted model, `free (local)` for Mock and Local (Ollama), `included in subscription` for OpenCode Go, and `price not listed` for a model without one. Hovering the estimate gives its basis: the stored usage times the model's list price per 1M input/output tokens.
@@ -155,6 +156,7 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 - Tag chips are buttons with visible focus. Choosing one opens the library filtered to that tag and names the filter in the library header, with the same clear action as any other library filter; the chip itself stays in the brief. A term tag is copied from the title or abstract, so the filter and the paper's own wording agree; a study-type tag mirrors the `overview`.
 - Kind filter above the claim lists (landing with `brief@4`): a segmented control `All / Results / Methods / Claims / Limits` with a count per kind. It filters claim rows inside the brief only; a section left with no matching claim keeps its heading and summary, collapsed to one line, and the document pane is untouched. The choice lasts for the session. A filter with no matches says "No results in this brief." and keeps the control in place.
 - TL;DR in 2-3 lines; section summaries grouped by section; claims under each summary as a vertical list.
+- In the offline stub brief, the claims list and the Grounding block share the pane through a horizontal drag handle, each with its own scroll: the split is remembered under `researchSpace.reader.briefSplit.v1`, and dragging down grows the claims list as the divider follows the pointer (Arrow Down shrinks the grounding block by 16 px and Arrow Up grows it).
 - Truncation and skipped sections: when the input cap cut a section, or a section was skipped after failed attempts, the pane names it in neutral copy under the coverage badge (no warning colour). Beneath the notices, the same area offers one secondary action, `Brief section by section (N calls)`: one prompt per section plus the synthesis call, with N the call count it will spend. It is an offer, never automatic; the current brief stays until it is chosen.
 - Claim row: kind glyph (text label, not colour alone: `METHOD`, `RESULT`, `CLAIM`, `LIMIT`), claim text, quote count. Claims with unresolved quotes render with a dashed left border and "quote not found" label.
 - Terms and open questions collapse at the bottom.

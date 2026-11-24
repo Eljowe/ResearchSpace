@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  AUXILIARY_PANE_BREAKPOINT,
   BRIEF_WIDTH,
   DEFAULT_PANE_STATE,
   DEFAULT_PANE_WIDTHS,
   NOTES_WIDTH,
+  PANE_HANDLE_WIDTH,
   PANE_STORAGE_KEY,
   RAIL_WIDTH,
   clampPaneWidth,
@@ -14,93 +14,194 @@ import {
   readPaneState,
   readerBudget,
   writePaneState,
+  type AuxiliaryPaneFit,
   type ReaderAuxiliaryPanes,
   type ReaderPaneWidths,
 } from '../../../src/features/reader/paneLayout';
-import { shellModeFor } from '../../../src/lib/layout/breakpoints';
+import { shellModeFor, type ShellMode } from '../../../src/lib/layout/breakpoints';
 
 describe('fitAuxiliaryPanes', () => {
+  const both: ReaderAuxiliaryPanes = { brief: true, notes: true };
+  const notesOnly: ReaderAuxiliaryPanes = { brief: false, notes: true };
+  const briefOnly: ReaderAuxiliaryPanes = { brief: true, notes: false };
+
   const cases: {
     label: string;
-    panes: ReaderAuxiliaryPanes;
-    width: number;
+    /** `.reader__body` width, after the app rail: not the viewport. */
+    availableWidth: number;
+    mode: ShellMode;
     justOpened: 'brief' | 'notes' | null;
+    panes?: ReaderAuxiliaryPanes;
+    railCollapsed?: boolean;
     expected: ReaderAuxiliaryPanes;
   }[] = [
     {
-      label: 'keeps both panes open from the breakpoint up',
-      panes: { brief: true, notes: true },
-      width: AUXILIARY_PANE_BREAKPOINT,
-      justOpened: null,
-      expected: { brief: true, notes: true },
-    },
-    {
-      label: 'keeps both panes open on a wide window',
-      panes: { brief: true, notes: true },
-      width: 1920,
+      label: 'keeps both panes open at 1440x900 (1264 px body) when the notes margin opens',
+      availableWidth: 1264,
+      mode: 'full',
       justOpened: 'notes',
-      expected: { brief: true, notes: true },
+      expected: both,
     },
     {
-      label: 'keeps the just-opened brief below the breakpoint',
-      panes: { brief: true, notes: true },
-      width: 1440,
+      label: 'keeps both after a resize at 1440x900 (1264 px body)',
+      availableWidth: 1264,
+      mode: 'full',
+      justOpened: null,
+      expected: both,
+    },
+    {
+      label: 'keeps both on a 1920x1080 body (1744 px)',
+      availableWidth: 1744,
+      mode: 'full',
+      justOpened: null,
+      expected: both,
+    },
+    {
+      label: 'keeps only the just-opened notes at 1280x800 (1104 px body)',
+      availableWidth: 1104,
+      mode: 'full',
+      justOpened: 'notes',
+      expected: notesOnly,
+    },
+    {
+      label: 'keeps the just-opened brief in the same 1104 px body',
+      availableWidth: 1104,
+      mode: 'full',
       justOpened: 'brief',
-      expected: { brief: true, notes: false },
+      expected: briefOnly,
     },
     {
-      label: 'keeps the just-opened notes below the breakpoint',
-      panes: { brief: true, notes: true },
-      width: 1440,
-      justOpened: 'notes',
-      expected: { brief: false, notes: true },
-    },
-    {
-      label: 'drops the brief when a resize leaves both open',
-      panes: { brief: true, notes: true },
-      width: 1440,
+      label: 'drops the brief on a resize in a 1104 px body',
+      availableWidth: 1104,
+      mode: 'full',
       justOpened: null,
-      expected: { brief: false, notes: true },
+      expected: notesOnly,
     },
     {
-      label: 'trims one pane one pixel below the breakpoint',
-      panes: { brief: true, notes: true },
-      width: AUXILIARY_PANE_BREAKPOINT - 1,
+      label: 'keeps both when the 1280 rail is collapsed and its width pays for the notes',
+      availableWidth: 1104,
+      mode: 'full',
+      justOpened: null,
+      railCollapsed: true,
+      expected: both,
+    },
+    {
+      label: 'keeps both when the 1440 rail is collapsed',
+      availableWidth: 1264,
+      mode: 'full',
+      justOpened: null,
+      railCollapsed: true,
+      expected: both,
+    },
+    {
+      // 1164 = rail floor 180 + brief floor 280 + notes floor 260 + docMin 420 + 3 handles.
+      label: 'keeps both when the body exactly fits the floors and the 420 px measure',
+      availableWidth: 1164,
+      mode: 'full',
+      justOpened: null,
+      expected: both,
+    },
+    {
+      label: 'drops to one pane one pixel under that body',
+      availableWidth: 1163,
+      mode: 'full',
       justOpened: 'notes',
-      expected: { brief: false, notes: true },
+      expected: notesOnly,
+    },
+    {
+      label: 'keeps only the just-opened notes in a 960 px compact body (896 px)',
+      availableWidth: 896,
+      mode: 'compact',
+      justOpened: 'notes',
+      expected: notesOnly,
+    },
+    {
+      label: 'never stacks two floating panes below 900: the just-opened brief at 744 px',
+      availableWidth: 744,
+      mode: 'narrow',
+      justOpened: 'brief',
+      expected: briefOnly,
+    },
+    {
+      label: 'never stacks two floating panes below 900: the notes win a resize',
+      availableWidth: 744,
+      mode: 'narrow',
+      justOpened: null,
+      expected: notesOnly,
     },
     {
       label: 'leaves a lone brief open',
-      panes: { brief: true, notes: false },
-      width: 1100,
+      availableWidth: 1104,
+      mode: 'full',
       justOpened: null,
-      expected: { brief: true, notes: false },
+      panes: briefOnly,
+      expected: briefOnly,
     },
     {
       label: 'leaves lone notes open',
-      panes: { brief: false, notes: true },
-      width: 1100,
+      availableWidth: 1104,
+      mode: 'full',
       justOpened: 'notes',
-      expected: { brief: false, notes: true },
+      panes: notesOnly,
+      expected: notesOnly,
     },
     {
       label: 'leaves both closed alone',
-      panes: { brief: false, notes: false },
-      width: 1100,
+      availableWidth: 1104,
+      mode: 'full',
       justOpened: null,
+      panes: { brief: false, notes: false },
       expected: { brief: false, notes: false },
     },
     {
-      label: 'treats an unknown width as wide',
-      panes: { brief: true, notes: true },
-      width: Number.POSITIVE_INFINITY,
+      label: 'treats an unknown body width as wide',
+      availableWidth: Number.NaN,
+      mode: 'full',
       justOpened: null,
-      expected: { brief: true, notes: true },
+      expected: both,
+    },
+    {
+      label: 'treats an infinite body width as wide',
+      availableWidth: Number.POSITIVE_INFINITY,
+      mode: 'full',
+      justOpened: null,
+      expected: both,
     },
   ];
 
-  it.each(cases)('$label', ({ panes, width, justOpened, expected }) => {
-    expect(fitAuxiliaryPanes(panes, width, justOpened)).toEqual(expected);
+  it.each(cases)(
+    '$label',
+    ({ availableWidth, mode, justOpened, panes = both, railCollapsed = false, expected }) => {
+      const fit: AuxiliaryPaneFit = {
+        availableWidth,
+        widths: DEFAULT_PANE_WIDTHS,
+        mode,
+        railCollapsed,
+      };
+      expect(fitAuxiliaryPanes(panes, fit, justOpened)).toEqual(expected);
+    },
+  );
+
+  it('draws its line where fitPaneWidths draws it', () => {
+    // The 1440 body keeps both panes only because the brief gives up 40 px:
+    // this is the layout's own arithmetic, not a second rule.
+    const budget = readerBudget('full', {
+      widths: DEFAULT_PANE_WIDTHS,
+      briefOpen: true,
+      notesOpen: true,
+      railCollapsed: false,
+    });
+    const fitted = fitPaneWidths(
+      budget.inline,
+      1264 - budget.handles * PANE_HANDLE_WIDTH,
+      documentMinWidth('full'),
+    );
+    expect(fitted).toEqual({
+      rail: DEFAULT_PANE_WIDTHS.rail,
+      brief: BRIEF_WIDTH.default - 40,
+      notes: NOTES_WIDTH.default,
+      doc: 420,
+    });
   });
 });
 
@@ -148,7 +249,11 @@ describe('fitPaneWidths', () => {
   });
 
   it('does not mutate the stored widths', () => {
-    const input: ReaderPaneWidths = { rail: 420, brief: 520, notes: 560 };
+    const input: ReaderPaneWidths = {
+      rail: RAIL_WIDTH.max,
+      brief: BRIEF_WIDTH.max,
+      notes: NOTES_WIDTH.max,
+    };
     const snapshot = { ...input };
     fitPaneWidths(input, 700, 420);
     expect(input).toEqual(snapshot);

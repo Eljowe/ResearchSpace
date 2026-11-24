@@ -14,7 +14,7 @@
  */
 
 import { z } from 'zod';
-import { READER_BREAKPOINTS, type ShellMode } from '../../lib/layout/breakpoints';
+import type { ShellMode } from '../../lib/layout/breakpoints';
 
 export const PANE_STORAGE_KEY = 'researchSpace.reader.panes.v1';
 
@@ -42,15 +42,13 @@ export const PANE_HANDLE_WIDTH = 8;
  * 1100 px is a separate fixed width, not this range.
  */
 export const RAIL_WIDTH = { min: 180, max: 420, default: 220 } as const;
-export const BRIEF_WIDTH = { min: 280, max: 520, default: 340 } as const;
-export const NOTES_WIDTH = { min: 260, max: 560, default: 300 } as const;
-
 /**
- * Viewport width from which the brief and the notes margin may both stay open.
- * Below it only one is open: the one the user just opened, or the notes margin
- * when the width changed with neither opened just now.
+ * The brief may grow to 720 px so a results or methods claim reads on one or two
+ * lines instead of a column of fragments. It is fitted down toward `min` before
+ * the document gives up its measure.
  */
-export const AUXILIARY_PANE_BREAKPOINT = READER_BREAKPOINTS.auxiliary;
+export const BRIEF_WIDTH = { min: 280, max: 720, default: 340 } as const;
+export const NOTES_WIDTH = { min: 260, max: 560, default: 300 } as const;
 
 /** The two panes beside the document; the rail is always present. */
 export type AuxiliaryPane = 'brief' | 'notes';
@@ -60,23 +58,59 @@ export interface ReaderAuxiliaryPanes {
   notes: boolean;
 }
 
+/** The room the decision is made in: `.reader__body` and the widths it spends. */
+export interface AuxiliaryPaneFit {
+  /** `.reader__body` width: the window minus the app rail, handles included. */
+  availableWidth: number;
+  /** The stored pane widths, as `readerBudget` takes them. */
+  widths: ReaderPaneWidths;
+  mode: ShellMode;
+  railCollapsed: boolean;
+}
+
 /**
- * The auxiliary panes to keep open at a given viewport width.
+ * The auxiliary panes to keep open in the room the body has.
  *
- * Below the breakpoint only one is open: the one the user just opened
- * (`justOpened`), or, when the width changed with neither opened just now, the
- * notes margin, because the document and its notes are the reading surface and
- * the brief is secondary. The persisted widths, the toggles and the resize
- * handles are untouched; this only decides visibility.
+ * Both may stay open when the rail, both panes and the document's floor still
+ * fit the body once `fitPaneWidths` has shrunk the panes toward their
+ * minimums. The arithmetic is the layout's own (`readerBudget` then
+ * `fitPaneWidths`, handles included), so this decision cannot disagree with the
+ * columns it governs. When they do not fit, only the pane the user just opened
+ * stays open (`justOpened`); with nothing opened just now it is the notes
+ * margin, because the document and its notes are the reading surface and the
+ * brief is secondary.
+ *
+ * Below the overlay breakpoint each pane floats over the document instead of
+ * taking a column, so two would stack; there the same single-pane rule applies
+ * regardless of width. The persisted widths, the toggles and the resize handles
+ * are untouched; this only decides visibility.
  */
 export function fitAuxiliaryPanes(
   panes: ReaderAuxiliaryPanes,
-  viewportWidth: number,
+  fit: AuxiliaryPaneFit,
   justOpened: AuxiliaryPane | null,
 ): ReaderAuxiliaryPanes {
   if (!panes.brief || !panes.notes) return panes;
-  if (!Number.isFinite(viewportWidth) || viewportWidth >= AUXILIARY_PANE_BREAKPOINT) return panes;
-  return justOpened === 'brief' ? { brief: true, notes: false } : { brief: false, notes: true };
+
+  const single = (): ReaderAuxiliaryPanes =>
+    justOpened === 'brief' ? { brief: true, notes: false } : { brief: false, notes: true };
+
+  if (!auxiliaryPanesInline(fit.mode)) return single();
+
+  const budget = readerBudget(fit.mode, {
+    widths: fit.widths,
+    briefOpen: true,
+    notesOpen: true,
+    railCollapsed: fit.railCollapsed,
+  });
+  const docMin = documentMinWidth(fit.mode);
+  const fitted = fitPaneWidths(
+    budget.inline,
+    fit.availableWidth - budget.handles * PANE_HANDLE_WIDTH,
+    docMin,
+  );
+
+  return fitted.doc >= docMin ? panes : single();
 }
 
 export const DEFAULT_PANE_STATE: ReaderPaneState = {

@@ -45,8 +45,6 @@ export const READER_BREAKPOINTS = {
   overlay: 900,
   /** Both side rails (sections and brief) fit beside the document. */
   rails: 1100,
-  /** The notes margin can sit beside the brief. */
-  auxiliary: 1680,
 } as const;
 
 /**

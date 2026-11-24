@@ -2637,10 +2637,11 @@ button.topbar__status:hover {
  * When the annotation inspector shares the rail, the section list keeps a real
  * floor of its own. The pure split model clamps the annotation height so this
  * floor is normally met without the rule; it is the safety net for a footer
- * that wraps more than expected.
+ * that wraps more than expected. Keep it at `SECTIONS_MIN_HEIGHT` in
+ * `railSplit.ts`.
  */
 .reader-rail--split .reader-rail__scroll {
-  min-height: 140px;
+  min-height: 120px;
 }
 
 .reader-rail__empty {
@@ -2731,10 +2732,19 @@ button.topbar__status:hover {
   flex: 0 0 var(--reader-brief-width, 340px);
 }
 
+/*
+ * The stub brief's grounding block: the selected claim's quote and the
+ * annotation list under the claims. It is separated from the claims list by its
+ * own drag handle and takes the height the split stores in
+ * `--brief-grounding-height` (`briefSplit.ts`), so the two regions scroll
+ * independently instead of sharing one scroller.
+ */
 .brief__grounding {
-  margin-top: 22px;
-  padding: 12px 8px 0;
-  border-top: 1px solid var(--line);
+  flex: 0 0 auto;
+  height: var(--brief-grounding-height, 300px);
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 8px;
 }
 
 .reader-doc {
@@ -3933,35 +3943,31 @@ button.topbar__status:hover {
 /* -- brief provenance and whole-brief re-run ------------------------------ */
 
 /*
- * The strip names what produced the shown brief and holds its re-run action.
- * A stale record gets the notice and the primary run; a current one keeps the
- * same frame with the secondary regenerate. Orange belongs to the primary
- * action only, so the frame stays paper and ink.
+ * One compact row: what produced the shown brief, then its re-run action. A
+ * stale record reads "Generated with …" muted and offers the ghost "Run with
+ * <provider>, <model>"; a current one keeps the frame with the secondary
+ * regenerate. The row wraps to two lines in a narrow pane, never into a
+ * paragraph block with its own button row.
  */
 .brief-stale {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
   margin-top: 8px;
-  padding: 12px;
+  padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--panel-2);
-  color: var(--fg);
+  color: var(--muted-2);
 }
 
 .brief-stale__copy {
   margin: 0;
-  color: var(--fg);
+  color: var(--muted-2);
   font-family: var(--font-sans);
-  font-size: 13.5px;
-  line-height: 1.45;
-}
-
-.brief-stale__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 /* Brief failure diagnostics: the validation lines behind the human sentence. */

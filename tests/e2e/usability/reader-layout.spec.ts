@@ -27,7 +27,10 @@ const SHOT_DIR = '.hallmark/reader';
 /** The two localStorage keys the persistence tests deliberately change. */
 const PANE_STORAGE_KEY = 'researchSpace.reader.panes.v1';
 const NOTES_OPEN_KEY = 'researchSpace.reader.notesOpen';
-const RAIL_SPLIT_KEY = 'researchSpace.reader.railSplit.v1';
+const RAIL_SPLIT_KEY = 'researchSpace.reader.railSplit.v2';
+/** The pre-fix key; cleared so an old inverted split cannot leak into a test. */
+const LEGACY_RAIL_SPLIT_KEY = 'researchSpace.reader.railSplit.v1';
+const BRIEF_SPLIT_KEY = 'researchSpace.reader.briefSplit.v1';
 
 /**
  * Widths the document must keep, by shell mode:
@@ -220,12 +223,20 @@ async function expectTogglesWork(page: Page, where: string): Promise<void> {
 
 async function clearReaderStorage(page: Page): Promise<void> {
   await page.evaluate(
-    ([panes, notes, split]) => {
+    ([panes, notes, split, legacySplit, briefSplit]) => {
       window.localStorage.removeItem(panes);
       window.localStorage.removeItem(notes);
       window.localStorage.removeItem(split);
+      window.localStorage.removeItem(legacySplit);
+      window.localStorage.removeItem(briefSplit);
     },
-    [PANE_STORAGE_KEY, NOTES_OPEN_KEY, RAIL_SPLIT_KEY] as const,
+    [
+      PANE_STORAGE_KEY,
+      NOTES_OPEN_KEY,
+      RAIL_SPLIT_KEY,
+      LEGACY_RAIL_SPLIT_KEY,
+      BRIEF_SPLIT_KEY,
+    ] as const,
   );
 }
 
@@ -235,6 +246,14 @@ interface RailSplitMetrics {
   rail: number;
   sections: number;
   annotations: number;
+  railTop: number;
+  headTop: number;
+  headBottom: number;
+  sectionsTop: number;
+  sectionsBottom: number;
+  annotationsTop: number;
+  annotationsBottom: number;
+  footerTop: number;
   footerBottom: number;
   railBottom: number;
   sectionsOverflow: string;
@@ -245,19 +264,37 @@ interface RailSplitMetrics {
 async function readRailSplitMetrics(page: Page): Promise<RailSplitMetrics> {
   return page.evaluate(() => {
     const rail = document.querySelector<HTMLElement>('#reader-rail');
+    const head = document.querySelector<HTMLElement>('#reader-rail .reader-rail__head');
     const sections = document.querySelector<HTMLElement>('#reader-rail .reader-rail__scroll');
     const annotations = document.querySelector<HTMLElement>('#reader-rail .annotation-inspector');
     const footer = document.querySelector<HTMLElement>('#reader-rail .reader-rail__footer');
-    if (rail === null || sections === null || annotations === null || footer === null) {
+    if (
+      rail === null ||
+      head === null ||
+      sections === null ||
+      annotations === null ||
+      footer === null
+    ) {
       throw new Error('the rail split is not rendered');
     }
 
     const railBox = rail.getBoundingClientRect();
+    const headBox = head.getBoundingClientRect();
+    const sectionsBox = sections.getBoundingClientRect();
+    const annotationsBox = annotations.getBoundingClientRect();
     const footerBox = footer.getBoundingClientRect();
     return {
       rail: railBox.height,
-      sections: sections.getBoundingClientRect().height,
-      annotations: annotations.getBoundingClientRect().height,
+      sections: sectionsBox.height,
+      annotations: annotationsBox.height,
+      railTop: railBox.top,
+      headTop: headBox.top,
+      headBottom: headBox.bottom,
+      sectionsTop: sectionsBox.top,
+      sectionsBottom: sectionsBox.bottom,
+      annotationsTop: annotationsBox.top,
+      annotationsBottom: annotationsBox.bottom,
+      footerTop: footerBox.top,
       footerBottom: footerBox.bottom,
       railBottom: railBox.bottom,
       sectionsOverflow: getComputedStyle(sections).overflowY,
@@ -286,11 +323,18 @@ for (const viewport of [
   { width: 1440, height: 900 },
   { width: 1100, height: 700 },
 ] as const) {
-  test(`the rail split drags, steps and persists at ${viewport.width}x${viewport.height}`, async ({
+  test(`the rail split follows the pointer, steps and persists at ${viewport.width}x${viewport.height}`, async ({
     page,
   }) => {
     const errors = trackErrors(page);
     await openReader(page, viewport.width, viewport.height);
+
+    // Start from no stored choice, so the assertion below is the out-of-box one.
+    await clearReaderStorage(page);
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-app-ready', 'true');
+    await expect(page.locator('.reader-doc .doc__title')).toBeVisible();
+    await settleLayout(page);
 
     const handle = page.getByRole('separator', { name: 'Resize annotations' });
     await expect(handle).toBeVisible();
@@ -300,30 +344,65 @@ for (const viewport of [
     const before = await readRailSplitMetrics(page);
     expect(
       before.annotations,
-      'the annotation panel starts under its floor',
-    ).toBeGreaterThanOrEqual(160);
+      `the default annotation panel is not usable out of the box (${before.annotations} px)`,
+    ).toBeGreaterThanOrEqual(300);
 
-    // 24 px keeps the drag and the following 16 px keyboard step inside the
-    // split's maximum at 1100x700 (where the rail is about 598 px tall).
+    // At 1440x900 the default split must show the filters and at least two
+    // passage rows with no scrolling: that is the point of the taller default.
+    if (viewport.width === 1440) {
+      const visible = await page.evaluate(() => {
+        const panel = document.querySelector<HTMLElement>('#reader-rail .annotation-inspector');
+        if (panel === null) throw new Error('the annotation panel is not rendered');
+        const filters = panel.querySelector<HTMLElement>(
+          '[aria-label="Filter annotations by colour"]',
+        );
+        const rows = [...panel.querySelectorAll<HTMLElement>('[data-annotation-row]')];
+        const panelBox = panel.getBoundingClientRect();
+        const inside = (element: HTMLElement): boolean => {
+          const box = element.getBoundingClientRect();
+          return box.top >= panelBox.top - 1 && box.bottom <= panelBox.bottom + 1;
+        };
+        return {
+          rows: rows.length,
+          filtersInside: filters !== null && inside(filters),
+          twoRowsInside: rows.length >= 2 && rows.slice(0, 2).every(inside),
+        };
+      });
+      expect(visible.rows, 'the stub reader has no passages to show').toBeGreaterThanOrEqual(2);
+      expect(visible.filtersInside, 'the annotation filters are not visible by default').toBe(true);
+      expect(visible.twoRowsInside, 'fewer than two passages are visible by default').toBe(true);
+    }
+
+    // Down moves the boundary down: the inspector below shrinks and the section
+    // list above grows by the same amount.
     await dragAnnotations(page, 24);
-    const dragged = await readRailSplitMetrics(page);
+    const draggedDown = await readRailSplitMetrics(page);
     expect(
-      Math.abs(dragged.annotations - before.annotations - 24),
-      `the drag moved the annotation panel ${dragged.annotations - before.annotations} px`,
+      Math.abs(before.annotations - draggedDown.annotations - 24),
+      `dragging down moved the annotation panel ${draggedDown.annotations - before.annotations} px`,
     ).toBeLessThanOrEqual(2);
     expect(
-      Math.abs(before.sections - dragged.sections - 24),
-      'the drag did not trade height with the section list',
+      Math.abs(draggedDown.sections - before.sections - 24),
+      'dragging down did not grow the section list',
     ).toBeLessThanOrEqual(2);
 
+    // Up reverses it.
+    await dragAnnotations(page, -24);
+    const draggedUp = await readRailSplitMetrics(page);
+    expect(
+      Math.abs(draggedUp.annotations - before.annotations),
+      `dragging up did not restore the default split (${before.annotations} -> ${draggedUp.annotations})`,
+    ).toBeLessThanOrEqual(2);
+
+    // ArrowDown shrinks the inspector, ArrowUp grows it back.
     await handle.focus();
     const beforeKey = await readRailSplitMetrics(page);
     await page.keyboard.press('ArrowDown');
     await settleLayout(page);
     const down = await readRailSplitMetrics(page);
     expect(
-      Math.abs(down.annotations - beforeKey.annotations - 16),
-      `ArrowDown moved the annotation panel ${down.annotations - beforeKey.annotations} px`,
+      Math.abs(beforeKey.annotations - down.annotations - 16),
+      `ArrowDown changed the annotation panel by ${down.annotations - beforeKey.annotations} px`,
     ).toBeLessThanOrEqual(1);
 
     await page.keyboard.press('ArrowUp');
@@ -372,26 +451,51 @@ test('the rail split keeps both floors and the footer when the window shrinks', 
   await settleLayout(page);
   const shorter = await readRailSplitMetrics(page);
   expect(shorter.annotations, 'the annotation panel fell under its floor').toBeGreaterThanOrEqual(
-    160,
+    200,
   );
-  expect(shorter.sections, 'the section list fell under its floor').toBeGreaterThanOrEqual(140);
+  expect(
+    shorter.sections,
+    'the section list fell under its floor',
+  ).toBeGreaterThanOrEqual(120);
   expect(shorter.footerBottom, 'the rail footer was pushed below the rail').toBeLessThanOrEqual(
     shorter.railBottom + 1,
   );
 
   // The tightest supported full-mode window: 640x480 is the minimum, and a
-  // 1100x480 reader is full mode. Both floors still hold and the footer stays.
+  // 1100x480 reader is full mode. The rail there is 378 px tall; the reserves
+  // leave 130 px for the annotation panel, so every box - head, sections,
+  // panel and the footer's whole padded box - stays inside it.
   await page.setViewportSize({ width: 1100, height: 480 });
   await settleLayout(page);
   const tight = await readRailSplitMetrics(page);
-  expect(tight.annotations).toBeGreaterThanOrEqual(96);
+  expect(tight.annotations, 'the annotation panel fell under its floor').toBeGreaterThanOrEqual(
+    130,
+  );
   expect(
     tight.sections,
     'the section list fell under its floor at 1100x480',
-  ).toBeGreaterThanOrEqual(140);
-  expect(tight.footerBottom, 'the rail footer was clipped at 1100x480').toBeLessThanOrEqual(
-    tight.railBottom + 1,
-  );
+  ).toBeGreaterThanOrEqual(120);
+  for (const [label, top, bottom] of [
+    ['the rail head', tight.headTop, tight.headBottom],
+    ['the section list', tight.sectionsTop, tight.sectionsBottom],
+    ['the annotation panel', tight.annotationsTop, tight.annotationsBottom],
+    ['the rail footer', tight.footerTop, tight.footerBottom],
+  ] as const) {
+    expect(top, `${label} starts above the rail at 1100x480`).toBeGreaterThanOrEqual(
+      tight.railTop - 1,
+    );
+    expect(bottom, `${label} runs past the rail at 1100x480`).toBeLessThanOrEqual(
+      tight.railBottom + 1,
+    );
+  }
+  expect(
+    tight.sectionsTop,
+    'the section list overlaps the rail head at 1100x480',
+  ).toBeGreaterThanOrEqual(tight.headBottom - 1);
+  expect(
+    tight.footerTop,
+    'the rail footer overlaps the annotation panel at 1100x480',
+  ).toBeGreaterThanOrEqual(tight.annotationsBottom - 1);
   expect(tight.sectionsOverflow, 'the section list does not keep its own scroll').toBe('auto');
   expect(tight.annotationsOverflow, 'the annotation panel does not keep its own scroll').toBe(
     'auto',
@@ -421,13 +525,30 @@ test('rail split screenshots at 1440x900', async ({ page }) => {
   const errors = trackErrors(page);
   await openReader(page, 1440, 900);
 
-  const handle = page.getByRole('separator', { name: 'Resize annotations' });
-  await handle.focus();
-  await page.keyboard.press('End');
+  // Start from no stored choice, so the first shot is the default a fresh
+  // reader meets: filters and passages visible without scrolling.
+  await clearReaderStorage(page);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-app-ready', 'true');
+  await expect(page.locator('.reader-doc .doc__title')).toBeVisible();
   await settleLayout(page);
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
+  await page
+    .locator('#reader-rail')
+    .screenshot({ path: `${SHOT_DIR}/rail-split-default-1440x900.png`, animations: 'disabled' });
+
+  // A downward drag must move the boundary down and shrink the inspector.
+  await dragAnnotations(page, 60);
+  await page
+    .locator('#reader-rail')
+    .screenshot({ path: `${SHOT_DIR}/rail-split-drag-down-1440x900.png`, animations: 'disabled' });
+
+  const handle = page.getByRole('separator', { name: 'Resize annotations' });
+  await handle.focus();
+  await page.keyboard.press('End');
+  await settleLayout(page);
   await page
     .locator('#reader-rail')
     .screenshot({ path: `${SHOT_DIR}/rail-split-tall.png`, animations: 'disabled' });
@@ -437,6 +558,176 @@ test('rail split screenshots at 1440x900', async ({ page }) => {
   await page
     .locator('#reader-rail')
     .screenshot({ path: `${SHOT_DIR}/rail-split-short.png`, animations: 'disabled' });
+
+  await clearReaderStorage(page);
+  expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);
+});
+
+/* ------------------------------------------------------ brief split (M6) */
+
+interface BriefSplitMetrics {
+  pane: number;
+  claims: number;
+  grounding: number;
+  claimsOverflow: string;
+  groundingOverflow: string;
+  groundingBottom: number;
+  paneBottom: number;
+}
+
+/** The stub brief's claims region and grounding block, in one round trip. */
+async function readBriefSplitMetrics(page: Page): Promise<BriefSplitMetrics> {
+  return page.evaluate(() => {
+    const pane = document.querySelector<HTMLElement>('#reader-brief');
+    const claims = document.querySelector<HTMLElement>('#reader-brief .brief__scroll');
+    const grounding = document.querySelector<HTMLElement>('#reader-brief .brief__grounding');
+    if (pane === null || claims === null || grounding === null) {
+      throw new Error('the brief split is not rendered');
+    }
+
+    const paneBox = pane.getBoundingClientRect();
+    const claimsBox = claims.getBoundingClientRect();
+    const groundingBox = grounding.getBoundingClientRect();
+    return {
+      pane: paneBox.height,
+      claims: claimsBox.height,
+      grounding: groundingBox.height,
+      claimsOverflow: getComputedStyle(claims).overflowY,
+      groundingOverflow: getComputedStyle(grounding).overflowY,
+      groundingBottom: groundingBox.bottom,
+      paneBottom: paneBox.bottom,
+    };
+  });
+}
+
+/** Drag the brief's horizontal split handle by `deltaY` px with the mouse. */
+async function dragGrounding(page: Page, deltaY: number): Promise<void> {
+  const handle = page.getByRole('separator', { name: 'Resize grounding' });
+  const box = await handle.boundingBox();
+  expect(box, 'the grounding split handle has no box').not.toBeNull();
+  if (box === null) return;
+
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + deltaY, { steps: 5 });
+  await page.mouse.up();
+  await settleLayout(page);
+}
+
+test('the brief split drags, steps and persists at 1440x900', async ({ page }) => {
+  const errors = trackErrors(page);
+  await openReader(page, 1440, 900);
+
+  // Start from no stored choice, so the assertions are the out-of-box ones.
+  await clearReaderStorage(page);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-app-ready', 'true');
+  await expect(page.locator('.reader-doc .doc__title')).toBeVisible();
+  await settleLayout(page);
+
+  const handle = page.getByRole('separator', { name: 'Resize grounding' });
+  await expect(handle).toBeVisible();
+  await expect(handle).toHaveAttribute('aria-orientation', 'horizontal');
+  await expect(handle).toHaveAttribute('aria-valuenow', /\d+/);
+
+  const before = await readBriefSplitMetrics(page);
+  expect(
+    before.grounding,
+    `the grounding block is not usable out of the box (${before.grounding} px)`,
+  ).toBeGreaterThanOrEqual(240);
+  expect(
+    before.claims,
+    `the claims list has no room out of the box (${before.claims} px)`,
+  ).toBeGreaterThanOrEqual(160);
+  expect(before.claimsOverflow, 'the claims list does not keep its own scroll').toBe('auto');
+  expect(before.groundingOverflow, 'the grounding block does not keep its own scroll').toBe('auto');
+  expect(
+    before.groundingBottom,
+    'the grounding block runs past the brief pane',
+  ).toBeLessThanOrEqual(before.paneBottom + 1);
+
+  // Down moves the divider down: the grounding block shrinks and the claims
+  // list above grows by the same amount.
+  await dragGrounding(page, 24);
+  const draggedDown = await readBriefSplitMetrics(page);
+  expect(
+    Math.abs(before.grounding - draggedDown.grounding - 24),
+    `dragging down moved the grounding block ${draggedDown.grounding - before.grounding} px`,
+  ).toBeLessThanOrEqual(2);
+  expect(
+    Math.abs(draggedDown.claims - before.claims - 24),
+    'dragging down did not grow the claims list',
+  ).toBeLessThanOrEqual(2);
+
+  // Up reverses it.
+  await dragGrounding(page, -24);
+  const draggedUp = await readBriefSplitMetrics(page);
+  expect(
+    Math.abs(draggedUp.grounding - before.grounding),
+    `dragging up did not restore the split (${before.grounding} -> ${draggedUp.grounding})`,
+  ).toBeLessThanOrEqual(2);
+
+  // ArrowDown shrinks the grounding block by 16 px, ArrowUp grows it back.
+  await handle.focus();
+  const beforeKey = await readBriefSplitMetrics(page);
+  await page.keyboard.press('ArrowDown');
+  await settleLayout(page);
+  const down = await readBriefSplitMetrics(page);
+  expect(
+    Math.abs(beforeKey.grounding - down.grounding - 16),
+    `ArrowDown changed the grounding block by ${down.grounding - beforeKey.grounding} px`,
+  ).toBeLessThanOrEqual(1);
+
+  await page.keyboard.press('ArrowUp');
+  await settleLayout(page);
+  const up = await readBriefSplitMetrics(page);
+  expect(
+    Math.abs(up.grounding - beforeKey.grounding),
+    'ArrowUp did not undo the 16 px step',
+  ).toBeLessThanOrEqual(1);
+
+  const stored = await page.evaluate((key) => window.localStorage.getItem(key), BRIEF_SPLIT_KEY);
+  expect(JSON.parse(stored ?? 'null')).toEqual({ grounding: Math.round(up.grounding) });
+
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-app-ready', 'true');
+  await expect(page.locator('.reader-doc .doc__title')).toBeVisible();
+  await expect(page.getByRole('separator', { name: 'Resize grounding' })).toBeVisible();
+  await settleLayout(page);
+
+  const reloaded = await readBriefSplitMetrics(page);
+  expect(
+    Math.abs(reloaded.grounding - up.grounding),
+    `the split changed across the reload (${up.grounding} -> ${reloaded.grounding})`,
+  ).toBeLessThanOrEqual(2);
+
+  await clearReaderStorage(page);
+  expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('brief split screenshots at 1440x900', async ({ page }) => {
+  const errors = trackErrors(page);
+  await openReader(page, 1440, 900);
+
+  await clearReaderStorage(page);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-app-ready', 'true');
+  await expect(page.locator('.reader-doc .doc__title')).toBeVisible();
+  await settleLayout(page);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  await page
+    .locator('#reader-brief')
+    .screenshot({ path: `${SHOT_DIR}/brief-split-default-1440x900.png`, animations: 'disabled' });
+
+  // A downward drag grows the claims list and shrinks the grounding block.
+  await dragGrounding(page, 60);
+  await page
+    .locator('#reader-brief')
+    .screenshot({ path: `${SHOT_DIR}/brief-split-drag-down-1440x900.png`, animations: 'disabled' });
 
   await clearReaderStorage(page);
   expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);
@@ -668,14 +959,14 @@ test('every pane boundary shows a draggable grip at rest', async ({ page }) => {
   await expect(page.locator('#reader-notes')).toBeVisible();
   await settleLayout(page);
 
+  // At 1440 the body still fits the rail, both panes, their handles and the
+  // document's 420 px measure, so the brief stays and both boundaries are on
+  // screen at once.
+  await expect(page.locator('#reader-brief')).toBeVisible();
   expectDraggableAtRest(await readHandleRest(page, 'Resize notes margin'), 'the notes handle');
+  expectDraggableAtRest(await readHandleRest(page, 'Resize brief'), 'the brief handle');
   expectDraggableAtRest(await readHandleRest(page, 'Resize section rail'), 'the rail handle');
   expectDraggableAtRest(await readHandleRest(page, 'Resize annotations'), 'the rail split handle');
-
-  // Below the auxiliary breakpoint only one column fits beside the document,
-  // so the brief's handle leaves with its pane instead of hovering over the
-  // notes margin.
-  await expect(page.locator('.resize-handle--brief')).toBeHidden();
 
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -689,9 +980,17 @@ test('every pane boundary shows a draggable grip at rest', async ({ page }) => {
     animations: 'disabled',
   });
 
-  // Above the auxiliary breakpoint both columns share the window with the
-  // document, so all three vertical boundaries are on screen together. Reopen
-  // the brief the 1440 single-column rule closed and check the set as a whole.
+  // At 1280x800 the body cannot afford both columns, so the brief's handle
+  // leaves with its pane instead of hovering over the notes margin.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await settleLayout(page);
+  await expect(page.locator('#reader-notes')).toBeVisible();
+  await expect(page.locator('#reader-brief')).toBeHidden();
+  await expect(page.locator('.resize-handle--brief')).toBeHidden();
+  await expect(page.locator('.resize-handle--notes')).toBeVisible();
+
+  // Back on a wide window the brief returns on its toggle, and all three
+  // vertical boundaries are on screen together again.
   await page.setViewportSize({ width: 1920, height: 1080 });
   await settleLayout(page);
   if ((await toolbarButton(page, 'Brief').getAttribute('aria-expanded')) !== 'true') {
@@ -710,6 +1009,120 @@ test('every pane boundary shows a draggable grip at rest', async ({ page }) => {
     page.getByRole('separator', { name: 'Resize brief' }),
     'handle-brief-1920x1080',
   );
+
+  await clearReaderStorage(page);
+  expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('the auxiliary fit keeps both panes at 1440 and one at 1280', async ({ page }) => {
+  const errors = trackErrors(page);
+  await openReader(page, 1440, 900);
+
+  // Start from the defaults: the brief column open, the notes margin closed.
+  await clearReaderStorage(page);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-app-ready', 'true');
+  await expect(page.locator('.reader-doc .doc__title')).toBeVisible();
+  await settleLayout(page);
+
+  const brief = page.locator('#reader-brief');
+  const notes = page.locator('#reader-notes');
+  const doc = page.locator('.reader-doc');
+
+  await toolbarButton(page, 'Notes').click();
+  await expect(notes).toBeVisible();
+  await expect(brief).toBeVisible();
+  await settleLayout(page);
+
+  // Both columns share the body because the same arithmetic the layout uses
+  // says the floors plus the 420 px document fit; the brief gives up 40 px of
+  // its stored 340 to pay for the notes.
+  await expect(page.locator('.reader')).not.toHaveClass(/\breader--single-aux\b/);
+  await expect(page.locator('.resize-handle--brief')).toBeVisible();
+  await expect(page.locator('.resize-handle--notes')).toBeVisible();
+
+  const docBox = await doc.boundingBox();
+  expect(docBox, 'the document pane has no box with both panes open').not.toBeNull();
+  expect(
+    docBox?.width ?? 0,
+    'the document fell under its 420 px measure with both panes open',
+  ).toBeGreaterThanOrEqual(420);
+
+  const briefWidth = await brief.evaluate((element) => element.clientWidth);
+  expect(
+    Math.abs(briefWidth - 300),
+    `the brief is not at its fitted width (${briefWidth} px, expected about 300)`,
+  ).toBeLessThanOrEqual(4);
+  const notesWidth = await notes.evaluate((element) => element.clientWidth);
+  expect(
+    Math.abs(notesWidth - 300),
+    `the notes margin is not at its fitted width (${notesWidth} px, expected about 300)`,
+  ).toBeLessThanOrEqual(4);
+
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  await page.screenshot({
+    path: `${SHOT_DIR}/pane-fit-1440x900-both.png`,
+    animations: 'disabled',
+  });
+
+  // At 1280x800 the floors and the measure no longer fit, so the just-opened
+  // notes margin stays and the brief follows its class out of layout.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await settleLayout(page);
+  await expect(notes).toBeVisible();
+  await expect(brief).toBeHidden();
+  await expect(page.locator('.reader')).toHaveClass(/\breader--single-aux\b/);
+  await expect(page.locator('.resize-handle--brief')).toBeHidden();
+
+  await clearReaderStorage(page);
+  expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('the brief resizes past its old 520 px maximum at 1440x900', async ({ page }) => {
+  const errors = trackErrors(page);
+
+  await openReader(page, 1440, 900);
+  await clearReaderStorage(page);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-app-ready', 'true');
+  await expect(page.locator('.reader-doc .doc__title')).toBeVisible();
+  await settleLayout(page);
+
+  // Collapse the section rail so the brief can take its full new range without
+  // the document dropping under its floor.
+  await toolbarButton(page, 'Sections').click();
+  await expect(page.locator('#reader-rail')).toBeHidden();
+  await settleLayout(page);
+
+  const handle = page.getByRole('separator', { name: 'Resize brief' });
+  const box = await handle.boundingBox();
+  expect(box, 'the brief resize handle has no box').not.toBeNull();
+  if (box === null) return;
+
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 364, y, { steps: 6 });
+  await page.mouse.up();
+  await settleLayout(page);
+
+  const brief = page.locator('#reader-brief');
+  const width = await brief.evaluate((element) => element.clientWidth);
+  expect(width, `the brief did not grow past 520 px (${width} px)`).toBeGreaterThan(520);
+  expect(Math.abs(width - 704), `the brief is ${width} px, expected about 704`).toBeLessThanOrEqual(
+    6,
+  );
+
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  await page.screenshot({
+    path: `${SHOT_DIR}/pane-brief-wide-1440x900.png`,
+    animations: 'disabled',
+  });
 
   await clearReaderStorage(page);
   expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);

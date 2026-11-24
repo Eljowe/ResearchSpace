@@ -118,7 +118,6 @@ import { generateDisabledReason, providerChipLabel, briefPromptTitle } from './b
 import { findInText, nextIndex } from './findModel';
 import { announcementFor, jumpScrollTarget } from './jumpTarget';
 import {
-  AUXILIARY_PANE_BREAKPOINT,
   BRIEF_WIDTH,
   NOTES_WIDTH,
   PANE_HANDLE_WIDTH,
@@ -132,6 +131,7 @@ import {
   readerBudget,
   writePaneState,
   type AuxiliaryPane,
+  type AuxiliaryPaneFit,
 } from './paneLayout';
 import { ReadingStatusChip } from './ReadingStatusChip';
 import {
@@ -155,6 +155,12 @@ import {
   readRailSplit,
   writeRailSplit,
 } from './railSplit';
+import {
+  clampGroundingHeight,
+  groundingHeightRange,
+  readBriefSplit,
+  writeBriefSplit,
+} from './briefSplit';
 import { ReaderNotesPanel } from './ReaderNotesPanel';
 import { ShortcutSheet } from './ShortcutSheet';
 import { claimStep, shouldIgnoreShortcut } from './shortcuts';
@@ -1351,7 +1357,29 @@ function ReaderArticle() {
   const [railSplitHeight, setRailSplitHeight] = useState(readRailSplit);
   const [railInnerHeight, setRailInnerHeight] = useState(0);
   const railRef = useRef<HTMLElement>(null);
+  /**
+   * The brief's grounding height and the room the pane leaves below its fixed
+   * head. The stored height is the choice; the clamp on render keeps both
+   * regions usable in the window at hand.
+   */
+  const [briefSplitHeight, setBriefSplitHeight] = useState(readBriefSplit);
+  const [briefInnerHeight, setBriefInnerHeight] = useState(0);
   const shellMode = shellModeFor(viewportWidth);
+  /**
+   * What the auxiliary-pane fit reads: the measured body the panes share and the
+   * stored widths the layout would spend. `fitAuxiliaryPanes` then uses the same
+   * `readerBudget` + `fitPaneWidths` arithmetic the render below uses, so the
+   * `reader--single-aux` class cannot disagree with the columns it hides.
+   */
+  const auxiliaryFitInput = useMemo<AuxiliaryPaneFit>(
+    () => ({
+      availableWidth: bodyWidth,
+      widths: paneState,
+      mode: shellMode,
+      railCollapsed: paneState.railCollapsed,
+    }),
+    [bodyWidth, paneState, shellMode],
+  );
   /** `?` sheet; non-modal, so the panes behind it keep working. */
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
@@ -1397,23 +1425,46 @@ function ReaderArticle() {
     return () => observer.disconnect();
   }, []);
 
+  // The brief's split measures the pane below its fixed head. The head's own
+  // height changes with the view (the stub's TL;DR wraps), so it is observed
+  // too; a hidden pane reports 0 and the model keeps the stored height until
+  // the observer sees a real one.
+  useLayoutEffect(() => {
+    const element = briefPaneRef.current;
+    if (element === null) return undefined;
+
+    const measure = (): void => {
+      const head = element.querySelector<HTMLElement>(':scope > .brief__head');
+      setBriefInnerHeight(element.clientHeight - (head?.offsetHeight ?? 0));
+    };
+    measure();
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    const head = element.querySelector<HTMLElement>(':scope > .brief__head');
+    if (head !== null) observer.observe(head);
+    return () => observer.disconnect();
+  }, [documentView]);
+
   // The flyout only exists in glyph mode; leaving it behind would reopen on a
   // later narrow window.
   useEffect(() => {
     if (shellMode === 'full') setAnnotationsOpen(false);
   }, [shellMode]);
 
-  // A narrow window fits one auxiliary pane: a resize closes the older one,
-  // while opening a pane goes through the toggles below.
+  // A window or body that cannot fit both auxiliary panes keeps one: a resize
+  // closes the older one, while opening a pane goes through the toggles below.
+  // The fit reads the measured body and the stored widths, so the decision
+  // matches the columns `fitPaneWidths` lays out.
   useEffect(() => {
     const fitted = fitAuxiliaryPanes(
       { brief: briefOpen, notes: notesOpen },
-      viewportWidth,
+      auxiliaryFitInput,
       lastAuxPaneOpened.current,
     );
     if (fitted.brief !== briefOpen) setBriefOpen(fitted.brief);
     if (fitted.notes !== notesOpen) setNotesOpen(fitted.notes);
-  }, [briefOpen, notesOpen, viewportWidth]);
+  }, [auxiliaryFitInput, briefOpen, notesOpen]);
 
   /**
    * The toolbar's Sections toggle. The button stays mounted while the rail is
@@ -1441,24 +1492,24 @@ function ReaderArticle() {
     if (open) lastAuxPaneOpened.current = 'brief';
     const fitted = fitAuxiliaryPanes(
       { brief: open, notes: notesOpen },
-      viewportWidth,
+      auxiliaryFitInput,
       open ? 'brief' : null,
     );
     setBriefOpen(fitted.brief);
     setNotesOpen(fitted.notes);
-  }, [briefOpen, notesOpen, viewportWidth]);
+  }, [auxiliaryFitInput, briefOpen, notesOpen]);
 
   const handleToggleNotes = useCallback(() => {
     const open = !notesOpen;
     if (open) lastAuxPaneOpened.current = 'notes';
     const fitted = fitAuxiliaryPanes(
       { brief: briefOpen, notes: open },
-      viewportWidth,
+      auxiliaryFitInput,
       open ? 'notes' : null,
     );
     setBriefOpen(fitted.brief);
     setNotesOpen(fitted.notes);
-  }, [briefOpen, notesOpen, viewportWidth]);
+  }, [auxiliaryFitInput, briefOpen, notesOpen]);
 
   /**
    * Reveal the brief pane and put focus on its heading. The document's failure
@@ -1467,7 +1518,7 @@ function ReaderArticle() {
    */
   const handleBackToBrief = useCallback(() => {
     lastAuxPaneOpened.current = 'brief';
-    const fitted = fitAuxiliaryPanes({ brief: true, notes: notesOpen }, viewportWidth, 'brief');
+    const fitted = fitAuxiliaryPanes({ brief: true, notes: notesOpen }, auxiliaryFitInput, 'brief');
     setBriefOpen(fitted.brief);
     setNotesOpen(fitted.notes);
 
@@ -1481,7 +1532,7 @@ function ReaderArticle() {
       });
       pane.querySelector<HTMLElement>('[data-brief-focus]')?.focus({ preventScroll: true });
     });
-  }, [notesOpen, viewportWidth]);
+  }, [auxiliaryFitInput, notesOpen]);
 
   /** A `n` that had to open the margin first focuses the composer once mounted. */
   const pendingComposerFocus = useRef(false);
@@ -1513,10 +1564,10 @@ function ReaderArticle() {
     // Fit both panes in one update, as the toggle does: a second render that
     // closes the brief afterwards would remount the margin and drop the focus
     // the effect below just placed.
-    const fitted = fitAuxiliaryPanes({ brief: briefOpen, notes: true }, viewportWidth, 'notes');
+    const fitted = fitAuxiliaryPanes({ brief: briefOpen, notes: true }, auxiliaryFitInput, 'notes');
     setBriefOpen(fitted.brief);
     setNotesOpen(fitted.notes);
-  }, [briefOpen, focusNoteComposer, notesOpen, viewportWidth]);
+  }, [auxiliaryFitInput, briefOpen, focusNoteComposer, notesOpen]);
 
   useEffect(() => {
     if (!notesOpen || !pendingComposerFocus.current) return;
@@ -2619,6 +2670,19 @@ function ReaderArticle() {
     writeRailSplit(value);
   }, []);
 
+  /**
+   * The brief's grounding split. Same contract as the rail split: dragging and
+   * the keyboard update the transient height, only the commit writes storage.
+   */
+  const handleBriefSplitChange = useCallback((value: number) => {
+    setBriefSplitHeight(value);
+  }, []);
+
+  const handleBriefSplitCommit = useCallback((value: number) => {
+    setBriefSplitHeight(value);
+    writeBriefSplit(value);
+  }, []);
+
   /* -------------------------------------------------------------- keyboard */
 
   useEffect(() => {
@@ -2810,6 +2874,22 @@ function ReaderArticle() {
   /* --------------------------------------------------------------- render */
 
   /*
+   * The rail split. The stored height is the user's choice; the clamped height
+   * is what this rail can afford, recomputed on every render so a shrinking
+   * window never pushes the section list under its floor.
+   */
+  const annotationsRange = annotationsHeightRange(railInnerHeight);
+  const annotationsHeight = clampAnnotationsHeight(railSplitHeight, railInnerHeight);
+
+  /*
+   * The brief's split. The grounding block sits under the fixed head and above
+   * the claims region's remainder; the height it is given here is the clamped
+   * one, so a shrinking window never pushes either region under its minimum.
+   */
+  const groundingRange = groundingHeightRange(briefInnerHeight);
+  const groundingHeight = clampGroundingHeight(briefSplitHeight, briefInnerHeight);
+
+  /*
    * The effective widths the body can afford. `--reader-doc-min` is the floor
    * the document keeps (the fitted document width follows from the pane
    * widths); the stored widths in `paneState` are what the handles edit and
@@ -2820,15 +2900,20 @@ function ReaderArticle() {
     '--reader-brief-width': `${auxInline ? fittedPanes.brief : budget.overlay.brief}px`,
     '--reader-notes-width': `${auxInline ? fittedPanes.notes : budget.overlay.notes}px`,
     '--reader-doc-min': `${documentMinWidth(shellMode)}px`,
+    '--brief-grounding-height': `${groundingHeight}px`,
   } as CSSProperties;
 
-  /*
-   * The rail split. The stored height is the user's choice; the clamped height
-   * is what this rail can afford, recomputed on every render so a shrinking
-   * window never pushes the section list under its floor.
+  /**
+   * Whether both auxiliary panes could share the body now. It reads the same
+   * fit that lays them out, not a fixed window width; the class it drives only
+   * hides a second column while both are open, so a lone pane is untouched.
    */
-  const annotationsRange = annotationsHeightRange(railInnerHeight);
-  const annotationsHeight = clampAnnotationsHeight(railSplitHeight, railInnerHeight);
+  const bothAuxiliaryPanesFit = fitAuxiliaryPanes(
+    { brief: true, notes: true },
+    auxiliaryFitInput,
+    lastAuxPaneOpened.current,
+  );
+  const singleAux = !(bothAuxiliaryPanesFit.brief && bothAuxiliaryPanesFit.notes);
 
   const annotationInspector = (
     <AnnotationInspector
@@ -2865,7 +2950,7 @@ function ReaderArticle() {
         'reader',
         briefOpen ? 'reader--brief-open' : 'reader--brief-closed',
         notesOpen ? 'reader--notes-open' : '',
-        viewportWidth < AUXILIARY_PANE_BREAKPOINT ? 'reader--single-aux' : '',
+        singleAux ? 'reader--single-aux' : '',
         paneState.railCollapsed ? 'reader--rail-collapsed' : '',
       ]
         .filter((name) => name.length > 0)
@@ -3041,85 +3126,6 @@ function ReaderArticle() {
                   </div>
                 ))}
 
-                <div className="brief__grounding">
-                  <div className="brief__head-row">
-                    <h2 className="pane-title">Grounding</h2>
-                    <span className="brief__count">
-                      {grounded}/{entries.length}
-                    </span>
-                  </div>
-                  <p className="grounding__hint">
-                    Select a claim to highlight the sentence it was extracted from.
-                  </p>
-
-                  {activeEntry === null ? (
-                    <div className="empty">
-                      <QuoteIcon size={20} />
-                      No claim selected.
-                    </div>
-                  ) : (
-                    <>
-                      <div className="grounding__label">
-                        Claim [{activeEntry.number}], {activeEntry.claim.kind}
-                      </div>
-                      {activeResolved === null ? (
-                        <p className="grounding__hint">
-                          This claim’s quote could not be located in the document text.
-                        </p>
-                      ) : (
-                        <>
-                          <blockquote className="grounding__quote">
-                            {activeQuote?.text ?? activeEntry.claim.text}
-                          </blockquote>
-                          <div className="grounding__meta">
-                            <span className={`meta-pill meta-pill--${activeResolved.method}`}>
-                              {activeResolved.method}
-                            </span>
-                            <span className="meta-pill">
-                              {Math.round(activeResolved.confidence * 100)}% confident
-                            </span>
-                            <span className="meta-pill">p. {activeResolved.page}</span>
-                          </div>
-                          <p className="grounding__hint" style={{ marginTop: 10 }}>
-                            {activeLocation === null
-                              ? 'Resolved in normalized text.'
-                              : `Highlighted in paragraph ${activeLocation.paragraph} of the stub page.`}{' '}
-                            <span
-                              className="mono"
-                              style={{ fontSize: 10, color: 'var(--muted-2)' }}
-                            >
-                              chars {activeResolved.charStart} to {activeResolved.charEnd}
-                            </span>
-                          </p>
-                          <p className="grounding__hint" style={{ marginTop: 8, fontSize: 11 }}>
-                            The highlight is produced by resolving the quote against the document,
-                            not by a hard-coded mapping.
-                          </p>
-                        </>
-                      )}
-                    </>
-                  )}
-
-                  <div className="grounding__section">
-                    <div className="grounding__label">Annotations ({annotations.length})</div>
-                    {annotations.map((annotation) => (
-                      <div className="annotation" key={annotation.id}>
-                        <p className="annotation__quote">
-                          “{truncateWords(annotation.anchor?.quote ?? '', 18)}”
-                        </p>
-                        <p className="annotation__comment">{annotation.bodyMd ?? ''}</p>
-                        <p className="annotation__meta">
-                          <span className="meta-line">
-                            <span>p. {annotation.page}</span>
-                            <span>{annotation.anchor?.method ?? 'orphan'}</span>
-                            <span>{Math.round((annotation.anchor?.confidence ?? 0) * 100)}%</span>
-                          </span>
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
                 <div className="brief-empty">
                   <h2 className="reader-empty-brief__title">No brief for this demo</h2>
                   <p className="grounding__hint">
@@ -3135,6 +3141,98 @@ function ReaderArticle() {
                     Generate brief
                   </button>
                   <p className="field__hint">{STUB_GENERATE_REASON}</p>
+                </div>
+              </div>
+
+              {/*
+                The stub brief shows the selected claim's quote under the claims
+                list. It has its own scroll and a drag handle, so the claims stay
+                reachable when the grounding block takes a tall share.
+              */}
+              <ResizeHandle
+                orientation="horizontal"
+                className="resize-handle--brief-split"
+                value={groundingHeight}
+                min={groundingRange.min}
+                max={groundingRange.max}
+                label="Resize grounding"
+                onChange={handleBriefSplitChange}
+                onCommit={handleBriefSplitCommit}
+              />
+
+              <div className="brief__grounding">
+                <div className="brief__head-row">
+                  <h2 className="pane-title">Grounding</h2>
+                  <span className="brief__count">
+                    {grounded}/{entries.length}
+                  </span>
+                </div>
+                <p className="grounding__hint">
+                  Select a claim to highlight the sentence it was extracted from.
+                </p>
+
+                {activeEntry === null ? (
+                  <div className="empty">
+                    <QuoteIcon size={20} />
+                    No claim selected.
+                  </div>
+                ) : (
+                  <>
+                    <div className="grounding__label">
+                      Claim [{activeEntry.number}], {activeEntry.claim.kind}
+                    </div>
+                    {activeResolved === null ? (
+                      <p className="grounding__hint">
+                        This claim’s quote could not be located in the document text.
+                      </p>
+                    ) : (
+                      <>
+                        <blockquote className="grounding__quote">
+                          {activeQuote?.text ?? activeEntry.claim.text}
+                        </blockquote>
+                        <div className="grounding__meta">
+                          <span className={`meta-pill meta-pill--${activeResolved.method}`}>
+                            {activeResolved.method}
+                          </span>
+                          <span className="meta-pill">
+                            {Math.round(activeResolved.confidence * 100)}% confident
+                          </span>
+                          <span className="meta-pill">p. {activeResolved.page}</span>
+                        </div>
+                        <p className="grounding__hint" style={{ marginTop: 10 }}>
+                          {activeLocation === null
+                            ? 'Resolved in normalized text.'
+                            : `Highlighted in paragraph ${activeLocation.paragraph} of the stub page.`}{' '}
+                          <span className="mono" style={{ fontSize: 10, color: 'var(--muted-2)' }}>
+                            chars {activeResolved.charStart} to {activeResolved.charEnd}
+                          </span>
+                        </p>
+                        <p className="grounding__hint" style={{ marginTop: 8, fontSize: 11 }}>
+                          The highlight is produced by resolving the quote against the document, not
+                          by a hard-coded mapping.
+                        </p>
+                      </>
+                    )}
+                  </>
+                )}
+
+                <div className="grounding__section">
+                  <div className="grounding__label">Annotations ({annotations.length})</div>
+                  {annotations.map((annotation) => (
+                    <div className="annotation" key={annotation.id}>
+                      <p className="annotation__quote">
+                        “{truncateWords(annotation.anchor?.quote ?? '', 18)}”
+                      </p>
+                      <p className="annotation__comment">{annotation.bodyMd ?? ''}</p>
+                      <p className="annotation__meta">
+                        <span className="meta-line">
+                          <span>p. {annotation.page}</span>
+                          <span>{annotation.anchor?.method ?? 'orphan'}</span>
+                          <span>{Math.round((annotation.anchor?.confidence ?? 0) * 100)}%</span>
+                        </span>
+                      </p>
+                    </div>
+                  ))}
                 </div>
               </div>
             </>

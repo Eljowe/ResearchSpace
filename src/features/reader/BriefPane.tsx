@@ -439,11 +439,11 @@ export function BriefPane({
         ) : null}
 
         {/*
-          Provenance and the whole-brief re-run. The record's model decides
-          staleness, so a mock brief under an OpenAI setting is labelled as the
-          mock and offered a run with the configured provider. The click still
-          goes through `requestGenerate`, which keeps the acknowledgement gate
-          and the click-time resolution.
+          Provenance and the whole-brief re-run, on one compact row. The
+          record's model decides staleness, so a mock brief under an OpenAI
+          setting is labelled as the mock and offered a run with the configured
+          provider. The click still goes through `requestGenerate`, which keeps
+          the acknowledgement gate and the click-time resolution.
         */}
         {ready !== null ? (
           <div
@@ -452,32 +452,29 @@ export function BriefPane({
             aria-label="Brief provenance"
           >
             {provenance.stale ? (
-              <p className="brief-stale__copy">
-                This brief was generated with {provenanceLine}. Run it with {provider.label},{' '}
-                {providerModel} to replace it.
-              </p>
+              <span className="brief-stale__copy">Generated with {provenanceLine}</span>
             ) : null}
-            <div className="brief-stale__actions">
-              {provenance.stale ? (
-                <button
-                  type="button"
-                  className="btn btn--primary btn--sm"
-                  disabled={busy || providerResolving}
-                  onClick={requestGenerate}
-                >
-                  {busy ? `Running with ${provider.label}…` : `Run with ${provider.label}`}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  disabled={busy || providerResolving}
-                  onClick={requestGenerate}
-                >
-                  {busy ? 'Regenerating brief…' : 'Regenerate brief'}
-                </button>
-              )}
-            </div>
+            {provenance.stale ? (
+              <button
+                type="button"
+                className="btn btn--sm btn--ghost"
+                disabled={busy || providerResolving}
+                onClick={requestGenerate}
+              >
+                {busy
+                  ? `Running with ${provider.label}…`
+                  : `Run with ${provider.label}, ${providerModel}`}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--sm"
+                disabled={busy || providerResolving}
+                onClick={requestGenerate}
+              >
+                {busy ? 'Regenerating brief…' : 'Regenerate brief'}
+              </button>
+            )}
           </div>
         ) : null}
 
