@@ -178,6 +178,8 @@ export function activeProvider(settings: ProviderSelection): LlmProvider {
       baseUrl: settings.baseUrl ?? '',
       model: model.length > 0 ? model : metadata.defaultModel,
       apiKey: settings.apiKey ?? '',
+      // Conservative provider-level floor, not a per-model fact.
+      contextTokens: 128_000,
     });
   }
 
@@ -189,6 +191,8 @@ export function activeProvider(settings: ProviderSelection): LlmProvider {
       baseUrl: 'https://api.openai.com/v1',
       model: model.length > 0 ? model : metadata.defaultModel,
       apiKey: settings.apiKey ?? '',
+      // Conservative provider-level floor, not a per-model fact.
+      contextTokens: 128_000,
     });
   }
 

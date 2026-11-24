@@ -151,7 +151,11 @@ describe('createOllamaProvider', () => {
     const { port } = scriptedPort(okOutcome());
     const provider = createOllamaProvider({ model: 'qwen3:4b', port });
 
-    expect(provider.promptBudget).toEqual({ sectionCharBudget: 2000, maxOutputTokens: 2500 });
+    expect(provider.promptBudget).toEqual({
+      sectionCharBudget: 2000,
+      maxOutputTokens: 2500,
+      contextTokens: 8_192,
+    });
     expect(provider.promptBudget).toBe(OLLAMA_PROMPT_BUDGET);
   });
 

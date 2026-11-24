@@ -52,6 +52,9 @@ export function createGoogleProvider(options: GoogleProviderOptions): LlmProvide
     baseUrl: GOOGLE_COMPAT_BASE_URL,
     model: options.model,
     apiKey: options.apiKey,
+    // Conservative provider-level floor, not a model fact: the smallest window
+    // any current Gemini model offers.
+    contextTokens: 1_000_000,
     ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
     ...(options.retryDelaysMs === undefined ? {} : { retryDelaysMs: options.retryDelaysMs }),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),

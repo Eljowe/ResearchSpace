@@ -18,12 +18,69 @@ export type LlmErrorCode =
   /** Not a provider failure: an inconsistent settings value. */
   | 'E_VALIDATION';
 
+/**
+ * Safe-to-show context for a failure: a provider label and numbers the provider
+ * stated (limits, token counts). Never prompt text, never a raw response body.
+ */
+export interface LlmErrorDetails {
+  /** Provider label, e.g. `Anthropic`. */
+  provider?: string;
+  /** A context or output limit the provider reported, in tokens. */
+  limitTokens?: number;
+  /** The prompt size the provider reported, in tokens. */
+  promptTokens?: number;
+  /** How many sections the prompt carried; a budget refusal uses this. */
+  sections?: number;
+  /** Prompt or section size in characters; a budget refusal uses this. */
+  characters?: number;
+}
+
 export class LlmProviderError extends Error {
   readonly code: LlmErrorCode;
+  /** Optional, already-safe extras; see `LlmErrorDetails`. */
+  readonly details: LlmErrorDetails | undefined;
 
-  constructor(code: LlmErrorCode, message: string) {
+  constructor(code: LlmErrorCode, message: string, details?: LlmErrorDetails) {
     super(message);
     this.name = 'LlmProviderError';
     this.code = code;
+    this.details = details;
   }
+}
+
+/** The numbers a prompt-budget refusal may state; never prompt text. */
+export interface ContextBudgetDetails {
+  /** Provider label, when one is known. */
+  provider?: string;
+  /** How many sections the prompt carried. */
+  sections: number;
+  /** Characters of prompt or section text, depending on the check. */
+  characters: number;
+  /** Estimated tokens the same text occupies. */
+  tokens: number;
+  /** The provider context window the check used, in tokens. */
+  contextTokens?: number;
+}
+
+/**
+ * A prompt that this app's own budget says cannot fit. Wording is
+ * provider-agnostic because the caller may catch it before any request; the
+ * transport-worded version in `http.ts` covers rejections an endpoint reports.
+ */
+export function contextBudgetError(details: ContextBudgetDetails): LlmProviderError {
+  const sized =
+    details.contextTokens === undefined
+      ? ` (${details.sections} sections, about ${details.tokens} input tokens)`
+      : ` (${details.tokens} input tokens for a ${details.contextTokens}-token context)`;
+  return new LlmProviderError(
+    'E_LLM_CONTEXT',
+    `This paper does not fit the model's context window${sized}. Choose a model with a larger context, or generate the brief per section once that option is available.`,
+    {
+      sections: details.sections,
+      characters: details.characters,
+      promptTokens: details.tokens,
+      ...(details.provider === undefined ? {} : { provider: details.provider }),
+      ...(details.contextTokens === undefined ? {} : { limitTokens: details.contextTokens }),
+    },
+  );
 }

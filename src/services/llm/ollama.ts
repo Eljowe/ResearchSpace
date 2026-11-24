@@ -38,6 +38,9 @@ export const OLLAMA_LABEL = 'Local (Ollama)';
 /** Ollama's default context window; the budget below fits an 8k model. */
 export const OLLAMA_DEFAULT_NUM_CTX = 8192;
 
+/** Output tokens one local call may ask for; the budget below reports it. */
+const OLLAMA_MAX_OUTPUT_TOKENS = 2_500;
+
 /**
  * What one local brief may use. An 8192-token window holds roughly 32,000
  * characters of input at 4 chars/token; eight sections at 2000 characters is
@@ -47,7 +50,9 @@ export const OLLAMA_DEFAULT_NUM_CTX = 8192;
  */
 export const OLLAMA_PROMPT_BUDGET: PromptBudget = {
   sectionCharBudget: 2000,
-  maxOutputTokens: 2500,
+  maxOutputTokens: OLLAMA_MAX_OUTPUT_TOKENS,
+  // The real default `numCtx` this provider pins, not a provider-wide floor.
+  contextTokens: 8_192,
 };
 
 /** Kept small: the summary path is not used by the brief pipeline. */
@@ -175,7 +180,7 @@ export function createOllamaProvider(options: OllamaProviderOptions): LlmProvide
       model: options.model,
       system: SUMMARY_SYSTEM,
       user: `Title: ${request.title}\n\n${request.text.slice(0, SUMMARY_CHAR_BUDGET)}`,
-      maxOutputTokens: OLLAMA_PROMPT_BUDGET.maxOutputTokens,
+      maxOutputTokens: OLLAMA_MAX_OUTPUT_TOKENS,
       // Required by CompletionRequest and unused here: this adapter always
       // sends temperature 0 for cache-stable briefs.
       temperature: 0,
@@ -206,7 +211,7 @@ export function createOllamaProvider(options: OllamaProviderOptions): LlmProvide
       model: options.model,
       system,
       user,
-      maxOutputTokens: OLLAMA_PROMPT_BUDGET.maxOutputTokens,
+      maxOutputTokens: OLLAMA_MAX_OUTPUT_TOKENS,
       // Required by CompletionRequest and unused here: sampling is fixed at 0.
       temperature: 0,
     });

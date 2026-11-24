@@ -198,6 +198,67 @@ describe('createOpenAiCompatibleProvider.complete', () => {
     expect(error.message).not.toContain('chatcmpl-empty');
   });
 
+  it('maps a context-length 400 to E_LLM_CONTEXT with safe details and no retry', async () => {
+    const script = scriptedFetch([
+      () =>
+        jsonResponse(
+          {
+            error: {
+              message:
+                "This model's maximum context length is 128000 tokens. However, your messages resulted in 131072 tokens.",
+              type: 'invalid_request_error',
+              code: 'context_length_exceeded',
+            },
+          },
+          400,
+        ),
+    ]);
+    const provider = providerWith(script.fetchImpl);
+
+    const error = expectProviderError(
+      await rejectionOf(provider.complete(request)),
+      'E_LLM_CONTEXT',
+    );
+
+    expect(script.calls).toHaveLength(1);
+    expect(error.details).toEqual({ provider: 'OpenCode Go' });
+    expect(error.message).not.toContain('Section text.');
+    expect(JSON.stringify(error)).not.toContain(API_KEY);
+  });
+
+  it.each([
+    {
+      name: 'a 500 whose message mentions the context length',
+      status: 500,
+      body: {
+        error: { message: 'maximum context length exceeded', code: 'context_length_exceeded' },
+      },
+      expectedCalls: 3,
+    },
+    {
+      name: 'a 400 with an unrelated message',
+      status: 400,
+      body: { error: { message: 'bad request' } },
+      expectedCalls: 1,
+    },
+  ])('keeps $name as E_LLM_UPSTREAM', async ({ status, body, expectedCalls }) => {
+    const steps = Array.from(
+      { length: expectedCalls },
+      () => (): Response => jsonResponse(body, status),
+    );
+    const script = scriptedFetch(steps);
+    const provider = providerWith(script.fetchImpl);
+
+    const error = expectProviderError(
+      await rejectionOf(provider.complete(request)),
+      'E_LLM_UPSTREAM',
+    );
+
+    // The 500 is retried to the attempt limit; the 400 is not.
+    expect(script.calls).toHaveLength(expectedCalls);
+    expect(error.message).not.toContain('context length');
+  });
+
   it('rejects an http base URL with E_VALIDATION before any fetch', async () => {
     const script = scriptedFetch([]);
     const provider = providerWith(script.fetchImpl, { baseUrl: 'http://gateway.example/v1' });

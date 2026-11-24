@@ -48,7 +48,7 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   E_LLM_TRUNCATED:
     'The provider answer was cut off at the output limit. Retry, or switch to a model with a larger output budget.',
   E_LLM_CONTEXT:
-    'The chosen sections are too long for this model. Switch model or generate fewer sections.',
+    'This paper is larger than the chosen model can take in one prompt. Choose a model with a larger context, or generate the brief per section once that option is available.',
   E_LLM_UPSTREAM:
     'The provider could not be reached or returned an error. Check the connection and try again.',
   E_LLM_PROVIDER: 'No usable model provider is configured. Choose one in Settings.',

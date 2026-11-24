@@ -284,7 +284,11 @@ describe('provider registry resolution', () => {
 
     expect(provider.id).toBe('ollama');
     expect(provider.label).toBe('Local (Ollama)');
-    expect(provider.promptBudget).toEqual({ sectionCharBudget: 2000, maxOutputTokens: 2500 });
+    expect(provider.promptBudget).toEqual({
+      sectionCharBudget: 2000,
+      maxOutputTokens: 2500,
+      contextTokens: 8_192,
+    });
 
     // Browser mode: the `local_llm_complete` fixture reports `unsupported`, so
     // the failure names the desktop app rather than a key.

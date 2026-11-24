@@ -37,8 +37,18 @@ import type {
 export const ANTHROPIC_MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
 /** Pinned API version, as Anthropic requires a literal date in this header. */
 export const ANTHROPIC_VERSION = '2023-06-01';
-/** Same fixed cap as the OpenAI-compatible adapter; the brief JSON fits in it. */
+/**
+ * Fallback output budget when a request omits `maxOutputTokens`: the fixed cap
+ * this adapter sent before it honoured the request, used by `chat` and the
+ * summary path.
+ */
 export const ANTHROPIC_MAX_TOKENS = 4096;
+/**
+ * Largest `max_tokens` this adapter will send to Anthropic. The ceiling exists
+ * so a runaway budget cannot turn into a runaway bill; current Claude models
+ * allow 16,000 output tokens, and a per-model table is the future fix.
+ */
+export const ANTHROPIC_MAX_OUTPUT_TOKENS = 16_000;
 export const ANTHROPIC_TIMEOUT_MS = LLM_TIMEOUT_MS;
 export const ANTHROPIC_RETRY_DELAYS_MS: readonly number[] = LLM_RETRY_DELAYS_MS;
 
@@ -71,6 +81,7 @@ export interface AnthropicMessage {
 /** The JSON body posted to `/v1/messages`. */
 export interface AnthropicRequestBody {
   model: string;
+  /** The request's own budget via `anthropicMaxTokens`; always sent. */
   max_tokens: number;
   messages: AnthropicMessage[];
   /** Omitted only when the caller passes no system text at all. */
@@ -90,6 +101,16 @@ export interface AnthropicOptions {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+/**
+ * The `max_tokens` one request may send: its own budget, clamped to
+ * `ANTHROPIC_MAX_OUTPUT_TOKENS`, or `ANTHROPIC_MAX_TOKENS` when it names none.
+ * The lower bound of 1 keeps a zero or negative value from being sent at all.
+ */
+export function anthropicMaxTokens(requested: number | undefined): number {
+  if (requested === undefined || !Number.isFinite(requested)) return ANTHROPIC_MAX_TOKENS;
+  return Math.min(ANTHROPIC_MAX_OUTPUT_TOKENS, Math.max(1, Math.round(requested)));
 }
 
 /**
@@ -155,13 +176,14 @@ export function createAnthropicProvider(options: AnthropicOptions): LlmProvider 
     messages: AnthropicMessage[],
     system: string,
     model: string,
+    maxOutputTokens: number | undefined,
     signal: AbortSignal | undefined,
   ): Promise<{ body: unknown }> {
     if (options.apiKey.trim().length === 0) throw missingApiKeyError('Anthropic');
 
     const requestBody: AnthropicRequestBody = {
       model: model.trim().length > 0 ? model : options.model,
-      max_tokens: ANTHROPIC_MAX_TOKENS,
+      max_tokens: anthropicMaxTokens(maxOutputTokens),
       messages,
       system: systemFor(system),
     };
@@ -207,6 +229,7 @@ export function createAnthropicProvider(options: AnthropicOptions): LlmProvider 
       [{ role: 'user', content: request.user }],
       request.system,
       request.model,
+      request.maxOutputTokens,
       request.signal,
     );
 
@@ -249,9 +272,18 @@ export function createAnthropicProvider(options: AnthropicOptions): LlmProvider 
       throw new LlmProviderError('E_VALIDATION', 'The chat request has no messages.');
     }
 
-    const { body } = await post(turns, system, options.model, undefined);
+    const { body } = await post(turns, system, options.model, undefined, undefined);
     return readContent(body);
   }
 
-  return { id: 'anthropic', label: 'Anthropic', complete, summarise, chat };
+  return {
+    id: 'anthropic',
+    label: 'Anthropic',
+    complete,
+    summarise,
+    chat,
+    // Conservative provider-level floor, not a model fact: the smallest window
+    // any model this provider serves offers today.
+    promptBudget: { contextTokens: 200_000 },
+  };
 }

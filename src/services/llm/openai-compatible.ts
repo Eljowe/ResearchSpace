@@ -120,6 +120,11 @@ export interface OpenAiCompatibleOptions {
   /** Overrides the 1s/2s/4s backoff; tests pass zeros. */
   retryDelaysMs?: readonly number[];
   timeoutMs?: number;
+  /**
+   * Conservative provider-level floor for the context window, not a per-model
+   * value. Absent leaves the shared default budget and no preflight.
+   */
+  contextTokens?: number;
   /** Called once per successful response; used to record a replay fixture. */
   onExchange?: (exchange: OpenAiExchange) => void;
 }
@@ -335,5 +340,16 @@ export function createOpenAiCompatibleProvider(options: OpenAiCompatibleOptions)
     return result.text;
   }
 
-  return { id: options.id, label: options.label, complete, summarise, chat };
+  return {
+    id: options.id,
+    label: options.label,
+    complete,
+    summarise,
+    chat,
+    // A conservative provider-level floor, not a model fact: the smallest
+    // window any model this endpoint serves offers today.
+    ...(options.contextTokens === undefined
+      ? {}
+      : { promptBudget: { contextTokens: options.contextTokens } }),
+  };
 }

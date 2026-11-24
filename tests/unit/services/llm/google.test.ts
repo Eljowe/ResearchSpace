@@ -182,6 +182,34 @@ describe('createGoogleProvider.complete', () => {
     expect(error.message).not.toContain('UNAUTHENTICATED');
   });
 
+  it('maps a context-length 400 to E_LLM_CONTEXT with safe details and no retry', async () => {
+    const script = scriptedFetch([
+      () =>
+        jsonResponse(
+          {
+            error: {
+              code: 400,
+              message:
+                "This model's maximum context length is 1048576 tokens. However, your messages resulted in 1100000 tokens.",
+              status: 'INVALID_ARGUMENT',
+            },
+          },
+          400,
+        ),
+    ]);
+    const provider = providerWith(script.fetchImpl);
+
+    const error = expectProviderError(
+      await rejectionOf(provider.complete(request)),
+      'E_LLM_CONTEXT',
+    );
+
+    expect(script.calls).toHaveLength(1);
+    expect(error.details).toEqual({ provider: GOOGLE_LABEL });
+    expect(error.message).not.toContain('Section text.');
+    expect(JSON.stringify(error)).not.toContain(API_KEY);
+  });
+
   it('rejects a missing API key with E_LLM_AUTH before any fetch', async () => {
     const script = scriptedFetch([]);
     const provider = providerWith(script.fetchImpl, { apiKey: '   ' });

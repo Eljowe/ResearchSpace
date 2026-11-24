@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import recorded from '../../../fixtures/llm/anthropic/claude-3-recorded.json';
 import {
+  ANTHROPIC_MAX_OUTPUT_TOKENS,
   ANTHROPIC_MAX_TOKENS,
   ANTHROPIC_MESSAGES_URL,
   ANTHROPIC_VERSION,
+  anthropicMaxTokens,
   createAnthropicProvider,
   type AnthropicOptions,
   type AnthropicRequestBody,
@@ -22,6 +24,19 @@ const request: CompletionRequest = {
   maxOutputTokens: 100,
   temperature: 0,
 };
+
+/**
+ * `CompletionRequest.maxOutputTokens` is required, but a hand-written caller may
+ * still omit it; the assertion is checked by the adapter's runtime guard.
+ */
+function requestWithoutBudget(): CompletionRequest {
+  return {
+    model: request.model,
+    system: request.system,
+    user: request.user,
+    temperature: request.temperature,
+  } as CompletionRequest;
+}
 
 const message = {
   id: 'msg_test_0001',
@@ -130,7 +145,7 @@ describe('createAnthropicProvider.complete', () => {
     const body = bodyOf(call);
     expect(Object.keys(body).sort()).toEqual(['max_tokens', 'messages', 'model', 'system']);
     expect(body.model).toBe('claude-sonnet-4-6');
-    expect(body.max_tokens).toBe(ANTHROPIC_MAX_TOKENS);
+    expect(body.max_tokens).toBe(request.maxOutputTokens);
     expect(body.messages).toEqual([{ role: 'user', content: 'Section text.' }]);
     expect(body.system).toBe('Summarise the section.');
 
@@ -180,6 +195,57 @@ describe('createAnthropicProvider.complete', () => {
   });
 
   it.each([
+    { name: 'the requested 12,000-token brief budget', maxOutputTokens: 12_000, expected: 12_000 },
+    {
+      name: 'a budget above the per-provider ceiling',
+      maxOutputTokens: 64_000,
+      expected: ANTHROPIC_MAX_OUTPUT_TOKENS,
+    },
+    { name: 'no budget at all', maxOutputTokens: undefined, expected: ANTHROPIC_MAX_TOKENS },
+  ])('sends max_tokens = $expected for $name', async ({ maxOutputTokens, expected }) => {
+    const script = scriptedFetch([() => jsonResponse(message)]);
+    const provider = providerWith(script.fetchImpl);
+
+    await provider.complete(
+      maxOutputTokens === undefined ? requestWithoutBudget() : { ...request, maxOutputTokens },
+    );
+
+    expect(bodyOf(firstCall(script)).max_tokens).toBe(expected);
+  });
+
+  it('maps a context-length 400 to E_LLM_CONTEXT with safe details and no retry', async () => {
+    const script = scriptedFetch([
+      () =>
+        jsonResponse(
+          {
+            type: 'error',
+            error: {
+              type: 'invalid_request_error',
+              message: 'prompt is too long: 214285 tokens > 200000 maximum',
+            },
+          },
+          400,
+        ),
+    ]);
+    const provider = providerWith(script.fetchImpl);
+
+    const error = expectProviderError(
+      await rejectionOf(provider.complete(request)),
+      'E_LLM_CONTEXT',
+    );
+
+    expect(script.calls).toHaveLength(1);
+    expect(error.details).toEqual({
+      provider: 'Anthropic',
+      limitTokens: 200_000,
+      promptTokens: 214_285,
+    });
+    expect(error.message).toContain('200000');
+    expect(error.message).not.toContain('Section text.');
+    expect(JSON.stringify(error)).not.toContain(API_KEY);
+  });
+
+  it.each([
     {
       name: 'a non-JSON body',
       step: (): Response => new Response('<html>anthropic exploded</html>'),
@@ -211,6 +277,31 @@ describe('createAnthropicProvider.complete', () => {
 
     expect(error.message).toContain('No API key');
     expect(script.calls).toHaveLength(0);
+  });
+});
+
+describe('anthropicMaxTokens', () => {
+  it.each([
+    { name: 'a 12,000-token brief budget', requested: 12_000, expected: 12_000 },
+    {
+      name: 'a budget above the ceiling',
+      requested: 64_000,
+      expected: ANTHROPIC_MAX_OUTPUT_TOKENS,
+    },
+    { name: 'a zero budget', requested: 0, expected: 1 },
+    { name: 'an absent budget', requested: undefined, expected: ANTHROPIC_MAX_TOKENS },
+    { name: 'a NaN budget', requested: Number.NaN, expected: ANTHROPIC_MAX_TOKENS },
+    {
+      name: 'an infinite budget',
+      requested: Number.POSITIVE_INFINITY,
+      expected: ANTHROPIC_MAX_TOKENS,
+    },
+  ])('maps $name to $expected tokens', ({ requested, expected }) => {
+    expect(anthropicMaxTokens(requested)).toBe(expected);
+  });
+
+  it('keeps the ceiling above the brief pipeline default', () => {
+    expect(ANTHROPIC_MAX_OUTPUT_TOKENS).toBeGreaterThan(12_000);
   });
 });
 

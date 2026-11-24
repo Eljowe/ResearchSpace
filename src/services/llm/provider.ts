@@ -70,13 +70,21 @@ export interface CompletionResult {
 }
 
 /**
- * What a provider can take in one brief call. The prompt builder shrinks each
- * section to `sectionCharBudget` characters, and the brief pipeline asks for
- * `maxOutputTokens` when the caller sets no budget of its own.
+ * What a provider can take in one brief call. A provider may set any subset:
+ * `sectionCharBudget` is a uniform cap (a small local model), `maxOutputTokens`
+ * overrides the pipeline's default, and `contextTokens` lets the pipeline share
+ * a total section budget instead.
  */
 export interface PromptBudget {
-  sectionCharBudget: number;
-  maxOutputTokens: number;
+  sectionCharBudget?: number;
+  maxOutputTokens?: number;
+  /**
+   * Conservative provider-level floor for the context window: the smallest
+   * window any model this provider serves offers today, not a per-model value.
+   * Per-model metadata is future work (`docs/DECISIONS.md`). Absent means the
+   * shared default total budget and no preflight.
+   */
+  contextTokens?: number;
 }
 
 /**
