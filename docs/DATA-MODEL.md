@@ -9,7 +9,7 @@ board_nodes n--1 sources/notes; board_nodes n--1 board_nodes (parent); board_edg
 source_fts 1--1 sources; note_fts 1--1 notes
 ```
 
-Anchors use a polymorphic owner (`owner_kind`, `owner_id`) because the same resolved quote can belong to a brief claim, a note reference, or an annotation. `owner_id` is deliberately not a foreign key; referential cleanup happens in the same transaction that deletes the owner, and a weekly `maintenance.purge` job (planned, ARCHITECTURE section 9; no runner yet) removes strays.
+Anchors use a polymorphic owner (`owner_kind`, `owner_id`) because the same resolved quote can belong to a brief claim, a note reference, or an annotation. `owner_id` is deliberately not a foreign key; referential cleanup happens in the same transaction that deletes the owner, and purging deleted papers (Settings → Storage) is a user action, not a scheduled job: nothing runs on a schedule in v1.
 
 ## 2. DDL
 Schema as implemented in `src-tauri/migrations/0001_init.sql` through `0004_drop_collections.sql`. This document describes the result of all applied migrations and remains the source of truth for new DDL; applied files are never edited (section 4), so a change is the next numbered migration.
@@ -471,13 +471,13 @@ Search: `SELECT source_id, snippet(source_fts,3,'[',']','...',12) FROM source_ft
 | Action | Behaviour |
 |---|---|
 | Delete paper | `sources.deleted_at = now`; list, search and project membership counts exclude it; its notes, briefs and `sources/<id>/` files stay until purge |
-| Purge paper | `maintenance.purge` deletes rows (cascade) and `sources/<id>/` |
+| Purge paper | `maintenance_purge` (Settings → Storage) deletes the soft-deleted `sources` rows (cascade) and their `sources/<id>/` trees; permanent |
 | Delete note | Soft delete; board node stays but renders "deleted note" until removed |
 | Delete annotation | Soft delete; anchors kept for note references |
 | Failed brief | Row retained with `status='failed'`; `brief.json` may be absent |
 | Orphaned anchor | Retained with `method='orphan'`; never auto-deleted |
 
-Deletion is soft today: `source_delete` sets `deleted_at` and leaves rows, `sources/<id>/` files and dependent anchors in place. The `maintenance.purge` job is not implemented (planned, `docs/ARCHITECTURE.md` section 9), so the "Purge paper" row above is the target behaviour, not a command that exists.
+Deletion is soft: `source_delete` sets `deleted_at` and leaves rows, `sources/<id>/` files and dependent anchors in place. Purging is a user action in Settings → Storage (`maintenance_deleted_summary`, then `maintenance_purge`): it deletes the soft-deleted `sources` rows — every dependent row cascades — and their `sources/<id>/` trees, and nothing runs on a schedule in v1.
 
 The downloaded runtime (`<local data>/runtime/ollama/<version>/`) and model blobs (`<local data>/models`) live under the app local data directory, not in SQLite, so no row purge or migration touches them and uninstalling keeps them unless the user deletes that directory.
 

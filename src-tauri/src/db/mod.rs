@@ -10,6 +10,7 @@ pub mod backlinks;
 pub mod board;
 pub mod briefs;
 pub mod connection;
+pub mod maintenance;
 pub mod merge;
 pub mod migrate;
 pub mod note_refs;

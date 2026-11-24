@@ -465,6 +465,38 @@ export const sourceDeleteResultSchema = z.object({ sourceId: z.string().min(1) }
 
 export type SourceDeleteResult = z.infer<typeof sourceDeleteResultSchema>;
 
+/**
+ * Purge contracts; mirror `DeletedSummary`, `PurgeFailure` and `PurgeResult` in
+ * `src-tauri/src/commands/maintenance.rs`.
+ *
+ * `source_delete` is soft, so the row and its `sources/<id>/` tree stay until
+ * the user purges them from Settings -> Storage. A purge is a command, not a
+ * job, because v1 has no runner (ADR-014).
+ */
+export const maintenanceDeletedSummarySchema = z.object({
+  sources: z.number().int().min(0),
+  bytes: z.number().int().min(0),
+});
+
+export type DeletedSummary = z.infer<typeof maintenanceDeletedSummarySchema>;
+
+/** One id a purge could not finish, with the failure to show beside it. */
+export const purgeFailureSchema = z.object({
+  sourceId: z.string().min(1),
+  message: z.string().min(1),
+});
+
+export type PurgeFailure = z.infer<typeof purgeFailureSchema>;
+
+/** `maintenance_purge` response: what went, how much, and which ids failed. */
+export const maintenancePurgeResultSchema = z.object({
+  purged: z.number().int().min(0),
+  bytesFreed: z.number().int().min(0),
+  failed: z.array(purgeFailureSchema),
+});
+
+export type PurgeResult = z.infer<typeof maintenancePurgeResultSchema>;
+
 /** One source's status after a write. */
 export const sourceReadingStatusSchema = z.object({
   sourceId: z.string().min(1),
@@ -2025,6 +2057,8 @@ export const commandResultSchemas = {
   source_reading_status_set: sourceReadingStatusResultSchema,
   source_last_read_set: sourceLastReadSetResultSchema,
   source_delete: sourceDeleteResultSchema,
+  maintenance_deleted_summary: maintenanceDeletedSummarySchema,
+  maintenance_purge: maintenancePurgeResultSchema,
   source_pdf_read: sourcePdfReadResultSchema,
   extraction_cache_read: extractionCacheReadSchema,
   extraction_cache_write: extractionCacheWriteResultSchema,

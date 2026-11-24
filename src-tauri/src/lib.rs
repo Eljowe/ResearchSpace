@@ -91,6 +91,8 @@ pub fn run() {
             commands::local_runtime::local_service_start,
             commands::local_runtime::local_service_status,
             commands::local_runtime::local_service_stop,
+            commands::maintenance::maintenance_deleted_summary,
+            commands::maintenance::maintenance_purge,
             commands::merge::duplicate_status,
             commands::merge::link_source_file,
             commands::merge::merge_duplicate,

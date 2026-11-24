@@ -10,7 +10,7 @@
  * need the desktop app instead of showing a failed request (`BackupNeedsDesktopError`).
  */
 
-import { useCallback, useEffect, useId, useState, type FormEvent, type JSX } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type JSX } from 'react';
 import {
   BackupNeedsDesktopError,
   BACKUP_NEEDS_DESKTOP_MESSAGE,
@@ -21,8 +21,15 @@ import {
   restoreBackupFrom,
 } from '../../services/backup';
 import {
+  PURGE_NEEDS_DESKTOP_MESSAGE,
+  deletedSourcesSummary,
+  purgeDeletedSources,
+} from '../../services/maintenance';
+import {
   ABSOLUTE_PATH_PATTERN,
   type BackupInfo,
+  type DeletedSummary,
+  type PurgeResult,
   type RestoreResult,
 } from '../../services/contracts';
 import { messageFor } from '../../lib/errors';
@@ -43,6 +50,11 @@ type Activity = 'create' | 'list' | 'restore';
 
 type LastResult =
   { kind: 'created'; info: BackupInfo } | { kind: 'restored'; result: RestoreResult };
+
+type PurgeSummaryState =
+  | { status: 'loading' }
+  | { status: 'ready'; summary: DeletedSummary }
+  | { status: 'failed'; message: string };
 
 /** One restore target: an app-data entry, or a named entry inside a chosen folder. */
 interface RestoreRequest {
@@ -152,12 +164,28 @@ function formatWhen(iso: string): string {
   return date.toLocaleString();
 }
 
+/** `No deleted papers.` or `3 deleted papers use 12.4 MB.` */
+function purgeSummaryText(summary: DeletedSummary): string {
+  if (summary.sources === 0) return 'No deleted papers.';
+  const noun = summary.sources === 1 ? 'paper' : 'papers';
+  const verb = summary.sources === 1 ? 'uses' : 'use';
+  return `${summary.sources} deleted ${noun} ${verb} ${formatSize(summary.bytes)}.`;
+}
+
+/** `Purged 3 papers and freed 12.4 MB.` */
+function purgeResultText(result: PurgeResult): string {
+  return `Purged ${result.purged} ${result.purged === 1 ? 'paper' : 'papers'} and freed ${formatSize(result.bytesFreed)}.`;
+}
+
 export default function Storage(): JSX.Element {
   const desktop = isTauriRuntime();
   const baseId = useId();
   const destinationId = `${baseId}-destination`;
   const folderId = `${baseId}-folder`;
   const confirmTitleId = `${baseId}-restore-confirm`;
+  const purgeHeadingId = `${baseId}-purge-heading`;
+  const purgeConfirmId = `${baseId}-purge-confirm`;
+  const purgeButtonRef = useRef<HTMLButtonElement>(null);
 
   const [state, setState] = useState<ListState>(() =>
     isTauriRuntime() ? { status: 'loading' } : { status: 'ready', backups: [] },
@@ -170,6 +198,16 @@ export default function Storage(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<LastResult | null>(null);
   const [pendingRestore, setPendingRestore] = useState<RestoreRequest | null>(null);
+
+  const [deletedState, setDeletedState] = useState<PurgeSummaryState>(() =>
+    isTauriRuntime()
+      ? { status: 'loading' }
+      : { status: 'ready', summary: { sources: 0, bytes: 0 } },
+  );
+  const [confirmingPurge, setConfirmingPurge] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const [purgeError, setPurgeError] = useState<string | null>(null);
+  const [purgeResult, setPurgeResult] = useState<PurgeResult | null>(null);
 
   const load = useCallback(async () => {
     if (!isTauriRuntime()) return;
@@ -190,9 +228,40 @@ export default function Storage(): JSX.Element {
     }
   }, []);
 
+  const loadDeleted = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    setDeletedState({ status: 'loading' });
+    try {
+      setDeletedState({ status: 'ready', summary: await deletedSourcesSummary() });
+    } catch (failure) {
+      setDeletedState({ status: 'failed', message: messageFor(failure) });
+    }
+  }, []);
+
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    void loadDeleted();
+  }, [loadDeleted]);
+
+  const cancelPurge = useCallback(() => {
+    setConfirmingPurge(false);
+    purgeButtonRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!confirmingPurge) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelPurge();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [confirmingPurge, cancelPurge]);
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -253,6 +322,23 @@ export default function Storage(): JSX.Element {
       setError(failureText(failure));
     } finally {
       setActivity(null);
+    }
+  };
+
+  const handlePurge = async (): Promise<void> => {
+    if (purging) return;
+
+    setPurging(true);
+    setConfirmingPurge(false);
+    setPurgeError(null);
+    setPurgeResult(null);
+    try {
+      setPurgeResult(await purgeDeletedSources());
+      await loadDeleted();
+    } catch (failure) {
+      setPurgeError(messageFor(failure));
+    } finally {
+      setPurging(false);
     }
   };
 
@@ -533,6 +619,157 @@ export default function Storage(): JSX.Element {
                 Cancel
               </button>
             </div>
+          </div>
+        ) : null}
+      </section>
+
+      <section
+        className="card settings__card"
+        aria-labelledby={purgeHeadingId}
+        style={{ marginTop: 14 }}
+      >
+        <h2 className="settings__card-title" id={purgeHeadingId}>
+          Deleted papers
+        </h2>
+        <p className="settings__card-sub">
+          Papers you delete leave the library at once; their rows and files stay on disk until you
+          purge them. Purging is permanent.
+        </p>
+
+        {!desktop ? (
+          <p className="field__hint" role="status">
+            {PURGE_NEEDS_DESKTOP_MESSAGE}
+          </p>
+        ) : null}
+
+        {desktop && deletedState.status === 'loading' ? (
+          <p className="key-meta" role="status">
+            Reading deleted papers…
+          </p>
+        ) : null}
+
+        {desktop && deletedState.status === 'failed' ? (
+          <div role="alert" style={{ marginTop: 8 }}>
+            <p className="field__hint">{deletedState.message}</p>
+            <button
+              type="button"
+              className="btn btn--sm"
+              style={{ marginTop: 8 }}
+              onClick={() => void loadDeleted()}
+              disabled={purging}
+            >
+              Try again
+            </button>
+          </div>
+        ) : null}
+
+        {desktop && deletedState.status === 'ready' ? (
+          <>
+            <p className="field__hint" style={{ marginTop: 8 }}>
+              {purgeSummaryText(deletedState.summary)}
+            </p>
+            <button
+              ref={purgeButtonRef}
+              type="button"
+              className="btn btn--sm"
+              style={{ marginTop: 10 }}
+              onClick={() => {
+                setPurgeError(null);
+                setPurgeResult(null);
+                setConfirmingPurge(true);
+              }}
+              disabled={deletedState.summary.sources === 0 || purging}
+            >
+              Purge deleted papers
+            </button>
+          </>
+        ) : null}
+
+        {desktop && purging ? (
+          <p className="key-meta" role="status" style={{ marginTop: 10 }}>
+            Purging deleted papers…
+          </p>
+        ) : null}
+
+        {confirmingPurge && deletedState.status === 'ready' ? (
+          <div
+            role="alertdialog"
+            aria-labelledby={purgeConfirmId}
+            style={{
+              marginTop: 12,
+              padding: '10px 12px',
+              border: '1px solid var(--warning)',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--panel-2)',
+            }}
+          >
+            <p id={purgeConfirmId} style={{ margin: 0, fontWeight: 600 }}>
+              Purge {deletedState.summary.sources}{' '}
+              {deletedState.summary.sources === 1 ? 'paper' : 'papers'}? This cannot be undone.
+            </p>
+            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                onClick={() => void handlePurge()}
+                disabled={purging}
+              >
+                {purging ? 'Purging…' : 'Purge'}
+              </button>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={cancelPurge}
+                disabled={purging}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {purgeError !== null ? (
+          <div role="alert" style={{ marginTop: 12 }}>
+            <p className="field__hint" style={{ color: 'var(--danger)' }}>
+              {purgeError}
+            </p>
+            <button
+              type="button"
+              className="btn btn--sm"
+              style={{ marginTop: 8 }}
+              onClick={() => void handlePurge()}
+              disabled={purging}
+            >
+              Try again
+            </button>
+          </div>
+        ) : null}
+
+        {purgeResult !== null ? (
+          <div role="status" style={{ marginTop: 12 }}>
+            {purgeResult.purged > 0 ? (
+              <p className="field__hint" style={{ color: 'var(--accent-strong)' }}>
+                {purgeResultText(purgeResult)}
+              </p>
+            ) : null}
+            {purgeResult.purged === 0 && purgeResult.failed.length === 0 ? (
+              <p className="field__hint">Nothing was left to purge.</p>
+            ) : null}
+            {purgeResult.failed.length > 0 ? (
+              <>
+                <p className="field__hint">
+                  {purgeResult.failed.length} {purgeResult.failed.length === 1 ? 'paper' : 'papers'}{' '}
+                  could not be purged; try again.
+                </p>
+                <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                  {purgeResult.failed.map((failure) => (
+                    <li key={failure.sourceId} className="field__hint">
+                      <span className="mono">{failure.sourceId}</span>: {failure.message}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
           </div>
         ) : null}
       </section>

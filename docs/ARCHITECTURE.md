@@ -402,7 +402,7 @@ Each error is `{ code, message, details? }`; there is no `retryable` field, so t
 
 The runtime and model blobs live under the app local data directory, not in SQLite: the database and its backups never include them, and uninstalling the app leaves them in place unless the user removes that directory. An external Ollama keeps its models in that install's own store.
 
-Paths are always derived from ids, never from user filenames. Deletion is soft in SQLite (`deleted_at`); the `maintenance.purge` job that removes files and rows after 30 days is planned and does not run yet (section 9).
+Paths are always derived from ids, never from user filenames. Deletion is soft in SQLite (`deleted_at`); purging deleted papers is a user-initiated command (`maintenance_purge`, Settings → Storage) today because v1 has no runner (ADR-014), and `source_delete` stays soft.
 
 **Backup deviation (M6-03).** A backup is a plain directory (`researchspace.db` + `sources/` + `backup.json`), not a zip: no archive dependency was permitted for this build. Create checkpoints the WAL and builds into a staging folder before renaming it into place, so a failure leaves no half-written backup. Restore validates the archive before touching live data, stages a copy, closes the database (Windows will not rename an open file), moves the live files into a kept `pre-restore-*` safety folder, installs the staged files, reopens with forward migrations, and rolls back on failure.
 

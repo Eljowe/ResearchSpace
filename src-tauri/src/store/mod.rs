@@ -96,6 +96,40 @@ impl Store {
             Err(error) => Err(error.into()),
         }
     }
+
+    /// Total size in bytes of `sources/<id>` and everything under it.
+    ///
+    /// A missing directory is `0`: a soft-deleted source may already have lost
+    /// its files to an earlier purge that failed on the row. The id passes the
+    /// same guard as every other store path.
+    pub fn source_bytes(&self, id: &str) -> Result<u64, StoreError> {
+        let directory = paths::source_dir(&self.root, id)?;
+        match directory_size(&directory)? {
+            Some(bytes) => Ok(bytes),
+            None => Ok(0),
+        }
+    }
+}
+
+/// Recursive size of one directory; `None` when it does not exist.
+fn directory_size(directory: &Path) -> Result<Option<u64>, StoreError> {
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+
+    let mut total = 0u64;
+    for entry in entries {
+        let entry = entry?;
+        let metadata = entry.metadata()?;
+        total += if metadata.is_dir() {
+            directory_size(&entry.path())?.unwrap_or(0)
+        } else {
+            metadata.len()
+        };
+    }
+    Ok(Some(total))
 }
 
 #[cfg(test)]
@@ -133,6 +167,28 @@ mod tests {
         store
             .delete_source(id)
             .expect("a second delete should succeed");
+    }
+
+    #[test]
+    fn sums_the_bytes_under_one_source() {
+        let (_temp, store) = store("store-source-bytes");
+        let id = "0192f3a1-7c4b-7d2e-9f00-1a2b3c4d5e6f";
+
+        store.write(id, "original.pdf", b"%PDF-1.7").expect("first");
+        store.write(id, "brief.json", b"{\"v\":1}").expect("second");
+
+        assert_eq!(
+            store.source_bytes(id).expect("the size should be readable"),
+            15,
+            "an eight-byte file and a seven-byte file"
+        );
+        assert_eq!(
+            store
+                .source_bytes("0192f3a1-7c4b-7d2e-9f00-000000000000")
+                .expect("an unknown id is not an error"),
+            0,
+            "a missing directory uses no bytes"
+        );
     }
 
     #[test]
