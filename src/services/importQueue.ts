@@ -99,7 +99,11 @@ export interface ImportQueue {
   retry(jobId: string): void;
   /** Drops queued jobs; the in-flight job is allowed to finish. */
   cancel(): void;
-  /** Stops scheduling new jobs and releases listeners. */
+  /**
+   * Stops scheduling new jobs and releases listeners and picked bytes. The
+   * in-flight job keeps its own file snapshot, so it still finishes and the
+   * page still hears about it after the dialog closes.
+   */
   dispose(): void;
 }
 
@@ -241,10 +245,11 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
   };
 
   /**
-   * Drops picked bytes once a row can no longer run. A working or queued row
-   * still needs them, and so does a failed one: Retry re-runs it, and without
-   * its bytes the queue would fall back to the desktop path with the file name
-   * as a path. Everything else is settled and can release its memory.
+   * Drops picked bytes once a row can no longer run. A working row already
+   * holds its own snapshot, but a queued row still needs them, and so does a
+   * failed one: Retry re-runs it, and without its bytes the queue would fall
+   * back to the desktop path with the file name as a path. Everything else is
+   * settled and can release its memory.
    */
   const forgetSettledFiles = (): void => {
     const live = new Set(
@@ -259,12 +264,11 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
     }
   };
 
-  const run = async (job: ImportJob): Promise<QueueEvent> => {
+  const run = async (job: ImportJob, file: PickedFile | undefined): Promise<QueueEvent> => {
     if (isUrl(job.pathOrUrl)) {
       return eventForUrl(job.id, await importUrlFile(job.pathOrUrl));
     }
 
-    const file = files.get(job.id);
     const result =
       file === undefined ? await importFile(job.pathOrUrl) : await importBrowserFile(file);
     return eventFor(job.id, result);
@@ -285,15 +289,18 @@ export function createImportQueue(deps: ImportQueueDeps = {}): ImportQueue {
         const started = jobs.find((job) => job.id === jobId);
         if (started === undefined || started.status !== 'working') break;
 
+        // Snapshot the picked bytes before any await: `dispose()` clears the
+        // map, and this job must keep its file across the pre-check window.
+        const file = files.get(jobId);
         try {
-          const refusal = await oversizedRefusal(files.get(jobId));
+          const refusal = await oversizedRefusal(file);
           if (refusal !== undefined) {
             apply({ type: 'failed', jobId, errorCode: refusal });
           } else {
-            const outcome = await run(started);
+            const outcome = await run(started, file);
             apply(outcome);
             if (outcome.type === 'imported') {
-              const analysis = await analyzeImport(outcome.sourceId, files.get(jobId));
+              const analysis = await analyzeImport(outcome.sourceId, file);
               if (analysis?.warning !== undefined) {
                 apply({ type: 'warned', jobId, reason: analysis.warning });
               }

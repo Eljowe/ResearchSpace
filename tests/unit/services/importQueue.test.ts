@@ -10,6 +10,8 @@
  * - a retried failure had already dropped the picked bytes;
  * - disposing the queue (the dialog's real unmount) must still let the
  *   in-flight job finish and report, so closing the dialog never loses a result;
+ *   the job keeps its own picked-file snapshot, so a dispose that lands inside
+ *   the page-count pre-check cannot send a browser file down the desktop path;
  * - an oversized PDF must fail its job before the import command creates a
  *   source row (M6-12), while an unreadable page count must not.
  */
@@ -259,6 +261,46 @@ describe('dispose during an import', () => {
     expect(started).toEqual(['slow.pdf']);
     expect(finished).toEqual(['slow.pdf:imported']);
     expect(statuses(queue.snapshot())).toEqual(['slow.pdf:imported', 'never.pdf:queued']);
+  });
+
+  it('keeps a dispose that lands inside the page-count pre-check on the browser path', async () => {
+    // The M6-12 pre-check opened a window between `start` and the import; a
+    // dialog close inside it used to clear the picked file, and the job fell
+    // back to the desktop `importPdf` with a browser file name as a path.
+    const counted = deferred<number>();
+    const imported = deferred<ImportResult>();
+    const desktopPaths: string[] = [];
+    const browserFiles: string[] = [];
+    const finished: string[] = [];
+    const queue = createImportQueue({
+      importPdf: (path) => {
+        desktopPaths.push(path);
+        return Promise.resolve({ status: 'imported', sourceId: 'src-desktop' });
+      },
+      importBrowserFile: (file) => {
+        browserFiles.push(file.name);
+        return imported.promise;
+      },
+      countPages: () => counted.promise,
+      analyze: noAnalysis,
+      onFinished: (job) => finished.push(`${job.name}:${job.status}`),
+    });
+
+    queue.addBrowserFiles([pickedFile('after-close.pdf')]);
+    await flush();
+    expect(statuses(queue.snapshot())).toEqual(['after-close.pdf:working']);
+
+    // The dialog unmounted while the page count was still being read.
+    queue.dispose();
+    counted.resolve(1);
+    await flush();
+    imported.resolve({ status: 'imported', sourceId: 'src-after-close' });
+    await flush();
+
+    expect(desktopPaths).toEqual([]);
+    expect(browserFiles).toEqual(['after-close.pdf']);
+    expect(statuses(queue.snapshot())).toEqual(['after-close.pdf:imported']);
+    expect(finished).toEqual(['after-close.pdf:imported']);
   });
 });
 
