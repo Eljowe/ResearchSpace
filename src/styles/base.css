@@ -2443,6 +2443,48 @@ button.topbar__status:hover {
   font-size: 13px;
 }
 
+/* The four implemented sections are tabs (TASKS SETTINGS-IA, UX 12). */
+.settings-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 28px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* The panel is the scroll body's only child and carries no chrome of its own;
+   the section inside owns the card, and the ring wraps the whole section. */
+.settings-tabs__panel {
+  outline-offset: 2px;
+}
+
+.settings-about__rows {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 0;
+}
+
+.settings-about__row {
+  display: grid;
+  grid-template-columns: minmax(96px, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+}
+
+.settings-about__label {
+  color: var(--muted-2);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.settings-about__value {
+  margin: 0;
+  color: var(--fg);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
 .provider-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
