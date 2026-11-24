@@ -34,7 +34,7 @@ export interface ReaderPaneState extends ReaderPaneWidths {
 export const RAIL_GLYPH_WIDTH = 48;
 
 /** Width of the separator between two panes; CSS `.resize-handle`. */
-export const PANE_HANDLE_WIDTH = 5;
+export const PANE_HANDLE_WIDTH = 8;
 
 /**
  * Ranges the rail is raised so the inline annotation inspector (filters, row

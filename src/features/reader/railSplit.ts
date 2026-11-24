@@ -40,7 +40,7 @@ export const ANNOTATIONS_MAX_HEIGHT = 1200;
 export const RAIL_HEAD_HEIGHT = 48;
 export const RAIL_FOOTER_HEIGHT = 80;
 /** The horizontal separator's own height (`.resize-handle`). */
-export const RAIL_SPLIT_HANDLE_HEIGHT = 5;
+export const RAIL_SPLIT_HANDLE_HEIGHT = 8;
 
 export interface AnnotationsHeightRange {
   min: number;

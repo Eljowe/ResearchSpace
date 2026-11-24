@@ -2753,13 +2753,25 @@ button.topbar__status:hover {
   overflow-x: hidden;
 }
 
+/*
+ * The pane separator. The drag strip is 8 px so it is easy to grab, but the
+ * resting mark is the 2 px grip bar centred in it: with a transparent strip the
+ * boundary read as a fixed edge and the panes looked unresizable. Hovering or
+ * focusing the strip tints it and lengthens the grip, which is the affordance
+ * the mark exists to promise. Its width is `PANE_HANDLE_WIDTH` in
+ * `paneLayout.ts`; keep the two in step.
+ */
 .resize-handle {
   position: relative;
-  flex: 0 0 5px;
-  width: 5px;
+  display: flex;
+  flex: 0 0 8px;
+  align-items: center;
+  justify-content: center;
+  width: 8px;
   cursor: col-resize;
   background: transparent;
   touch-action: none;
+  transition: background-color var(--dur-micro) var(--ease-out);
 }
 
 .resize-handle:hover,
@@ -2768,13 +2780,20 @@ button.topbar__status:hover {
 }
 
 .resize-handle__grip {
-  position: absolute;
-  top: 50%;
-  left: 2px;
-  width: 1px;
-  height: 28px;
-  margin-top: -14px;
+  width: 2px;
+  height: 40px;
+  border-radius: 1px;
   background: var(--line-strong);
+  transition:
+    width var(--dur-micro) var(--ease-out),
+    height var(--dur-micro) var(--ease-out),
+    background-color var(--dur-micro) var(--ease-out);
+}
+
+.resize-handle:hover .resize-handle__grip,
+.resize-handle:focus-visible .resize-handle__grip {
+  height: 48px;
+  background: var(--accent);
 }
 
 /*
@@ -2783,18 +2802,21 @@ button.topbar__status:hover {
  * above is unchanged.
  */
 .resize-handle[aria-orientation='horizontal'] {
-  flex: 0 0 5px;
+  flex: 0 0 8px;
   width: auto;
-  height: 5px;
+  height: 8px;
   cursor: row-resize;
 }
 
 .resize-handle[aria-orientation='horizontal'] .resize-handle__grip {
-  top: 2px;
-  left: 50%;
-  width: 28px;
-  height: 1px;
-  margin: 0 0 0 -14px;
+  width: 40px;
+  height: 2px;
+}
+
+.resize-handle[aria-orientation='horizontal']:hover .resize-handle__grip,
+.resize-handle[aria-orientation='horizontal']:focus-visible .resize-handle__grip {
+  width: 48px;
+  height: 2px;
 }
 
 .reader-status {
@@ -2926,10 +2948,11 @@ button.topbar__status:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  /* 5 px, not 6: at 1280 the 6 px gaps plus the page slot still put
-     `Open PDF` alone onto a second toolbar row. The controls keep their hit
-     areas; only the space between them yields. */
-  gap: 5px;
+  /* 4 px: the 8 px pane separators took 3 px per boundary from the document at
+     1280, so the 5 px gaps plus the page slot wrapped `Open PDF` alone onto a
+     second row. The controls keep their hit areas; only the space between them
+     yields. */
+  gap: 4px;
   min-height: 42px;
   padding: 4px 12px;
   border-bottom: 1px solid var(--line);

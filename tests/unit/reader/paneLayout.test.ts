@@ -135,12 +135,13 @@ describe('fitPaneWidths', () => {
     expect(fitPaneWidths(stored, 1300, 420)).toEqual({ ...stored, doc: 440 });
   });
 
-  it('takes the brief down to the document floor when 1254 px leaves 26 px of excess', () => {
-    // 1440 window - 176 nav - 10 handles = 1254 px for panes and document.
-    // 860 + 420 = 1280, so the brief yields 26 px and the document sits at 420.
-    expect(fitPaneWidths(stored, 1254, 420)).toEqual({
+  it('takes the brief down to the document floor when 1248 px leaves 32 px of excess', () => {
+    // 1440 window - 176 nav - 16 handles (two 8 px separators) = 1248 px for
+    // panes and document. 860 + 420 = 1280, so the brief yields 32 px and the
+    // document sits at 420.
+    expect(fitPaneWidths(stored, 1248, 420)).toEqual({
       rail: 220,
-      brief: BRIEF_WIDTH.default - 26,
+      brief: BRIEF_WIDTH.default - 32,
       notes: 300,
       doc: 420,
     });
@@ -154,10 +155,10 @@ describe('fitPaneWidths', () => {
   });
 
   it('shrinks the brief before the rail when a window is cramped', () => {
-    // 1100 window - 176 nav - 10 handles = 914 px; stored widths leave 354.
-    const fitted = fitPaneWidths({ rail: 220, brief: 340, notes: 0 }, 914, 420);
+    // 1100 window - 176 nav - 16 handles = 908 px; stored widths leave 348.
+    const fitted = fitPaneWidths({ rail: 220, brief: 340, notes: 0 }, 908, 420);
     expect(fitted.brief).toBe(280);
-    expect(fitted.rail).toBe(214);
+    expect(fitted.rail).toBe(208);
     expect(fitted.doc).toBe(420);
   });
 
@@ -183,8 +184,8 @@ describe('fitPaneWidths', () => {
     ['640 tight', 592, { rail: 48, brief: 0, notes: 0 }, 300, 544],
     ['900 narrow', 836, { rail: 48, brief: 0, notes: 0 }, 320, 788],
     ['1100 compact with a column brief', 914, { rail: 48, brief: 340, notes: 0 }, 420, 526],
-    ['1440 full', 1254, { rail: 220, brief: 340, notes: 0 }, 420, 694],
-    ['1920 full with both auxiliary panes', 1714, { rail: 220, brief: 340, notes: 300 }, 420, 854],
+    ['1440 full', 1248, { rail: 220, brief: 340, notes: 0 }, 420, 688],
+    ['1920 full with both auxiliary panes', 1720, { rail: 220, brief: 340, notes: 300 }, 420, 860],
   ] as const)(
     'fits the stored widths at %s',
     (_label, availableWidth, widths, docMin, expectedDoc) => {

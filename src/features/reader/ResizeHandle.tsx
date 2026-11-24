@@ -35,7 +35,8 @@ function clamp(value: number, min: number, max: number): number {
  *
  * Pointer drag updates continuously; the commit callback fires once on release
  * so storage is not written on every pixel. Arrow keys move 16 px, Home/End jump
- * to the limits. The separator is focusable and labelled for screen readers.
+ * to the limits. The separator is focusable and labelled for screen readers,
+ * and carries a matching `title` so a mouse user sees the drag hint too.
  */
 export function ResizeHandle({
   value,
@@ -112,6 +113,7 @@ export function ResizeHandle({
       role="separator"
       aria-orientation={horizontal ? 'horizontal' : 'vertical'}
       aria-label={label}
+      title={`${label} — drag to resize`}
       aria-valuenow={value}
       aria-valuemin={min}
       aria-valuemax={max}

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // The first navigation transforms the lazy reader chunk (including pdf.js) on a
 // cold Vite server; allow more than the default 30 s on this machine.
@@ -578,6 +578,138 @@ test('the notes margin width survives a reload and its handle follows the pane',
   await expect(notes).toHaveAttribute('aria-expanded', 'false');
   await expect(panel).toHaveCount(0);
   await expect(handle).toHaveCount(0);
+
+  await clearReaderStorage(page);
+  expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);
+});
+
+/**
+ * One separator's box and its grip's resting box and colour, in one round trip.
+ * The caller has already asserted the separator is visible.
+ */
+async function readHandleRest(page: Page, label: string): Promise<HandleRest> {
+  return page.getByRole('separator', { name: label }).evaluate((handle) => {
+    const grip = handle.querySelector<HTMLElement>('.resize-handle__grip');
+    const box = handle.getBoundingClientRect();
+    const gripBox = grip?.getBoundingClientRect();
+    return {
+      width: box.width,
+      height: box.height,
+      gripWidth: gripBox?.width ?? 0,
+      gripHeight: gripBox?.height ?? 0,
+      gripBackground: grip === null ? '' : getComputedStyle(grip).backgroundColor,
+    };
+  });
+}
+
+interface HandleRest {
+  width: number;
+  height: number;
+  gripWidth: number;
+  gripHeight: number;
+  gripBackground: string;
+}
+
+/** A handle must be grabbable and carry a visible mark before any hover. */
+function expectDraggableAtRest(handle: HandleRest, where: string): void {
+  expect(handle.width, `${where} is too narrow to grab`).toBeGreaterThanOrEqual(6);
+  expect(handle.height, `${where} has no height`).toBeGreaterThan(0);
+  expect(handle.gripWidth, `${where} has no grip`).toBeGreaterThanOrEqual(2);
+  expect(handle.gripHeight, `${where} has no grip`).toBeGreaterThanOrEqual(2);
+  // The grip is drawn at rest: a transparent bar would leave the boundary
+  // reading as a fixed edge, which is the bug this guards.
+  expect(handle.gripBackground, `${where} has no computed background`).not.toBe('');
+  expect(handle.gripBackground, `${where}'s grip is transparent at rest`).not.toBe('transparent');
+  expect(handle.gripBackground, `${where}'s grip is transparent at rest`).not.toBe(
+    'rgba(0, 0, 0, 0)',
+  );
+}
+
+/** A crop around a boundary, wide enough to show both neighbouring panes. */
+async function shootBoundary(page: Page, handle: Locator, name: string): Promise<void> {
+  const box = await handle.boundingBox();
+  expect(box, `${name} has no box to shoot`).not.toBeNull();
+  if (box === null) return;
+
+  const horizontal = box.width > box.height;
+  const clip = horizontal
+    ? {
+        x: Math.max(0, box.x + box.width / 2 - 90),
+        y: Math.max(0, box.y - 36),
+        width: 180,
+        height: 80,
+      }
+    : {
+        x: Math.max(0, box.x - 56),
+        y: Math.max(0, box.y + box.height / 2 - 90),
+        width: 120,
+        height: 180,
+      };
+  await page.screenshot({ path: `${SHOT_DIR}/${name}.png`, clip, animations: 'disabled' });
+}
+
+test('every pane boundary shows a draggable grip at rest', async ({ page }) => {
+  const errors = trackErrors(page);
+
+  await openReader(page, 1440, 900);
+  await expect(page.locator('html')).toHaveAttribute('data-shell', 'full');
+
+  // The brief is the open auxiliary pane at 1440, so its boundary and the
+  // rail's are the two vertical handles on screen right now.
+  await expect(page.locator('.resize-handle--brief')).toBeVisible();
+  expectDraggableAtRest(await readHandleRest(page, 'Resize section rail'), 'the rail handle');
+  expectDraggableAtRest(await readHandleRest(page, 'Resize brief'), 'the brief handle');
+  expectDraggableAtRest(await readHandleRest(page, 'Resize annotations'), 'the rail split handle');
+
+  const rail = page.getByRole('separator', { name: 'Resize section rail' });
+  const split = page.getByRole('separator', { name: 'Resize annotations' });
+
+  await toolbarButton(page, 'Notes').click();
+  await expect(page.locator('#reader-notes')).toBeVisible();
+  await settleLayout(page);
+
+  expectDraggableAtRest(await readHandleRest(page, 'Resize notes margin'), 'the notes handle');
+  expectDraggableAtRest(await readHandleRest(page, 'Resize section rail'), 'the rail handle');
+  expectDraggableAtRest(await readHandleRest(page, 'Resize annotations'), 'the rail split handle');
+
+  // Below the auxiliary breakpoint only one column fits beside the document,
+  // so the brief's handle leaves with its pane instead of hovering over the
+  // notes margin.
+  await expect(page.locator('.resize-handle--brief')).toBeHidden();
+
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  const notes = page.getByRole('separator', { name: 'Resize notes margin' });
+  await shootBoundary(page, rail, 'handle-rail-1440x900');
+  await shootBoundary(page, notes, 'handle-notes-1440x900');
+  await shootBoundary(page, split, 'handle-split-1440x900');
+  await page.screenshot({
+    path: `${SHOT_DIR}/handle-1440x900-notes.png`,
+    animations: 'disabled',
+  });
+
+  // Above the auxiliary breakpoint both columns share the window with the
+  // document, so all three vertical boundaries are on screen together. Reopen
+  // the brief the 1440 single-column rule closed and check the set as a whole.
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await settleLayout(page);
+  if ((await toolbarButton(page, 'Brief').getAttribute('aria-expanded')) !== 'true') {
+    await toolbarButton(page, 'Brief').click();
+  }
+  await expect(page.locator('#reader-brief')).toBeVisible();
+  await expect(page.locator('#reader-notes')).toBeVisible();
+  await settleLayout(page);
+
+  for (const label of ['Resize section rail', 'Resize brief', 'Resize notes margin'] as const) {
+    expectDraggableAtRest(await readHandleRest(page, label), `the ${label} at 1920x1080`);
+  }
+
+  await shootBoundary(
+    page,
+    page.getByRole('separator', { name: 'Resize brief' }),
+    'handle-brief-1920x1080',
+  );
 
   await clearReaderStorage(page);
   expect(errors, `page errors: ${errors.join(' | ')}`).toEqual([]);
