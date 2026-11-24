@@ -88,9 +88,10 @@ export interface GenerateBriefOptions {
   /** Provider model id; defaults to the provider id for fixture providers. */
   model?: string;
   /**
-   * Title + abstract + section text, already concatenated. The hosted pipeline
-   * passes it so the v4 semantic checks (result outcome, stated numbers,
-   * grounded tags) run; the local profile omits it and keeps brief@3's rules.
+   * Title + abstract + section text, already concatenated. When supplied, the
+   * v4 semantic checks (result outcome, stated numbers, grounded tags) run for
+   * either profile. The local runner passes each section's own text here and
+   * the full text for its final merge check.
    */
   groundingText?: string;
   maxOutputTokens?: number;
@@ -133,7 +134,9 @@ export function buildBriefRetryTurn(issues: readonly BriefValidationError[]): st
 
 /**
  * The local retry turn. It names the same issues but asks for sentence numbers
- * again, so a small model is not nudged back into writing quote text.
+ * again, so a small model is not nudged back into writing quote text. The last
+ * two lines restate the v2 outcome and copied-number rules, because a local
+ * section answer is now checked by the same semantic rules as a hosted one.
  */
 export function buildLocalBriefRetryTurn(issues: readonly BriefValidationError[]): string {
   const lines = issues.map((issue, index) => `${index + 1}. ${issue.line}`);
@@ -144,6 +147,9 @@ export function buildLocalBriefRetryTurn(issues: readonly BriefValidationError[]
     'Return the complete corrected JSON only. For every claim, cites must list 1-3 ' +
       'sentence numbers shown in that section; do not write quote text. Drop a claim ' +
       'that has no supporting sentence.',
+    'A result must cite a sentence that reports an outcome (a number, a percentage, ' +
+      'a comparison, or "we find/show/observe/report"); otherwise use claim.',
+    'Copy metric and value exactly from the cited sentences, or omit them.',
   ].join('\n');
 }
 
@@ -246,9 +252,7 @@ export async function generateBrief(
   const firstText = isLocal ? withCitedQuotes(first.text, localIndex) : first.text;
   const validationOptions = {
     sectionIds,
-    ...(isLocal || options.groundingText === undefined
-      ? {}
-      : { groundingText: options.groundingText }),
+    ...(options.groundingText === undefined ? {} : { groundingText: options.groundingText }),
   };
   const firstCheck = validateBriefCandidate(firstText, validationOptions);
 

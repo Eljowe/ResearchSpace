@@ -1,16 +1,19 @@
 /**
  * Brief prompt assembly. The hosted prompt text lives in `prompts/brief.v5.md`;
- * the local sentence-citation profile lives in `prompts/brief.local.v1.md`.
+ * the local sentence-citation profile lives in `prompts/brief.local.v2.md` and
+ * its paper-level synthesis turn in `prompts/brief.local.synthesis.v2.md`.
  * This module only interpolates the delimited variables documented there.
  *
  * Section character ranges are passed through as context for the model and are
  * never trusted on return; the validator checks ids, not ranges.
  */
 
-import briefLocalV1Raw from '../../../prompts/brief.local.v1.md?raw';
+import briefLocalSynthesisV2Raw from '../../../prompts/brief.local.synthesis.v2.md?raw';
+import briefLocalV2Raw from '../../../prompts/brief.local.v2.md?raw';
 import briefLongV1Raw from '../../../prompts/brief.long.v1.md?raw';
 import briefV5Raw from '../../../prompts/brief.v5.md?raw';
 import type { LocalSentenceIndex } from '../../lib/brief/citations';
+import type { BriefSection } from '../../lib/brief/schema';
 import type { TruncationEntry } from '../../lib/brief/truncation';
 import type { SectionKind } from '../../lib/text/sections';
 import { splitSentences } from '../../lib/text/sentences';
@@ -18,16 +21,22 @@ import { splitSentences } from '../../lib/text/sentences';
 export const PROMPT_VERSION = 'brief@5';
 
 /** Version of the local profile that asks for sentence numbers instead of quotes. */
-export const LOCAL_PROMPT_VERSION = 'brief-local@1';
+export const LOCAL_PROMPT_VERSION = 'brief-local@2';
 
 /**
  * Version of the per-section ("long document") profile. Its own version string
- * keeps the cache key separate from `brief@5` and `brief-local@1`.
+ * keeps the cache key separate from `brief@5` and `brief-local@2`.
  */
 export const LONG_PROMPT_VERSION = 'brief-long@1';
 
 /** Output budget for one section answer; a section brief is small. */
 export const LONG_SECTION_MAX_OUTPUT_TOKENS = 2_000;
+
+/**
+ * Output budget for the local paper-level synthesis (tldr, overview, tags).
+ * Larger than the old tldr-only call because it now carries the overview.
+ */
+export const LOCAL_SYNTHESIS_MAX_OUTPUT_TOKENS = 400;
 
 /** Standard prompts for quote text; local numbers sentences the app copies. */
 export type BriefPromptProfile = 'standard' | 'local';
@@ -49,8 +58,8 @@ export interface BriefPromptSource {
   year?: number | string;
   /**
    * Stored abstract or detected abstract-section text; rendered by the
-   * standard profile and absent from the brief-local@1 profile. `null` and an
-   * empty string both render as `Unknown`.
+   * standard profile and by the local synthesis turn (not by the local
+   * per-section prompt). `null` and an empty string both render as `Unknown`.
    */
   abstract?: string | null;
 }
@@ -295,6 +304,44 @@ export function promptVersionForProfile(profile: BriefPromptProfile | undefined)
   return profile === 'local' ? LOCAL_PROMPT_VERSION : PROMPT_VERSION;
 }
 
+export interface BuildLocalSynthesisPromptInput {
+  source: BriefPromptSource;
+  /**
+   * The kept sections, in input order. Only ids and summaries are rendered; a
+   * local brief owns the claims, so the synthesis never sees section text.
+   */
+  sections: readonly BriefSection[];
+}
+
+/**
+ * One block per kept section: its id, then its summary. Bounded by the
+ * summaries the caller already validated, so no extra truncation applies.
+ */
+function renderSectionSummaries(sections: readonly BriefSection[]): string {
+  if (sections.length === 0) return '(no section summaries were supplied)';
+  return sections.map((section) => `## id: ${section.sectionId}\n${section.summary}`).join('\n\n');
+}
+
+/**
+ * The user turn for the local paper-level synthesis: title, authors, year,
+ * abstract and the kept summaries. `SECTIONS` is replaced last, so a summary
+ * can never trigger another placeholder.
+ *
+ * The synthesis file carries the same `brief-local@2` version as the section
+ * prompt: the two are one profile, and a change to either bumps
+ * `LOCAL_PROMPT_VERSION`.
+ */
+export function buildLocalSynthesisPrompt(input: BuildLocalSynthesisPromptInput): string {
+  const values = new Map<string, string>([
+    ['TITLE', formatTitle(input.source.title)],
+    ['AUTHORS', formatAuthors(input.source.authors)],
+    ['YEAR', formatYear(input.source.year)],
+    ['ABSTRACT', formatAbstract(input.source.abstract)],
+    ['SECTIONS', renderSectionSummaries(input.sections)],
+  ]);
+  return fillTemplate(briefLocalSynthesisV2Raw, values);
+}
+
 export interface BuildLongSectionPromptInput {
   source: BriefPromptSource;
   section: BriefPromptSection;
@@ -393,7 +440,7 @@ export function buildBriefPrompt(input: BuildBriefPromptInput): BriefPromptBuild
   ]);
 
   const build: BriefPromptBuild = {
-    prompt: fillTemplate(localIndex === undefined ? briefV5Raw : briefLocalV1Raw, values),
+    prompt: fillTemplate(localIndex === undefined ? briefV5Raw : briefLocalV2Raw, values),
     promptVersion: promptVersionForProfile(profile),
     truncation,
   };

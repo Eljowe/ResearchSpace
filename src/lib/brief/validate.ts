@@ -11,8 +11,8 @@
  * - `E_BRIEF_TAG` - a tag that is neither a study type nor a term from the
  *   grounding text.
  *
- * The three semantic codes need `groundingText`, which the hosted path passes
- * (see `ValidateBriefOptions`).
+ * The three semantic codes need `groundingText`, which the hosted path and the
+ * local per-section path both pass (see `ValidateBriefOptions`).
  */
 
 import { briefSchema, STUDY_TYPES, type Brief, type BriefSection, type Claim } from './schema';
@@ -41,12 +41,12 @@ export interface ValidateBriefOptions {
   sectionIds: readonly string[];
   /**
    * Title + abstract + section text, already concatenated, for the semantic
-   * checks. Hosted generation passes it, which turns on `E_BRIEF_KIND`,
-   * `E_BRIEF_NUMBER` and `E_BRIEF_TAG`. The local sentence-citation profile
-   * and direct callers omit it: their earlier prompt versions never asked for
-   * an outcome marker, a copied metric, or grounded tags, so the strict rules
-   * would reject briefs that are correct for the prompt they answered. Without
-   * it only shape, quote and section rules run.
+   * checks. The hosted pipeline and the local per-section runner (one section's
+   * text, then the full text for the merge check) pass it, which turns on
+   * `E_BRIEF_KIND`, `E_BRIEF_NUMBER` and `E_BRIEF_TAG`. Direct callers that
+   * omit it get only shape, quote and section rules; they are answering a
+   * prompt that never asked for an outcome marker, a copied metric, or grounded
+   * tags, so the strict rules would reject a correct answer.
    */
   groundingText?: string;
 }

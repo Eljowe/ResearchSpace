@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_OPEN_QUESTIONS,
   MAX_TERMS,
+  TLDR_MAX_WORDS,
   briefSchema,
   type Brief,
 } from '../../../../src/lib/brief/schema';
@@ -13,7 +14,11 @@ import type {
   LlmProvider,
   PromptBudget,
 } from '../../../../src/services/llm/provider';
-import { generateLocalBrief } from '../../../../src/services/brief/local';
+import { LOCAL_SYNTHESIS_MAX_OUTPUT_TOKENS } from '../../../../src/services/llm/prompts';
+import {
+  LOCAL_SYNTHESIS_SYSTEM_PROMPT,
+  generateLocalBrief,
+} from '../../../../src/services/brief/local';
 
 const source = {
   title: 'Routing at Scale',
@@ -33,7 +38,7 @@ const sections = [
   { id: 's2', charStart: ONE.length + 1, charEnd: ONE.length + 1 + TWO.length, text: TWO },
 ];
 
-const TLDR_SYSTEM = 'You summarise research papers. Return STRICT JSON only with one key, tldr.';
+const sectionTldr = 'A per-section tldr.';
 
 interface ScriptedProvider {
   provider: LlmProvider;
@@ -77,6 +82,9 @@ interface SectionAnswerInput {
     text: string;
     kind: 'method' | 'result' | 'claim' | 'limitation';
     cites: readonly number[];
+    metric?: string;
+    value?: string;
+    comparison?: string;
   }>;
   terms?: ReadonlyArray<{ term: string; definition?: string }>;
   openQuestions?: readonly string[];
@@ -85,7 +93,7 @@ interface SectionAnswerInput {
 
 function sectionAnswer(input: SectionAnswerInput): string {
   return JSON.stringify({
-    tldr: input.tldr ?? 'A per-section tldr.',
+    tldr: input.tldr ?? sectionTldr,
     sections: [
       {
         sectionId: input.sectionId,
@@ -130,7 +138,7 @@ const S2_QUESTIONS = [
 ];
 
 describe('generateLocalBrief', () => {
-  it('runs one call per section plus one tldr call and merges in input order', async () => {
+  it('runs one call per section plus one synthesis call and merges in input order', async () => {
     const { provider, requests } = scriptedProvider([
       completion(
         sectionAnswer({
@@ -138,7 +146,7 @@ describe('generateLocalBrief', () => {
           summary: 'The method routes tokens sparsely.',
           claims: [
             { id: 'c1', text: 'Routing is sparse.', kind: 'method', cites: [1] },
-            { id: 'c2', text: 'Compute falls.', kind: 'result', cites: [2] },
+            { id: 'c2', text: 'Compute falls.', kind: 'claim', cites: [2] },
           ],
           terms: S1_TERMS,
           openQuestions: S1_QUESTIONS,
@@ -151,7 +159,7 @@ describe('generateLocalBrief', () => {
         sectionAnswer({
           sectionId: 's2',
           summary: 'Results hold across model sizes.',
-          claims: [{ id: 'c1', text: 'Gains hold.', kind: 'result', cites: [1] }],
+          claims: [{ id: 'c1', text: 'Gains hold.', kind: 'claim', cites: [1] }],
           terms: S2_TERMS,
           openQuestions: S2_QUESTIONS,
           tldr: 'Per-section tldr two.',
@@ -160,7 +168,16 @@ describe('generateLocalBrief', () => {
         10,
       ),
       completion(
-        '{"tldr":"The paper routes tokens sparsely and keeps accuracy across model sizes."}',
+        JSON.stringify({
+          tldr: 'The paper routes tokens sparsely and keeps accuracy across model sizes.',
+          overview: {
+            contribution: 'A sparse routing policy for large models.',
+            researchQuestion: 'Can sparse routing cut compute without losing accuracy?',
+            studyType: 'system',
+            dataAndSetting: null,
+          },
+          tags: ['empirical', 'Routing'],
+        }),
         30,
         15,
       ),
@@ -179,8 +196,8 @@ describe('generateLocalBrief', () => {
     expect(requests[0]?.user).not.toContain('## id: s2');
     expect(requests[1]?.user).toContain('## id: s2');
     expect(requests[1]?.user).not.toContain('## id: s1');
-    expect(requests[2]?.system).toBe(TLDR_SYSTEM);
-    expect(requests[2]?.maxOutputTokens).toBe(200);
+    expect(requests[2]?.system).toBe(LOCAL_SYNTHESIS_SYSTEM_PROMPT);
+    expect(requests[2]?.maxOutputTokens).toBe(LOCAL_SYNTHESIS_MAX_OUTPUT_TOKENS);
     expect(requests[2]?.temperature).toBe(0);
     expect(requests[2]?.user).toContain('Routing at Scale');
     expect(requests[2]?.user).toContain('The method routes tokens sparsely.');
@@ -199,6 +216,13 @@ describe('generateLocalBrief', () => {
     expect(brief.tldr).toBe(
       'The paper routes tokens sparsely and keeps accuracy across model sizes.',
     );
+    expect(brief.overview).toEqual({
+      contribution: 'A sparse routing policy for large models.',
+      researchQuestion: 'Can sparse routing cut compute without losing accuracy?',
+      studyType: 'system',
+      dataAndSetting: null,
+    });
+    expect(brief.tags).toEqual(['empirical', 'Routing']);
     expect(result.value.usage).toEqual({ inputTokens: 60, outputTokens: 30 });
     expect(result.value.attempts).toBe(3);
 
@@ -226,13 +250,13 @@ describe('generateLocalBrief', () => {
         sectionAnswer({
           sectionId: 's2',
           summary: 'Results hold across model sizes.',
-          claims: [{ id: 'c1', text: 'Gains hold.', kind: 'result', cites: [1] }],
+          claims: [{ id: 'c1', text: 'Gains hold.', kind: 'claim', cites: [1] }],
           tldr: 'The surviving section tldr.',
         }),
         20,
         5,
       ),
-      completion('{"tldr":"A paper summary from the tldr call."}', 30, 15),
+      completion('{"tldr":"A paper summary from the synthesis call."}', 30, 15),
     ]);
 
     const result = await generateLocalBrief(provider, {
@@ -277,7 +301,7 @@ describe('generateLocalBrief', () => {
     expect(result.error.attempts).toBe(4);
   });
 
-  it('falls back to the first per-section tldr when the tldr call returns malformed JSON', async () => {
+  it('falls back to the first per-section tldr when the synthesis call returns malformed JSON', async () => {
     const { provider } = scriptedProvider([
       completion(
         sectionAnswer({
@@ -301,9 +325,142 @@ describe('generateLocalBrief', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.brief.tldr).toBe('The per-section tldr survives.');
+    expect(result.value.brief.overview).toBeUndefined();
+    expect(result.value.brief.tags).toBeUndefined();
     expect(result.value.usage).toEqual({ inputTokens: 40, outputTokens: 20 });
     expect(result.value.attempts).toBe(2);
     expect(briefSchema.safeParse(result.value.brief).success).toBe(true);
+  });
+
+  it('drops tags the title, abstract and section text do not contain', async () => {
+    const { provider, requests } = scriptedProvider([
+      completion(
+        sectionAnswer({
+          sectionId: 's1',
+          summary: 'The method routes tokens sparsely.',
+          claims: [{ id: 'c1', text: 'Routing is sparse.', kind: 'method', cites: [1] }],
+        }),
+        10,
+        5,
+      ),
+      completion(
+        JSON.stringify({
+          tldr: 'The paper routes tokens sparsely.',
+          overview: { contribution: 'A sparse routing policy for large models.' },
+          tags: ['empirical', 'quantum computing'],
+        }),
+        30,
+        15,
+      ),
+    ]);
+
+    const result = await generateLocalBrief(provider, {
+      source,
+      sections: [sections[0]!],
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    // The tag rule fails the merge once; the retry drops tags without another
+    // provider call, so the brief survives with its overview intact.
+    expect(requests).toHaveLength(2);
+    if (!result.ok) return;
+    expect(result.value.brief.tags).toBeUndefined();
+    expect(result.value.brief.overview?.contribution).toBe(
+      'A sparse routing policy for large models.',
+    );
+    expect(result.value.brief.tldr).toBe('The paper routes tokens sparsely.');
+    expect(briefSchema.safeParse(result.value.brief).success).toBe(true);
+  });
+
+  it('keeps a metric and value copied from the cited sentence', async () => {
+    const text = 'Our router improves accuracy by 3.2 points compared to the dense baseline.';
+    const metricSections = [{ id: 's1', charStart: 0, charEnd: text.length, text }];
+    const { provider } = scriptedProvider([
+      completion(
+        sectionAnswer({
+          sectionId: 's1',
+          summary: 'The router beats the dense baseline.',
+          claims: [
+            {
+              id: 'c1',
+              text: 'Accuracy improves by 3.2 points.',
+              kind: 'result',
+              metric: 'accuracy',
+              value: '3.2 points',
+              comparison: 'vs. the dense baseline',
+              cites: [1],
+            },
+          ],
+        }),
+        10,
+        5,
+      ),
+      completion('{"tldr":"The router improves accuracy."}', 30, 15),
+    ]);
+
+    const result = await generateLocalBrief(provider, {
+      source,
+      sections: metricSections,
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.brief.sections[0]?.claims[0]).toMatchObject({
+      metric: 'accuracy',
+      value: '3.2 points',
+      comparison: 'vs. the dense baseline',
+    });
+    expect(result.value.attempts).toBe(2);
+  });
+
+  it('skips a section whose copied value is not in the cited sentence', async () => {
+    const text = 'Our router improves accuracy by 3.2 points compared to the dense baseline.';
+    const metricSections = [{ id: 's1', charStart: 0, charEnd: text.length, text }, sections[1]!];
+    const badNumber = sectionAnswer({
+      sectionId: 's1',
+      summary: 'The router beats the dense baseline.',
+      claims: [
+        {
+          id: 'c1',
+          text: 'Accuracy improves by 9.9 points.',
+          kind: 'result',
+          metric: 'accuracy',
+          value: '9.9 points',
+          cites: [1],
+        },
+      ],
+    });
+    const { provider, requests } = scriptedProvider([
+      completion(badNumber, 10, 5),
+      completion(badNumber, 20, 6),
+      completion(
+        sectionAnswer({
+          sectionId: 's2',
+          summary: 'Results hold across model sizes.',
+          claims: [{ id: 'c1', text: 'Gains hold.', kind: 'claim', cites: [1] }],
+        }),
+        30,
+        7,
+      ),
+      completion('{"tldr":"A paper summary."}', 40, 8),
+    ]);
+
+    const result = await generateLocalBrief(provider, {
+      source,
+      sections: metricSections,
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(requests).toHaveLength(4);
+    // The strict v4 number rule reached the local retry turn.
+    expect(requests[1]?.user).toContain('E_BRIEF_NUMBER');
+    expect(requests[1]?.user).toContain('Copy metric and value exactly');
+    if (!result.ok) return;
+    expect(result.value.brief.sections.map((section) => section.sectionId)).toEqual(['s2']);
+    expect(result.value.attempts).toBe(4);
   });
 
   it('truncates an over-long tldr to sixty words and keeps the brief valid', async () => {
@@ -331,7 +488,7 @@ describe('generateLocalBrief', () => {
     if (!result.ok) return;
     expect(result.value.brief.tldr.endsWith('w60')).toBe(true);
     expect(result.value.brief.tldr).not.toContain('w61');
-    expect(wordCount(result.value.brief.tldr)).toBeLessThanOrEqual(60);
+    expect(wordCount(result.value.brief.tldr)).toBeLessThanOrEqual(TLDR_MAX_WORDS);
     expect(briefSchema.safeParse(result.value.brief).success).toBe(true);
   });
 });

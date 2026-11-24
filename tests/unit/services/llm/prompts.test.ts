@@ -8,6 +8,7 @@ import {
   SECTION_CHAR_BUDGET,
   TRUNCATION_MARKER,
   buildBriefPrompt,
+  buildLocalSynthesisPrompt,
   promptVersionForProfile,
 } from '../../../../src/services/llm/prompts';
 
@@ -235,10 +236,10 @@ describe('buildBriefPrompt local profile', () => {
     },
   ];
 
-  it('renders numbered sentences and returns brief-local@1', () => {
+  it('renders numbered sentences and returns brief-local@2', () => {
     const build = buildBriefPrompt({ source, sections: localSections, profile: 'local' });
 
-    expect(build.promptVersion).toBe('brief-local@1');
+    expect(build.promptVersion).toBe('brief-local@2');
     expect(build.promptVersion).toBe(LOCAL_PROMPT_VERSION);
     expect(build.prompt).toContain(
       '## id: s1\n0-66\n[1] We introduce a routing policy.\n[2] It sends each token to two experts.',
@@ -248,6 +249,17 @@ describe('buildBriefPrompt local profile', () => {
       'We introduce a routing policy.',
       'It sends each token to two experts.',
     ]);
+  });
+
+  it('asks for a result outcome marker and copied metric fields', () => {
+    const { prompt } = buildBriefPrompt({ source, sections: localSections, profile: 'local' });
+
+    expect(prompt).toContain('A `result` must report an outcome');
+    expect(prompt).toContain('"metric": "accuracy"');
+    expect(prompt).toContain('"value": "3.2 points"');
+    expect(prompt).toContain('"comparison": "vs. the dense baseline"');
+    expect(prompt).toContain('must appear in a cited sentence');
+    expect(prompt).not.toContain('{{');
   });
 
   it('numbers the kept head and tail around the truncation line', () => {
@@ -292,5 +304,59 @@ describe('buildBriefPrompt local profile', () => {
     expect(promptVersionForProfile(undefined)).toBe(PROMPT_VERSION);
     expect(promptVersionForProfile('standard')).toBe(PROMPT_VERSION);
     expect(promptVersionForProfile('local')).toBe(LOCAL_PROMPT_VERSION);
+  });
+});
+
+describe('buildLocalSynthesisPrompt', () => {
+  const summaries = [
+    {
+      sectionId: 's1',
+      summary: 'The method routes each token to two experts.',
+      claims: [],
+    },
+    {
+      sectionId: 's2',
+      summary: 'Results hold across model sizes.',
+      claims: [],
+    },
+  ];
+
+  it('interpolates every placeholder from the v2 synthesis contract', () => {
+    const prompt = buildLocalSynthesisPrompt({
+      source: { ...source, abstract: 'Sparse routing keeps accuracy on three model sizes.' },
+      sections: summaries,
+    });
+
+    expect(prompt).toContain('Title: Routing at Scale');
+    expect(prompt).toContain('Authors: Ada Lovelace, Grace Hopper');
+    expect(prompt).toContain('Year: 2024');
+    expect(prompt).toContain('Abstract: Sparse routing keeps accuracy on three model sizes.');
+    expect(prompt).toContain(
+      '## id: s1\nThe method routes each token to two experts.\n\n## id: s2\nResults hold across model sizes.',
+    );
+    expect(prompt).not.toContain('{{');
+  });
+
+  it('asks for tldr, overview and tags with the hosted bounds', () => {
+    const prompt = buildLocalSynthesisPrompt({ source, sections: summaries });
+
+    expect(prompt).toContain('"tldr"');
+    expect(prompt).toContain('"overview"');
+    expect(prompt).toContain('"tags"');
+    expect(prompt).toContain('at most 60 words');
+    expect(prompt).toContain('at most 40 words');
+    expect(prompt).toContain('at most 8 strings');
+    expect(prompt).toContain('negative-result');
+    expect(prompt).toContain('Abstract: Unknown');
+  });
+
+  it('renders a section summary without letting it fill a placeholder', () => {
+    const prompt = buildLocalSynthesisPrompt({
+      source,
+      sections: [{ sectionId: 's1', summary: 'Literal {{TITLE}} text.', claims: [] }],
+    });
+
+    expect(prompt).toContain('## id: s1\nLiteral {{TITLE}} text.');
+    expect(prompt).toContain('Title: Routing at Scale');
   });
 });

@@ -1,27 +1,43 @@
 /**
- * Per-section brief generation for a local model (brief-local@1).
+ * Per-section brief generation for a local model (brief-local@2).
  *
  * A single whole-paper call asks a small model for every section at once; with
  * a 4B model that tends to emit one section and often fails a quote. This
  * runner asks for one section at a time, sequentially, through the same
  * `generateBrief` wrapper, then merges the successful section briefs and asks
- * for one paper-level tldr.
+ * one synthesis call for the paper-level fields.
+ *
+ * v2 changes:
+ * - each section answer is validated with that section's text as grounding, so
+ *   the v4 outcome and copied-number rules apply exactly as on the hosted path;
+ * - `prompts/brief.local.synthesis.v2.md` asks for `tldr`, `overview` and
+ *   `tags` in one call, replacing the old tldr-only inline turn;
+ * - `overview` and `tags` are extras: when the final merge validation rejects
+ *   them (a tag that is not a study type and not in the title or abstract), the
+ *   tags are dropped and the validation is retried, then the overview, and the
+ *   base brief is the last resort. A stray tag must not cost a runnable brief.
  *
  * Failure rules:
  * - a failed section is skipped; it never fails the whole brief,
- * - a failed tldr call falls back to the first per-section tldr and then to the
- *   first section summary,
- * - the merged brief is validated once; a validation failure is `E_LLM_SCHEMA`.
+ * - a failed synthesis call falls back to the first per-section tldr and then
+ *   to the first section summary, and contributes no overview or tags,
+ * - the merged brief is validated once (with the drop-invalid-extras retries
+ *   above); a failure of the plain merge is `E_LLM_SCHEMA`.
  *
- * Only the section text is sent; no prompt text is repeated in an error.
+ * Only the section text and summaries are sent; no prompt text is repeated in
+ * an error.
  */
 
 import { z } from 'zod';
 import {
   MAX_OPEN_QUESTIONS,
+  MAX_TAGS,
   MAX_TERMS,
   TLDR_MAX_WORDS,
+  overviewSchema,
+  tagSchema,
   type Brief,
+  type BriefOverview,
   type BriefSection,
   type BriefTerm,
 } from '../../lib/brief/schema';
@@ -33,7 +49,12 @@ import {
 import type { TruncationEntry } from '../../lib/brief/truncation';
 import { wordCount } from '../../lib/text/sentences';
 import { generateBrief, type BriefGenerationError, type BriefUsage } from '../llm/brief';
-import type { BriefPromptSection, BriefPromptSource } from '../llm/prompts';
+import {
+  LOCAL_SYNTHESIS_MAX_OUTPUT_TOKENS,
+  buildLocalSynthesisPrompt,
+  type BriefPromptSection,
+  type BriefPromptSource,
+} from '../llm/prompts';
 import type { LlmProvider, TokenUsage } from '../llm/provider';
 
 export interface GenerateLocalBriefOptions {
@@ -51,15 +72,30 @@ export interface LocalBriefResult {
   truncation: TruncationEntry[];
 }
 
-const TLDR_SYSTEM_PROMPT =
-  'You summarise research papers. Return STRICT JSON only with one key, tldr.';
+export const LOCAL_SYNTHESIS_SYSTEM_PROMPT =
+  'You summarise research papers. Return STRICT JSON only with keys tldr, overview and tags.';
 
 const NO_SECTION_MESSAGE =
   'The local model did not return a usable section; try again or switch model.';
 
 const MERGE_MESSAGE = 'The local model returned an incomplete brief; try again or switch model.';
 
-const tldrAnswerSchema = z.object({ tldr: z.string() });
+/**
+ * The synthesis answer, split so one bad field cannot discard the others: the
+ * tldr is taken when it is a string, and `overview` and `tags` each pass or
+ * fail their own schema. `parseSynthesisAnswer` trims and caps the tldr.
+ */
+const synthesisShapeSchema = z.object({
+  tldr: z.unknown().optional(),
+  overview: z.unknown().optional(),
+  tags: z.unknown().optional(),
+});
+
+interface LocalSynthesis {
+  tldr?: string;
+  overview?: BriefOverview;
+  tags?: string[];
+}
 
 function addUsage(total: BriefUsage, next: TokenUsage | undefined): BriefUsage {
   return {
@@ -108,31 +144,34 @@ function collectQuestions(target: string[], seen: Set<string>, questions: readon
   }
 }
 
-/** The user turn for the paper-level tldr: title plus every kept section summary. */
-function buildTldrUserTurn(title: string, sections: readonly BriefSection[]): string {
-  return [
-    `Paper title: ${title}`,
-    '',
-    'Section summaries:',
-    ...sections.map((section) => `- ${section.summary}`),
-    '',
-    'Write one paragraph of at most 60 words that summarises the paper, grounded only in these section summaries.',
-    'Return STRICT JSON only, with the single key tldr: {"tldr":"..."}.',
-  ].join('\n');
-}
-
-function parseTldrAnswer(text: string): string | undefined {
+/**
+ * Parse the synthesis answer field by field. A missing or malformed field is
+ * dropped alone: the tldr still reaches `chooseTldr`, and an invalid tag array
+ * costs only the tags, never the brief.
+ */
+function parseSynthesisAnswer(text: string): LocalSynthesis {
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
-    return undefined;
+    return {};
   }
 
-  const parsed = tldrAnswerSchema.safeParse(value);
-  if (!parsed.success) return undefined;
-  const trimmed = parsed.data.tldr.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+  const shape = synthesisShapeSchema.safeParse(value);
+  if (!shape.success) return {};
+
+  const tldr =
+    typeof shape.data.tldr === 'string' && shape.data.tldr.trim().length > 0
+      ? shape.data.tldr.trim()
+      : undefined;
+  const overview = overviewSchema.safeParse(shape.data.overview);
+  const tags = z.array(tagSchema).max(MAX_TAGS).safeParse(shape.data.tags);
+
+  return {
+    ...(tldr === undefined ? {} : { tldr }),
+    ...(overview.success ? { overview: overview.data } : {}),
+    ...(tags.success && tags.data.length > 0 ? { tags: tags.data } : {}),
+  };
 }
 
 /** Parsed tldr, then the first per-section tldr, then the first section summary. */
@@ -152,10 +191,46 @@ function chooseTldr(
   return capWords(firstSummary ?? '', TLDR_MAX_WORDS);
 }
 
+/** The base brief plus whatever paper-level extras the synthesis produced. */
+function mergeCandidate(base: Brief, extras: LocalSynthesis): Brief {
+  return {
+    ...base,
+    ...(extras.overview === undefined ? {} : { overview: extras.overview }),
+    ...(extras.tags === undefined ? {} : { tags: extras.tags }),
+  };
+}
+
+/**
+ * Merge validation with drop-invalid-extras: both extras first, then without
+ * tags, then the plain base. The base was validated section by section, so it
+ * is always the safe answer; a tag outside the title and abstract costs the
+ * tags, not the brief, and an odd overview costs only the overview. Any
+ * failure of the plain base is still reported as the merge error.
+ */
+function validateMergedBrief(
+  base: Brief,
+  extras: LocalSynthesis,
+  options: { sectionIds: readonly string[]; groundingText: string },
+): Result<Brief, BriefValidationError[]> {
+  const candidates: Brief[] = [mergeCandidate(base, extras)];
+  if (extras.tags !== undefined)
+    candidates.push(mergeCandidate(base, { ...extras, tags: undefined }));
+  candidates.push(base);
+
+  let lastFailure: Result<Brief, BriefValidationError[]> | undefined;
+  for (const candidate of candidates) {
+    const checked = validateBriefCandidate(candidate, options);
+    if (checked.ok) return checked;
+    lastFailure = checked;
+  }
+  // `candidates` always ends with `base`, so a failure was recorded above.
+  return lastFailure ?? validateBriefCandidate(base, options);
+}
+
 /**
  * Generate one brief section at a time, merge the successful ones in input
- * order, then ask for one paper-level tldr. Calls are sequential because this
- * path targets a local model, not a hosted one.
+ * order, then ask for the paper-level tldr, overview and tags. Calls are
+ * sequential because this path targets a local model, not a hosted one.
  */
 export async function generateLocalBrief(
   provider: LlmProvider,
@@ -163,6 +238,12 @@ export async function generateLocalBrief(
 ): Promise<Result<LocalBriefResult, BriefGenerationError>> {
   const sectionIds = options.sections.map((section) => section.id);
   const signal = options.signal === undefined ? {} : { signal: options.signal };
+  // Title + abstract + section text: what the tag rule checks a term against.
+  const groundingText = [
+    options.source.title,
+    options.source.abstract ?? '',
+    ...options.sections.map((section) => section.text),
+  ].join('\n');
 
   let usage: BriefUsage = { inputTokens: 0, outputTokens: 0 };
   let attempts = 0;
@@ -180,6 +261,11 @@ export async function generateLocalBrief(
       source: options.source,
       sections: [section],
       model: options.model,
+      // v2: the section's own text turns on E_BRIEF_KIND and E_BRIEF_NUMBER,
+      // exactly like the hosted path. The quotes are app-written from the cited
+      // sentences, so a copied metric is grounded by construction; an invented
+      // number fails and the section is skipped, which is the honest outcome.
+      groundingText: section.text,
       ...signal,
     });
 
@@ -222,35 +308,35 @@ export async function generateLocalBrief(
     };
   }
 
-  // One extra call for a paper-level tldr. A failure here never fails the brief;
-  // the fallbacks below keep the merged brief renderable.
+  // One extra call for the paper-level fields. A failure here never fails the
+  // brief; the fallbacks below keep the merged brief renderable.
   attempts += 1;
-  let parsedTldr: string | undefined;
+  let synthesis: LocalSynthesis = {};
   try {
-    const tldrResult = await provider.complete({
+    const synthesisResult = await provider.complete({
       model: options.model,
-      system: TLDR_SYSTEM_PROMPT,
-      user: buildTldrUserTurn(options.source.title, mergedSections),
-      maxOutputTokens: 200,
+      system: LOCAL_SYNTHESIS_SYSTEM_PROMPT,
+      user: buildLocalSynthesisPrompt({ source: options.source, sections: mergedSections }),
+      maxOutputTokens: LOCAL_SYNTHESIS_MAX_OUTPUT_TOKENS,
       temperature: 0,
       ...signal,
     });
-    usage = addUsage(usage, tldrResult.usage);
-    parsedTldr = parseTldrAnswer(tldrResult.text);
+    usage = addUsage(usage, synthesisResult.usage);
+    synthesis = parseSynthesisAnswer(synthesisResult.text);
   } catch (error) {
     if (options.signal?.aborted === true) throw error;
   }
 
   const firstSummary = mergedSections[0]?.summary;
   const brief: Brief = {
-    tldr: chooseTldr(parsedTldr, firstSectionTldr, firstSummary),
+    tldr: chooseTldr(synthesis.tldr, firstSectionTldr, firstSummary),
     sections: mergedSections,
     terms,
     openQuestions,
     truncation,
   };
 
-  const validated = validateBriefCandidate(JSON.stringify(brief), { sectionIds });
+  const validated = validateMergedBrief(brief, synthesis, { sectionIds, groundingText });
   if (!validated.ok) {
     return {
       ok: false,

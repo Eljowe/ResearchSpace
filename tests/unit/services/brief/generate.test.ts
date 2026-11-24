@@ -257,7 +257,7 @@ describe('generateGroundedBrief cache identity', () => {
     expect(counter.calls()).toBe(2);
   });
 
-  it('stores brief-local@1 and calls the runner once per section plus the tldr', async () => {
+  it('stores brief-local@2 and calls the runner once per section plus the synthesis', async () => {
     const { base } = freshInput();
     const mock = createMockProvider({ brief: validBrief() });
     const queue = [
@@ -288,7 +288,7 @@ describe('generateGroundedBrief cache identity', () => {
 
     const ready = requireReady(result);
     expect(requests).toHaveLength(3);
-    expect(ready.promptVersion).toBe('brief-local@1');
+    expect(ready.promptVersion).toBe('brief-local@2');
     expect(ready.brief.sections.map((section) => section.sectionId)).toEqual(['s1', 's2']);
     expect(ready.brief.sections[0]?.claims[0]?.quotes[0]?.text).toBe(FIRST);
     expect(ready.brief.sections[1]?.claims[0]?.quotes[0]?.text).toBe(THIRD);
