@@ -1227,6 +1227,7 @@ export default function Library() {
               <option value="added">Added (newest)</option>
               <option value="title">Title (A–Z)</option>
               <option value="year">Year (newest)</option>
+              <option value="lastRead">Last read (newest)</option>
             </select>
           </div>
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildLibraryRows,
+  defaultSortOrder,
   filterLibraryRows,
   LIBRARY_OVERSCAN,
   LIBRARY_ROW_HEIGHT,
@@ -104,6 +105,15 @@ describe('filterLibraryRows', () => {
 
   it('treats null filters as no filter', () => {
     expect(filterLibraryRows(rows, { readingStatus: null, tag: null })).toHaveLength(3);
+  });
+});
+
+describe('defaultSortOrder', () => {
+  it('descends for every key except title', () => {
+    expect(defaultSortOrder('lastRead')).toBe('desc');
+    expect(defaultSortOrder('added')).toBe('desc');
+    expect(defaultSortOrder('year')).toBe('desc');
+    expect(defaultSortOrder('title')).toBe('asc');
   });
 });
 

@@ -83,6 +83,7 @@ import {
   getSourceOverview,
   readSourcePdf,
   setReadingStatus as setSourceReadingStatus,
+  setSourceLastRead,
   type SourceOverview,
 } from '../../services/sources';
 import {
@@ -495,6 +496,19 @@ function ReaderArticle() {
     lookup: sourceLookup,
     pdfStatus: pdfState.status,
   });
+
+  /** The source id whose open was already recorded for this visit. */
+  const lastReadRecordedRef = useRef<string | null>(null);
+
+  // Stamp the library's last-read time once the real paper's PDF is up. The
+  // stub and a detached local file have no library row, and a failed write must
+  // never disturb reading, so its error is swallowed.
+  useEffect(() => {
+    if (documentView === 'stub' || detached || pdfState.status !== 'ready') return;
+    if (lastReadRecordedRef.current === effectiveSourceId) return;
+    lastReadRecordedRef.current = effectiveSourceId;
+    void setSourceLastRead(effectiveSourceId).catch(() => {});
+  }, [documentView, detached, effectiveSourceId, pdfState.status]);
 
   /**
    * The stub brief's summary/claims split. The real pane owns its own through
