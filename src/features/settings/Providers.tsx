@@ -23,9 +23,11 @@ import {
   saveLlmSettings,
 } from '../../services/settings';
 import { monthlyUsage } from '../../services/brief/generate';
+import { testConnection, type ConnectionTestOutcome } from '../../services/llm/testConnection';
 import LocalModelCard from './LocalModelCard';
 import { CUSTOM_MODEL_VALUE, modelFieldState, modelOptions } from './modelChoice';
 import { approxModelDownloadBytes } from './localSetupModel';
+import { connectionLine, connectionTone } from './testConnectionModel';
 
 interface ErrorInfo {
   code: string;
@@ -89,6 +91,9 @@ export default function Providers(): JSX.Element {
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<ErrorInfo | null>(null);
 
+  const [testing, setTesting] = useState(false);
+  const [testOutcome, setTestOutcome] = useState<ConnectionTestOutcome | null>(null);
+
   const [keyStatus, setKeyStatus] = useState<LlmKeyStatus>(NO_KEY_STATUS);
   const [keyInput, setKeyInput] = useState('');
   const [keyBusy, setKeyBusy] = useState(false);
@@ -100,6 +105,8 @@ export default function Providers(): JSX.Element {
   const deleteCancelRef = useRef<HTMLButtonElement>(null);
   const keyInputRef = useRef<HTMLInputElement>(null);
   const deleteReturnFocus = useRef(false);
+  /** Bumped whenever the tested pair changes, so a late result is discarded. */
+  const connectionRunRef = useRef(0);
 
   const [usage, setUsage] = useState<MonthUsage | null>(null);
   const [usageStatus, setUsageStatus] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
@@ -179,6 +186,14 @@ export default function Providers(): JSX.Element {
       cancelled = true;
     };
   }, [provider, browserMode]);
+
+  // A result belongs to the provider and model it ran against; changing either
+  // makes it stale, so it disappears rather than describing a different pair.
+  useEffect(() => {
+    connectionRunRef.current += 1;
+    setTestOutcome(null);
+    setTesting(false);
+  }, [provider, model]);
 
   /**
    * The local card reports its tags after every successful read; keep the
@@ -303,6 +318,24 @@ export default function Providers(): JSX.Element {
       setSaveError(describeError(error));
     } finally {
       setSaving(false);
+    }
+  }
+
+  /**
+   * Ask the resolved provider one short question. The service never throws;
+   * a failure is an outcome so the button can offer a retry. A result that
+   * arrives after the selection changed is dropped.
+   */
+  async function handleTestConnection(): Promise<void> {
+    const run = connectionRunRef.current + 1;
+    connectionRunRef.current = run;
+    setTesting(true);
+    setTestOutcome(null);
+    try {
+      const outcome = await testConnection();
+      if (connectionRunRef.current === run) setTestOutcome(outcome);
+    } finally {
+      if (connectionRunRef.current === run) setTesting(false);
     }
   }
 
@@ -547,6 +580,36 @@ export default function Providers(): JSX.Element {
                 />
                 <span className="field__hint">0 means no limit tracked.</span>
               </div>
+            </div>
+
+            {/* One button for the configured provider/model pair. That pair is
+                what the brief pipeline resolves, so a per-card test would test
+                a configuration the next brief would not use. */}
+            <div
+              className="form-row"
+              style={{ marginTop: 12, alignItems: 'center', gap: 10, flexWrap: 'wrap' }}
+            >
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={() => void handleTestConnection()}
+                disabled={testing}
+              >
+                {testing ? 'Testing…' : 'Test connection'}
+              </button>
+              {testOutcome !== null ? (
+                <p
+                  className="key-meta"
+                  role={testOutcome.status === 'ok' ? 'status' : 'alert'}
+                  style={{
+                    margin: 0,
+                    color:
+                      connectionTone(testOutcome) === 'ok' ? 'var(--success)' : 'var(--danger)',
+                  }}
+                >
+                  {connectionLine(testOutcome)}
+                </p>
+              ) : null}
             </div>
 
             <div className="key-meta" role="status">
