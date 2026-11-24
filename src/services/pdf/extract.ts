@@ -367,13 +367,21 @@ async function openDocument(bytes: Uint8Array, opts: ExtractOptions): Promise<Pd
  * source row, so an oversized document fails the job instead of importing and
  * failing later in the reader. Only the document is parsed: no page objects,
  * no text content.
+ *
+ * Contract: the caller's buffer stays usable after this returns. pdf.js
+ * transfers `data.buffer` to its worker, detaching it, and the queue imports
+ * the very same bytes next; so this opens a copy, never the caller's array.
  */
 export async function countPdfPages(bytes: Uint8Array, opts: ExtractOptions = {}): Promise<number> {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) {
     throw new PdfExtractionError('E_PDF_EMPTY', 'countPdfPages expects a non-empty Uint8Array');
   }
 
-  const document = await openDocument(bytes, opts);
+  // Keep the copy: pdf.js transfers `data.buffer` to its worker
+  // (`sendWithPromise("GetDocRequest", docParams, [data.buffer])`), which
+  // detaches the array it was given. The import queue needs these bytes whole.
+  const data = bytes.slice();
+  const document = await openDocument(data, opts);
   try {
     return document.numPages;
   } finally {

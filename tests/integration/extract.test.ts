@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { buildDocIndex } from '../../src/lib/anchor/docIndex';
 import { resolveQuote } from '../../src/lib/anchor/resolve';
 import type { LayoutItem } from '../../src/lib/anchor/types';
-import { extractPaper } from '../../src/services/pdf/extract';
+import { countPdfPages, extractPaper, type PdfJsHandle } from '../../src/services/pdf/extract';
 import { EXTRACTOR_VERSION, type ExtractionResult } from '../../src/services/pdf/schema';
 
 /**
@@ -90,6 +90,30 @@ function formatViolation(
 ): string {
   return `${paper.id} p${item.page} [${kind}] "${item.str.slice(0, 24)}": ${detail}`;
 }
+
+describe('countPdfPages keeps the picked bytes', () => {
+  it('leaves the caller buffer whole when pdf.js detaches the one it receives', async () => {
+    const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]); // "%PDF"
+    const fakePdfJs: PdfJsHandle = {
+      getDocument(params) {
+        // pdf.js transfers `data.buffer` to its worker, which detaches it.
+        structuredClone(params.data, { transfer: [params.data.buffer] });
+        return {
+          promise: Promise.resolve({
+            numPages: 3,
+            getPage: () => {
+              throw new Error('countPdfPages must not read pages');
+            },
+            destroy: async () => {},
+          }),
+        };
+      },
+    };
+
+    await expect(countPdfPages(bytes, { pdfjs: fakePdfJs })).resolves.toBe(3);
+    expect(bytes.byteLength).toBe(4);
+  });
+});
 
 for (const paper of PAPERS) {
   describe(`extraction on ${paper.id} (${paper.producer})`, () => {
