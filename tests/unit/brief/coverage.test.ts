@@ -33,6 +33,7 @@ function makeBrief(sections: readonly { id: string; claims: Claim[] }[]): Brief 
     })),
     terms: [],
     openQuestions: [],
+    truncation: [],
   };
 }
 
