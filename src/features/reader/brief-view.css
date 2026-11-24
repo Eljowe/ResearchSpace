@@ -91,6 +91,19 @@
   font-weight: 550;
 }
 
+/* The one-click offer beside the chips; a ghost action, not another chip. */
+.brief-tags__add {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+
+/* The outcome of that click, under the chips. */
+.brief-tags__status {
+  margin-top: 4px;
+  color: var(--muted-2);
+  font-size: 12px;
+}
+
 /* -- kind filter --------------------------------------------------------- */
 
 .brief-filter {

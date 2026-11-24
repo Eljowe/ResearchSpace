@@ -18,6 +18,7 @@ import { anchorsForClaim, sectionCoverage } from '../../lib/brief/coverage';
 import { estimateBriefCost } from '../../lib/brief/pricing';
 import { briefIssueLines, type BriefValidationError } from '../../lib/brief/validate';
 import { errorMessage } from '../../lib/errors';
+import { TAG_LIMIT_MESSAGE } from '../../lib/tags';
 import type {
   BriefGenerationPhase,
   BriefPipelineError,
@@ -25,6 +26,7 @@ import type {
 } from '../../services/brief/generate';
 import type { BriefUsage } from '../../services/llm/brief';
 import type { ProviderId } from '../../services/llm/provider';
+import { getSourceTags, setSourceTags } from '../../services/tags';
 import {
   ackLineFor,
   attemptsLabel,
@@ -64,6 +66,7 @@ import {
 import { ClaimRow } from './ClaimRow';
 import { CoverageBadge } from './CoverageBadge';
 import { ResizeHandle } from './ResizeHandle';
+import { briefTagAction, type BriefTagOutcome } from './briefTagAdd';
 import { useBriefHeadSplit } from './useBriefHeadSplit';
 import './brief-progress.css';
 import './brief-view.css';
@@ -127,6 +130,11 @@ export interface BriefPaneProps {
   providerResolving?: boolean;
   /** Detected heading per brief section id, used for its label. */
   sectionTitles?: Readonly<Record<string, string>>;
+  /**
+   * The library row this brief belongs to; absent for a detached file, which
+   * then has no library tags to add to and hides the one-click offer.
+   */
+  sourceId?: string;
   /** Shown above a ready brief whose section could not be regenerated. */
   regenerateFailure?: BriefRegenerateFailure;
   onGenerate: () => void;
@@ -149,6 +157,18 @@ const DEFAULT_PROVIDER: BriefProviderInfo = {
   label: providerLabelForId('mock'),
   model: 'mock',
 };
+
+/**
+ * The one-click tag offer's local state. It resets when the brief's tag list
+ * changes, so a regenerated brief offers the action again.
+ */
+type TagAddState =
+  | { status: 'idle' }
+  | { status: 'pending' }
+  | { status: 'added'; count: number }
+  | { status: 'duplicate' }
+  | { status: 'limit' }
+  | { status: 'failed' };
 
 /** Reported by the separator before the head has been measured. */
 const BRIEF_HEAD_REST_HEIGHT = 240;
@@ -195,6 +215,7 @@ export function BriefPane({
   providerIssue,
   providerResolving = false,
   sectionTitles,
+  sourceId,
   regenerateFailure,
   onGenerate,
   onGeneratePerSection,
@@ -219,6 +240,8 @@ export function BriefPane({
   const [previousReady, setPreviousReady] = useState<GroundedBriefReady | null>(null);
   /** The Copy details button confirms the write for the current failure. */
   const [detailsCopied, setDetailsCopied] = useState(false);
+  /** The one-click tag offer's state; reset below while the tags change. */
+  const [tagAdd, setTagAdd] = useState<TagAddState>({ status: 'idle' });
 
   useEffect(() => {
     if (state.status === 'ready') setPreviousReady(state.result);
@@ -288,6 +311,15 @@ export function BriefPane({
   const contribution = glanceFields.find((field) => field.key === 'contribution');
   const glanceDetails = glanceFields.filter((field) => field.key !== 'contribution');
   const tags = ready === null ? [] : tagChips(ready.brief.tags);
+  /**
+   * A regeneration can change the chips, so a previous "Added" or rejection
+   * belongs to the old list and is cleared. The join is the identity: chip
+   * objects are rebuilt on every render.
+   */
+  const tagAddKey = tags.map((chip) => chip.tag).join('\u0000');
+  useEffect(() => {
+    setTagAdd({ status: 'idle' });
+  }, [tagAddKey]);
   const truncationNotice =
     ready === null ? null : briefTruncationNotice(ready.brief, sectionTitles);
   const skippedNotice = ready === null ? null : briefSkippedNotice(ready.brief, sectionTitles);
@@ -306,6 +338,22 @@ export function BriefPane({
     visibleClaimCount === counts.all
       ? `${visibleClaimCount} claim${visibleClaimCount === 1 ? '' : 's'} shown.`
       : `${visibleClaimCount} of ${counts.all} claims shown.`;
+  const tagAddLine =
+    tagAdd.status === 'added'
+      ? `Added ${tagAdd.count} tag${tagAdd.count === 1 ? '' : 's'} to this paper.`
+      : tagAdd.status === 'duplicate'
+        ? 'These tags are already on this paper.'
+        : tagAdd.status === 'limit'
+          ? TAG_LIMIT_MESSAGE
+          : tagAdd.status === 'failed'
+            ? 'The tags could not be added. Try again.'
+            : null;
+  const tagAddLabel =
+    tagAdd.status === 'pending'
+      ? 'Adding…'
+      : tagAdd.status === 'added'
+        ? 'Added'
+        : 'Add to library tags';
 
   const claimNumbers = new Map<string, number>();
   if (ready !== null) {
@@ -385,6 +433,33 @@ export function BriefPane({
 
   const issueLines =
     state.status === 'failed' ? briefIssueLines(state.issues ?? state.error.issues) : [];
+
+  /**
+   * Copies every grounded chip to the paper's library tags. The decision is
+   * pure and the service normalises as well, so the pane can name a duplicate
+   * or the cap without attempting the write.
+   */
+  async function addBriefTags(): Promise<void> {
+    if (sourceId === undefined || tags.length === 0 || tagAdd.status === 'pending') return;
+
+    setTagAdd({ status: 'pending' });
+    try {
+      const current = await getSourceTags(sourceId);
+      const action: BriefTagOutcome = briefTagAction(current.tags, tags);
+      if (action.kind === 'duplicate') {
+        setTagAdd({ status: 'duplicate' });
+        return;
+      }
+      if (action.kind === 'limit') {
+        setTagAdd({ status: 'limit' });
+        return;
+      }
+      await setSourceTags(sourceId, action.tags);
+      setTagAdd({ status: 'added', count: action.added.length });
+    } catch {
+      setTagAdd({ status: 'failed' });
+    }
+  }
 
   /**
    * The live status line while a brief is busy, and the elapsed counter beside
@@ -491,25 +566,43 @@ export function BriefPane({
         ) : null}
 
         {tags.length > 0 ? (
-          <div className="brief-tags">
-            <span className="brief-tags__label">Tags</span>
-            <span className="brief-tags__list">
-              {tags.map((chip) => (
-                <span
-                  key={chip.tag}
-                  className={chip.studyType === null ? 'brief-tag' : 'brief-tag brief-tag--study'}
-                  title={
-                    chip.studyType === null
-                      ? 'Copied from the paper title or abstract.'
-                      : 'Study type from the brief overview; a term tag is copied from the title or abstract.'
-                  }
+          <>
+            <div className="brief-tags">
+              <span className="brief-tags__label">Tags</span>
+              <span className="brief-tags__list">
+                {tags.map((chip) => (
+                  <span
+                    key={chip.tag}
+                    className={chip.studyType === null ? 'brief-tag' : 'brief-tag brief-tag--study'}
+                    title={
+                      chip.studyType === null
+                        ? 'Copied from the paper title or abstract.'
+                        : 'Study type from the brief overview; a term tag is copied from the title or abstract.'
+                    }
+                  >
+                    {chip.studyType === null ? null : <span className="sr-only">Study type: </span>}
+                    {chip.label}
+                  </span>
+                ))}
+              </span>
+              {sourceId === undefined ? null : (
+                <button
+                  type="button"
+                  className="btn btn--sm btn--ghost brief-tags__add"
+                  disabled={tagAdd.status === 'pending' || tagAdd.status === 'added'}
+                  title="Copies the brief's grounded tags to this paper's library tags."
+                  onClick={() => void addBriefTags()}
                 >
-                  {chip.studyType === null ? null : <span className="sr-only">Study type: </span>}
-                  {chip.label}
-                </span>
-              ))}
-            </span>
-          </div>
+                  {tagAddLabel}
+                </button>
+              )}
+            </div>
+            {tagAddLine === null ? null : (
+              <p className="brief-tags__status" role="status" aria-live="polite">
+                {tagAddLine}
+              </p>
+            )}
+          </>
         ) : null}
 
         {ready !== null ? (

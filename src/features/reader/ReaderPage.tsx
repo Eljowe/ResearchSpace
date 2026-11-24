@@ -3402,6 +3402,7 @@ function ReaderArticle() {
                 {...(briefProviderIssue === null ? {} : { providerIssue: briefProviderIssue })}
                 {...(regenerateFailure === null ? {} : { regenerateFailure })}
                 sectionTitles={sectionTitles}
+                sourceId={detached ? undefined : effectiveSourceId}
                 onGenerate={() => void handleGenerateBrief()}
                 onGeneratePerSection={() => void handleGenerateBrief('per-section')}
                 onUseLocalModel={() => void handleUseLocalModel()}
