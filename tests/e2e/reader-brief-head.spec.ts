@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 
 // The first navigation transforms the lazy reader chunk (including pdf.js) on a
-// cold Vite server; allow more than the default 30 s on this machine.
-test.describe.configure({ timeout: 90_000 });
+// cold Vite server, and under a full-suite run that cold-chunk import can take a
+// minute on its own; allow more than the default 30 s on this machine.
+test.describe.configure({ timeout: 150_000 });
 
 /**
  * The brief summary/claims split (TASKS M6-14).
@@ -273,8 +274,10 @@ test('the real brief summary split follows the pointer and stores its height', a
   await page.setViewportSize({ width: 1440, height: 900 });
   await importAndOpen(page);
 
+  // The synthetic import plus the reader's cold chunk are what make this wait
+  // long: on a full-suite run the transform has not settled after 60 s.
   const pane = page.locator('#reader-brief .brief-pane');
-  await expect(pane).toBeVisible({ timeout: 60_000 });
+  await expect(pane).toBeVisible({ timeout: 90_000 });
 
   // Extraction runs after the route opens; the empty state's action stays
   // disabled until the synthetic page yields its one section.

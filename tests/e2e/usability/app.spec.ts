@@ -464,7 +464,9 @@ test('settings: mock provider, theme, bogus key', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/#/settings');
 
-  await expect(page.getByRole('heading', { name: 'Providers and privacy' })).toBeVisible();
+  // SETTINGS-IA: the page title is now `Settings` over the section tab strip;
+  // Providers is the default panel, so its radiogroup follows this heading.
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await expect(page.getByRole('radiogroup', { name: 'LLM provider' })).toBeVisible();
 
   await capture(page, 'settings-1440.png');
