@@ -214,6 +214,36 @@ test('flow 2: status filter, sort, selection, keyboard', async ({ page }) => {
   expect(errors, errors.join('\n')).toEqual([]);
 });
 
+test('opening a paper while the view write is pending still opens the reader', async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors = trackErrors(page);
+
+  // The view reaches the URL after a settle delay; a fake clock lets the test
+  // fire that write while the reader's lazy chunk is still loading.
+  await page.clock.install();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+
+  const rows = page.locator('tbody tr.library-row');
+  await expect(rows).toHaveCount(6);
+
+  // A row click schedules the write; nothing has been committed yet.
+  await rows.first().locator('td.library-table__cell--authors').click();
+  await expect(rows.first()).toHaveAttribute('aria-current', 'true');
+
+  const list = page.locator('.library-table__scroll');
+  await list.focus();
+  await page.keyboard.press('Enter');
+
+  // Let any surviving settle timer fire mid-navigation.
+  await page.clock.runFor(200);
+
+  await expect(page).toHaveURL(/\/reader\/src-\d+$/);
+  await expect(page.locator('.reader')).toBeVisible();
+
+  expect(errors, errors.join('\n')).toEqual([]);
+});
+
 test('flow 3: metadata panel on the long-titled paper at 1100', async ({ page }) => {
   test.setTimeout(90_000);
   const errors = trackErrors(page);

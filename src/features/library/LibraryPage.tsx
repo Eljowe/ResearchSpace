@@ -313,16 +313,39 @@ export default function Library() {
     [sort, order, statusFilter, tagFilter, selectedId],
   );
 
+  // A write that is still waiting for the settle delay. Opening a paper commits
+  // it first: the reader route's chunk can outlast the delay, and a `replace`
+  // fired mid-transition would undo the navigation (M1-06).
+  const pendingViewWrite = useRef<{ params: URLSearchParams; timer: number } | null>(null);
+
   useEffect(() => {
     const current = searchParams.toString();
     const next = withLibraryView(searchParams, view);
     if (next.toString() === current) return undefined;
 
     const timer = window.setTimeout(() => {
+      pendingViewWrite.current = null;
       setSearchParams(next, { replace: true });
     }, LIBRARY_URL_SETTLE_MS);
-    return () => window.clearTimeout(timer);
+    pendingViewWrite.current = { params: next, timer };
+    return () => {
+      window.clearTimeout(timer);
+      pendingViewWrite.current = null;
+    };
   }, [view, searchParams, setSearchParams]);
+
+  /**
+   * Commits a view write that is still settling. Called on the way to the
+   * reader so the pending `replace` cannot fire during the lazy chunk load and
+   * leave the URL on the library with no reader mounted.
+   */
+  const flushViewWrite = useCallback((): void => {
+    const pending = pendingViewWrite.current;
+    if (pending === null) return;
+    pendingViewWrite.current = null;
+    window.clearTimeout(pending.timer);
+    setSearchParams(pending.params, { replace: true });
+  }, [setSearchParams]);
 
   const openImport = useCallback(
     (paths: readonly string[] = [], files: readonly File[] = []): void => {
@@ -1107,6 +1130,8 @@ export default function Library() {
 
     if ((event.key === 'Enter' || event.key === 'o') && selectedId !== null) {
       event.preventDefault();
+      // Settle the view write first: it must not fire while the reader loads.
+      flushViewWrite();
       navigate(`/reader/${selectedId}`);
     }
   };
@@ -1600,6 +1625,8 @@ export default function Library() {
           }}
           onOpen={(sourceId) => {
             closeImport();
+            // Settle the view write first: it must not fire while the reader loads.
+            flushViewWrite();
             navigate(`/reader/${sourceId}`);
           }}
           onClose={closeImport}
@@ -1614,6 +1641,8 @@ export default function Library() {
           onClose={() => setDuplicate(null)}
           onOpen={(sourceId) => {
             setDuplicate(null);
+            // Settle the view write first: it must not fire while the reader loads.
+            flushViewWrite();
             navigate(`/reader/${sourceId}`);
           }}
           onMerged={handleMerged}
