@@ -879,7 +879,7 @@ test('the notes margin width survives a reload and its handle follows the pane',
  * The caller has already asserted the separator is visible.
  */
 async function readHandleRest(page: Page, label: string): Promise<HandleRest> {
-  return page.getByRole('separator', { name: label }).evaluate((handle) => {
+  return page.getByRole('separator', { name: label, exact: true }).evaluate((handle) => {
     const grip = handle.querySelector<HTMLElement>('.resize-handle__grip');
     const box = handle.getBoundingClientRect();
     const gripBox = grip?.getBoundingClientRect();
@@ -1006,7 +1006,7 @@ test('every pane boundary shows a draggable grip at rest', async ({ page }) => {
 
   await shootBoundary(
     page,
-    page.getByRole('separator', { name: 'Resize brief' }),
+    page.getByRole('separator', { name: 'Resize brief', exact: true }),
     'handle-brief-1920x1080',
   );
 
@@ -1096,7 +1096,7 @@ test('the brief resizes past its old 520 px maximum at 1440x900', async ({ page 
   await expect(page.locator('#reader-rail')).toBeHidden();
   await settleLayout(page);
 
-  const handle = page.getByRole('separator', { name: 'Resize brief' });
+  const handle = page.getByRole('separator', { name: 'Resize brief', exact: true });
   const box = await handle.boundingBox();
   expect(box, 'the brief resize handle has no box').not.toBeNull();
   if (box === null) return;
