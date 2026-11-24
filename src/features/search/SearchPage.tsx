@@ -3,8 +3,14 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { SearchIcon } from '../../components/Icons';
 import { messageFor } from '../../lib/errors';
 import type { SearchHit } from '../../services/contracts';
-import { searchAll } from '../../services/search';
+import { backfillSourceBodies, searchAll } from '../../services/search';
 import { activeProjectOf, useProjects } from '../projects/projectStore';
+import {
+  addRecentSearch,
+  clearRecentSearches,
+  readRecentSearches,
+  writeRecentSearches,
+} from './recentSearches';
 import { groupSearchResults, searchHitPath, splitSnippetMarks } from './searchModel';
 import './search.css';
 
@@ -12,6 +18,7 @@ const SUGGESTIONS = ['routing', 'transformers', 'retrieval', 'attention'];
 const DEBOUNCE_MS = 200;
 
 type SearchState = 'idle' | 'loading' | 'ready' | 'failed';
+type RebuildState = 'idle' | 'working' | 'done' | 'failed';
 
 function HighlightedSnippet({ snippet }: { snippet: string }) {
   const segments = splitSnippetMarks(snippet);
@@ -56,6 +63,10 @@ export default function Search() {
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [widen, setWiden] = useState(false);
+  const [recent, setRecent] = useState<string[]>(() => readRecentSearches());
+  const [rebuild, setRebuild] = useState<RebuildState>('idle');
+  const [rebuildMessage, setRebuildMessage] = useState<string | null>(null);
+  const [rebuildError, setRebuildError] = useState<string | null>(null);
 
   // A project switch returns the results header to the scoped view.
   useEffect(() => {
@@ -119,6 +130,19 @@ export default function Search() {
   const groups = useMemo(() => groupSearchResults(hits), [hits]);
   const total = hits.length;
 
+  const remember = (query: string): void => {
+    const next = addRecentSearch(recent, query);
+    setRecent(next);
+    writeRecentSearches(next);
+  };
+
+  const resetRebuild = (): void => {
+    setRebuild('idle');
+    setRebuildMessage(null);
+    setRebuildError(null);
+  };
+
+  /** Records only a submitted query, never the debounced draft. */
   const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const next = new URLSearchParams(params);
@@ -126,6 +150,39 @@ export default function Search() {
     if (trimmed.length === 0) next.delete('q');
     else next.set('q', trimmed);
     setParams(next, { replace: true });
+    resetRebuild();
+    if (trimmed.length > 0) remember(trimmed);
+  };
+
+  const handleClearRecent = (): void => {
+    clearRecentSearches();
+    setRecent([]);
+  };
+
+  const handleRebuild = (): void => {
+    setRebuild('working');
+    setRebuildMessage(null);
+    setRebuildError(null);
+
+    backfillSourceBodies()
+      .then((result) => {
+        if (result === undefined) {
+          setRebuild('done');
+          setRebuildMessage('Rebuilding the index needs the desktop app.');
+          return;
+        }
+
+        setRebuild('done');
+        const failures = result.failed > 0 ? ` ${result.failed} could not be refreshed.` : '';
+        setRebuildMessage(
+          `Refreshed ${result.updated} papers; ${result.skipped} had no stored text.${failures}`,
+        );
+        setReloadToken((token) => token + 1);
+      })
+      .catch((caught: unknown) => {
+        setRebuild('failed');
+        setRebuildError(messageFor(caught));
+      });
   };
 
   return (
@@ -196,31 +253,92 @@ export default function Search() {
           ) : null}
 
           {state === 'failed' ? (
-            <div className="library-notice" role="alert" style={{ marginTop: 10 }}>
-              <p>Search index unavailable. {error}</p>
-              <button
-                type="button"
-                className="btn btn--sm"
-                onClick={() => setReloadToken((token) => token + 1)}
-              >
-                Retry
-              </button>
+            <div className="library-notice" style={{ marginTop: 10 }}>
+              <p role="alert">Search index unavailable. {error}</p>
+              <div className="chip-row" style={{ marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => setReloadToken((token) => token + 1)}
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={handleRebuild}
+                  disabled={rebuild === 'working'}
+                >
+                  Rebuild index
+                </button>
+              </div>
             </div>
           ) : null}
 
+          {rebuild === 'working' || rebuildMessage !== null ? (
+            <p className="field__hint" role="status" style={{ marginTop: 10 }}>
+              {rebuild === 'working' ? 'Rebuilding the index…' : rebuildMessage}
+            </p>
+          ) : null}
+
+          {rebuildError !== null ? (
+            <p className="library-notice" role="alert" style={{ marginTop: 10 }}>
+              {rebuildError}
+            </p>
+          ) : null}
+
           {urlQuery.length === 0 ? (
-            <div className="chip-row" style={{ marginTop: 18 }}>
-              {SUGGESTIONS.map((suggestion) => (
-                <Link
-                  key={suggestion}
-                  className="chip"
-                  to={`/search?q=${encodeURIComponent(suggestion)}`}
-                >
-                  <SearchIcon size={12} />
-                  {suggestion}
-                </Link>
-              ))}
-            </div>
+            <>
+              {recent.length > 0 ? (
+                <section className="search-recent" aria-label="Recent searches">
+                  <div className="search-recent__head">
+                    <h2 className="search-group__title">Recent searches</h2>
+                    <button
+                      type="button"
+                      className="btn btn--sm btn--ghost"
+                      aria-label="Clear recent searches"
+                      onClick={handleClearRecent}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  <div className="chip-row">
+                    {recent.map((query) => (
+                      <Link
+                        key={query.toLowerCase()}
+                        className="chip"
+                        to={`/search?q=${encodeURIComponent(query)}`}
+                      >
+                        <SearchIcon size={12} />
+                        {query}
+                      </Link>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+
+              <section className="search-recent" aria-label="Suggested searches">
+                <div className="search-recent__head">
+                  <h2 className="search-group__title">Suggested</h2>
+                </div>
+                <div className="chip-row">
+                  {SUGGESTIONS.map((suggestion) => (
+                    <Link
+                      key={suggestion}
+                      className="chip"
+                      to={`/search?q=${encodeURIComponent(suggestion)}`}
+                      onClick={() => {
+                        resetRebuild();
+                        remember(suggestion);
+                      }}
+                    >
+                      <SearchIcon size={12} />
+                      {suggestion}
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            </>
           ) : null}
 
           {urlQuery.length > 0 && state === 'ready' && total === 0 ? (

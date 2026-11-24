@@ -35,3 +35,30 @@
   outline: 2px solid var(--accent-strong);
   outline-offset: -2px;
 }
+
+/*
+ * Recent searches and the suggested tags on the empty query. Each is a small
+ * labelled row: the heading and the `Clear` action share one line, and the
+ * chips wrap beneath it. The first row sits below the search field; the second
+ * keeps a smaller gap so the pair reads as one block.
+ */
+
+.search-recent {
+  margin-top: 18px;
+}
+
+.search-recent + .search-recent {
+  margin-top: 16px;
+}
+
+.search-recent__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.search-recent__head .search-group__title {
+  margin-bottom: 0;
+}
