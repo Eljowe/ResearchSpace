@@ -244,6 +244,37 @@ test('opening a paper while the view write is pending still opens the reader', a
   expect(errors, errors.join('\n')).toEqual([]);
 });
 
+test('opening from the title link while the view write is pending still opens the reader', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const errors = trackErrors(page);
+
+  // The title is a router `Link`: it navigates on its own, so this checks the
+  // link's own onClick settles the write rather than relying on the toolbar
+  // and keyboard paths.
+  await page.clock.install();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+
+  const rows = page.locator('tbody tr.library-row');
+  await expect(rows).toHaveCount(6);
+
+  // A row click schedules the write; nothing has been committed yet.
+  await rows.first().locator('td.library-table__cell--authors').click();
+  await expect(rows.first()).toHaveAttribute('aria-current', 'true');
+
+  await rows.first().locator('a.source-title').click();
+
+  // Let any surviving settle timer fire mid-navigation.
+  await page.clock.runFor(200);
+
+  await expect(page).toHaveURL(/\/reader\/src-\d+$/);
+  await expect(page.locator('.reader')).toBeVisible();
+
+  expect(errors, errors.join('\n')).toEqual([]);
+});
+
 test('flow 3: metadata panel on the long-titled paper at 1100', async ({ page }) => {
   test.setTimeout(90_000);
   const errors = trackErrors(page);

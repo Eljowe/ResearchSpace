@@ -1403,6 +1403,7 @@ export default function Library() {
                             onSelect={setSelectedId}
                             onToggleChecked={toggleChecked}
                             projectScoped={activeProjectId !== null}
+                            onBeforeOpen={flushViewWrite}
                           />
                         ))}
                         {bottomSpacer > 0 ? (

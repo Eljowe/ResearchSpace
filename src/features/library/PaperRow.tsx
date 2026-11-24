@@ -75,6 +75,11 @@ export interface PaperRowProps {
    * that project, so its row action offers another one.
    */
   projectScoped?: boolean;
+  /**
+   * Runs before the title link's own navigation, so a caller can settle a
+   * pending write before the reader route takes over.
+   */
+  onBeforeOpen?: () => void;
 }
 
 /** One fixed-height library row; the table renders only the visible window. */
@@ -85,6 +90,7 @@ export default function PaperRow({
   onSelect,
   onToggleChecked,
   projectScoped = false,
+  onBeforeOpen,
 }: PaperRowProps) {
   const title = row.title.length > 0 ? row.title : 'untitled paper';
 
@@ -113,7 +119,10 @@ export default function PaperRow({
           className="source-title truncate"
           to={`/reader/${row.id}`}
           title={row.title}
-          onClick={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onBeforeOpen?.();
+          }}
         >
           {row.title.length > 0 ? row.title : 'Untitled paper'}
         </Link>
