@@ -35,17 +35,66 @@ export interface LlmErrorDetails {
   characters?: number;
 }
 
+/** Token usage a failed attempt still consumed, for cost accounting. */
+export interface LlmTokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+}
+
 export class LlmProviderError extends Error {
   readonly code: LlmErrorCode;
   /** Optional, already-safe extras; see `LlmErrorDetails`. */
   readonly details: LlmErrorDetails | undefined;
+  /**
+   * Tokens a failed attempt consumed. Only set when an earlier attempt in the
+   * same run succeeded, so a caller can still account for the spend.
+   */
+  readonly usage: LlmTokenUsage | undefined;
 
-  constructor(code: LlmErrorCode, message: string, details?: LlmErrorDetails) {
+  constructor(
+    code: LlmErrorCode,
+    message: string,
+    details?: LlmErrorDetails,
+    usage?: LlmTokenUsage,
+  ) {
     super(message);
     this.name = 'LlmProviderError';
     this.code = code;
     this.details = details;
+    this.usage = usage;
   }
+}
+
+/**
+ * The taxonomy has no cancellation code. A caller-cancelled request is a
+ * provider error with its own sentence so it never reads as a timeout and is
+ * never retried.
+ */
+export function requestCancelledError(): LlmProviderError {
+  return new LlmProviderError('E_LLM_UPSTREAM', 'The provider request was cancelled.');
+}
+
+/**
+ * Attaches usage a previous attempt consumed to a thrown provider error,
+ * summing with any usage the error already carries. Non-provider errors are
+ * returned unchanged: there is nowhere safe to store the number.
+ */
+export function withUsage(error: unknown, usage: LlmTokenUsage): unknown {
+  if (!(error instanceof LlmProviderError)) return error;
+  const previous = error.usage;
+  const total =
+    previous === undefined
+      ? usage
+      : {
+          inputTokens: previous.inputTokens + usage.inputTokens,
+          outputTokens: previous.outputTokens + usage.outputTokens,
+        };
+  return new LlmProviderError(error.code, error.message, error.details, total);
+}
+
+/** The usage a failed call still consumed, when the error could carry it. */
+export function usageOf(error: unknown): LlmTokenUsage | undefined {
+  return error instanceof LlmProviderError ? error.usage : undefined;
 }
 
 /** The numbers a prompt-budget refusal may state; never prompt text. */

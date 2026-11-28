@@ -25,7 +25,13 @@ import {
 } from '../../lib/brief/validate';
 import { validateLongSection } from '../../lib/brief/longSection';
 import { buildBriefRetryTurn, generateBrief, type BriefUsage } from '../llm/brief';
-import type { CompletionRequest, LlmProvider, TokenUsage } from '../llm/provider';
+import { withUsage } from '../llm/errors';
+import type {
+  CompletionRequest,
+  CompletionResult,
+  LlmProvider,
+  TokenUsage,
+} from '../llm/provider';
 import {
   LONG_PROMPT_VERSION,
   LONG_SECTION_MAX_OUTPUT_TOKENS,
@@ -42,7 +48,7 @@ export interface GenerateLongBriefOptions {
 }
 
 /** Why a section was dropped after two attempts. */
-export type LongSectionSkipCode = BriefValidationCode | 'E_LLM_SCHEMA';
+export type LongSectionSkipCode = BriefValidationCode | 'E_LLM_SCHEMA' | 'E_LLM_TRUNCATED';
 
 export interface SkippedSection {
   sectionId: string;
@@ -90,6 +96,22 @@ function addUsage(total: BriefUsage, next: TokenUsage | undefined): BriefUsage {
   };
 }
 
+/**
+ * Runs one section attempt, attaching the usage earlier sections consumed when
+ * the provider throws, so the failed run still reports that spend.
+ */
+async function completeCarryingUsage(
+  provider: LlmProvider,
+  request: CompletionRequest,
+  carried: BriefUsage,
+): Promise<CompletionResult> {
+  try {
+    return await provider.complete(request);
+  } catch (error) {
+    throw withUsage(error, carried);
+  }
+}
+
 /** Sections this runner prompts: references and empty sections carry no claim. */
 function promptableSections(sections: readonly BriefPromptSection[]): BriefPromptSection[] {
   return sections.filter(
@@ -128,7 +150,7 @@ export async function generateLongBrief(
       ...signal,
     };
 
-    const first = await provider.complete(request);
+    const first = await completeCarryingUsage(provider, request, usage);
     attempts += 1;
     usage = addUsage(usage, first.usage);
     const firstCheck = validateLongSection(first.text, {
@@ -142,10 +164,22 @@ export async function generateLongBrief(
       continue;
     }
 
-    const retry = await provider.complete({
-      ...request,
-      user: `${request.user}\n\n${buildBriefRetryTurn(firstCheck.error)}`,
-    });
+    // A length stop means the model ran out of budget mid-answer; the same
+    // budget would truncate the retry, so the section is skipped like the
+    // single-call path's `E_LLM_TRUNCATED`.
+    if (first.finishReason === 'length') {
+      skipped.push({ sectionId: section.id, code: 'E_LLM_TRUNCATED' });
+      continue;
+    }
+
+    const retry = await completeCarryingUsage(
+      provider,
+      {
+        ...request,
+        user: `${request.user}\n\n${buildBriefRetryTurn(firstCheck.error)}`,
+      },
+      usage,
+    );
     attempts += 1;
     usage = addUsage(usage, retry.usage);
     const retryCheck = validateLongSection(retry.text, {
@@ -188,13 +222,20 @@ export async function generateLongBrief(
     ...synthesisSections.map((section) => section.text),
   ].join('\n');
 
-  const synthesis = await generateBrief(provider, {
-    source: options.source,
-    sections: synthesisSections,
-    model: options.model,
-    groundingText: synthesisGrounding,
-    ...signal,
-  });
+  let synthesis: Awaited<ReturnType<typeof generateBrief>>;
+  try {
+    synthesis = await generateBrief(provider, {
+      source: options.source,
+      sections: synthesisSections,
+      model: options.model,
+      groundingText: synthesisGrounding,
+      ...signal,
+    });
+  } catch (error) {
+    // The synthesis call can fail before any answer (a context preflight, an
+    // aborted request); the section calls that already ran still count.
+    throw withUsage(error, usage);
+  }
   if (!synthesis.ok) {
     return {
       ok: false,

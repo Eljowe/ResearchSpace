@@ -21,7 +21,7 @@ import {
   type LocalLlmStatus,
 } from '../contracts';
 import { invoke } from '../ipc';
-import { LlmProviderError } from './errors';
+import { LlmProviderError, requestCancelledError } from './errors';
 import type {
   ChatRequest,
   CompletionRequest,
@@ -142,6 +142,34 @@ function parseBriefText(text: string): Brief {
 }
 
 /**
+ * Rejects as soon as the caller aborts, rather than waiting for the loopback
+ * command, which has no cancellation channel back to Rust. The command keeps
+ * running once started; only this caller stops waiting. `work` is a thunk so an
+ * already-aborted call never starts the command at all.
+ */
+function untilAborted<T>(work: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return work();
+  if (signal.aborted) return Promise.reject(requestCancelledError());
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(requestCancelledError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    work().then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
  * A keyless provider backed by the Rust loopback command. Construction is
  * cheap and side-effect free; a bad model setting surfaces on the first call as
  * `E_VALIDATION` from the payload schema.
@@ -172,7 +200,9 @@ export function createOllamaProvider(options: OllamaProviderOptions): LlmProvide
       );
     }
 
-    return toCompletion(await port.complete(payload.data));
+    return toCompletion(
+      await untilAborted(() => port.complete(payload.data), request.signal),
+    );
   }
 
   async function summarise(request: SummariseRequest): Promise<Brief> {

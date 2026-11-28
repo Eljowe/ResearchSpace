@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { generateLongBrief } from '../../../../src/services/brief/long';
-import type { CompletionRequest, LlmProvider } from '../../../../src/services/llm/provider';
+import type {
+  CompletionRequest,
+  CompletionResult,
+  LlmProvider,
+} from '../../../../src/services/llm/provider';
 import { createMockProvider } from '../../../../src/services/llm/mock';
+import { LlmProviderError } from '../../../../src/services/llm/errors';
 import {
   SECTION_CHAR_BUDGET,
   TRUNCATION_MARKER,
@@ -54,7 +59,7 @@ interface ScriptedProvider {
   requests: CompletionRequest[];
 }
 
-function scriptedProvider(answers: readonly string[]): ScriptedProvider {
+function scriptedProvider(answers: readonly (string | CompletionResult)[]): ScriptedProvider {
   const mock = createMockProvider({ brief: validBrief() });
   const queue = [...answers];
   const requests: CompletionRequest[] = [];
@@ -70,7 +75,9 @@ function scriptedProvider(answers: readonly string[]): ScriptedProvider {
         requests.push(request);
         const next = queue.shift();
         if (next === undefined) throw new Error('provider script exhausted');
-        return { text: next, usage: USAGE, finishReason: 'stop' };
+        return typeof next === 'string'
+          ? { text: next, usage: USAGE, finishReason: 'stop' }
+          : next;
       },
     },
   };
@@ -137,6 +144,62 @@ describe('generateLongBrief', () => {
     expect(script.requests).toHaveLength(5);
     expect(result.value.usage).toEqual({ inputTokens: 10, outputTokens: 15 });
     expect(result.value.attempts).toBe(5);
+  });
+
+  it('skips a length-stopped section without retrying it', async () => {
+    const script = scriptedProvider([
+      sectionAnswer('The method uses sparse routing.', S1_TEXT),
+      { text: '{"summary":"cut', usage: USAGE, finishReason: 'length' },
+      sectionAnswer('Gains hold across sizes.', S3_TEXT),
+      synthesisAnswer(['s1', 's3']),
+    ]);
+
+    const result = await generateLongBrief(script.provider, {
+      source: source(),
+      sections: SECTIONS,
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(script.requests).toHaveLength(4);
+    expect(result.value.brief.sections.map((entry) => entry.sectionId)).toEqual(['s1', 's3']);
+    expect(result.value.skipped).toEqual([{ sectionId: 's2', code: 'E_LLM_TRUNCATED' }]);
+    expect(result.value.usage).toEqual({ inputTokens: 8, outputTokens: 12 });
+    expect(result.value.attempts).toBe(4);
+  });
+
+  it('carries the usage of finished sections when a later call throws', async () => {
+    const mock = createMockProvider({ brief: validBrief() });
+    let call = 0;
+    const provider: LlmProvider = {
+      id: 'mock',
+      label: 'Scripted failing provider',
+      summarise: (request) => mock.summarise(request),
+      chat: (request) => mock.chat(request),
+      complete: async () => {
+        call += 1;
+        if (call === 1) {
+          return {
+            text: sectionAnswer('The method uses sparse routing.', S1_TEXT),
+            usage: { inputTokens: 5, outputTokens: 2 },
+            finishReason: 'stop',
+          };
+        }
+        throw new LlmProviderError('E_LLM_UPSTREAM', 'The provider request did not complete.');
+      },
+    };
+
+    let caught: unknown;
+    try {
+      await generateLongBrief(provider, { source: source(), sections: SECTIONS, model: 'mock-model' });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(LlmProviderError);
+    if (!(caught instanceof LlmProviderError)) return;
+    expect(caught.usage).toEqual({ inputTokens: 5, outputTokens: 2 });
   });
 
   it('fails as E_BRIEF_INPUT when every section is skipped', async () => {

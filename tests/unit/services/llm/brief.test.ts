@@ -15,6 +15,7 @@ import {
 } from '../../../../src/services/llm/brief';
 import { LOCAL_PROMPT_VERSION, buildBriefPrompt } from '../../../../src/services/llm/prompts';
 import { createMockProvider } from '../../../../src/services/llm/mock';
+import { LlmProviderError } from '../../../../src/services/llm/errors';
 import { validBrief } from '../../brief/fixtures';
 
 const source = {
@@ -160,6 +161,33 @@ describe('generateBrief', () => {
       expect(result.error.issues[0]?.code).toBe('E_BRIEF_SCHEMA');
       expect(result.error.message).not.toContain('still not json');
     }
+  });
+
+  it('attaches the first attempt usage when the retry call throws', async () => {
+    // LLM-06: a failed retry still spent the first attempt's tokens.
+    const { provider, requests } = scriptedProvider([]);
+    const first = { text: 'not json at all', usage: { inputTokens: 120, outputTokens: 30 } };
+    const failing: LlmProvider = {
+      ...provider,
+      complete: async (request) => {
+        requests.push(request);
+        if (requests.length === 1) return { ...first, finishReason: 'stop' };
+        throw new LlmProviderError('E_LLM_UPSTREAM', 'The provider request did not complete.');
+      },
+    };
+
+    let caught: unknown;
+    try {
+      await generateBrief(failing, { source, sections });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(requests).toHaveLength(2);
+    expect(caught).toBeInstanceOf(LlmProviderError);
+    if (!(caught instanceof LlmProviderError)) return;
+    expect(caught.code).toBe('E_LLM_UPSTREAM');
+    expect(caught.usage).toEqual({ inputTokens: 120, outputTokens: 30 });
   });
 
   it('defaults model and temperature and passes the abort signal', async () => {

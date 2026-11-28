@@ -51,8 +51,17 @@ interface PostOutcome {
   calls: FetchCall[];
 }
 
+interface FailureOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  retryDelaysMs?: readonly number[];
+}
+
 /** Runs one `postJson` call against the script and returns its typed failure. */
-async function failureOf(steps: readonly (() => Response)[]): Promise<PostOutcome> {
+async function failureOf(
+  steps: readonly (() => Response)[],
+  options: FailureOptions = {},
+): Promise<PostOutcome> {
   const script = scriptedFetch(steps);
 
   let caught: unknown;
@@ -63,8 +72,9 @@ async function failureOf(steps: readonly (() => Response)[]): Promise<PostOutcom
       body: { prompt: PROMPT_SENTINEL },
       label: LABEL,
       fetchImpl: script.fetchImpl,
-      retryDelaysMs: [0],
-      timeoutMs: 1000,
+      retryDelaysMs: options.retryDelaysMs ?? [0],
+      timeoutMs: options.timeoutMs ?? 1000,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
   } catch (error) {
     caught = error;
@@ -72,6 +82,60 @@ async function failureOf(steps: readonly (() => Response)[]): Promise<PostOutcom
 
   if (!(caught instanceof LlmProviderError)) throw new Error('expected an LlmProviderError');
   return { error: caught, calls: script.calls };
+}
+
+/**
+ * A transport that never answers and rejects only when the request signal
+ * aborts, as `fetch` does. The optional hook runs once the call is in flight.
+ */
+function hangingFetch(onCall?: () => void): { fetchImpl: FetchLike; calls: FetchCall[] } {
+  const calls: FetchCall[] = [];
+  const fetchImpl: FetchLike = (_url, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      calls.push({ url: String(_url), init });
+      const signal = init.signal;
+      const onAbort = (): void => {
+        reject(new Error('the request was aborted'));
+      };
+      if (signal?.aborted === true) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      onCall?.();
+    });
+  return { fetchImpl, calls };
+}
+
+/** Runs `postJson` with a chosen transport and returns its typed failure. */
+async function failureWith(
+  fetchImpl: FetchLike,
+  options: FailureOptions = {},
+): Promise<PostOutcome> {
+  const calls: FetchCall[] = [];
+  const tracking: FetchLike = (url, init) => {
+    calls.push({ url, init });
+    return fetchImpl(url, init);
+  };
+
+  let caught: unknown;
+  try {
+    await postJson({
+      url: 'https://provider.example/v1/messages',
+      headers: { 'content-type': 'application/json' },
+      body: { prompt: PROMPT_SENTINEL },
+      label: LABEL,
+      fetchImpl: tracking,
+      retryDelaysMs: options.retryDelaysMs ?? [0],
+      timeoutMs: options.timeoutMs ?? 1000,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+  } catch (error) {
+    caught = error;
+  }
+
+  if (!(caught instanceof LlmProviderError)) throw new Error('expected an LlmProviderError');
+  return { error: caught, calls };
 }
 
 describe('postJson context-length mapping', () => {
@@ -193,6 +257,85 @@ describe('postJson context-length mapping', () => {
     expect(error.message).toContain(`HTTP ${status}`);
     expect(error.message).not.toContain('context length');
     expect(error.message).not.toContain(PROMPT_SENTINEL);
+  });
+});
+
+describe('postJson abort and timeout mapping', () => {
+  it('maps this transport timeout to E_LLM_TIMEOUT, not a network error', async () => {
+    const { fetchImpl } = hangingFetch();
+    const { error, calls } = await failureWith(fetchImpl, { timeoutMs: 20 });
+
+    expect(error.code).toBe('E_LLM_TIMEOUT');
+    expect(calls).toHaveLength(1);
+    expect(error.message).toContain('did not answer');
+    expect(error.details).toEqual({ provider: LABEL });
+    expect(error.message).not.toContain(PROMPT_SENTINEL);
+  });
+
+  it('rejects an already-aborted signal before the first fetch', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { error, calls } = await failureOf([], { signal: controller.signal });
+
+    expect(error.code).toBe('E_LLM_UPSTREAM');
+    expect(error.message).toContain('cancelled');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('keeps a caller cancel distinct from a timeout', async () => {
+    const controller = new AbortController();
+    const { fetchImpl } = hangingFetch(() => {
+      controller.abort();
+    });
+    const { error, calls } = await failureWith(fetchImpl, {
+      signal: controller.signal,
+      timeoutMs: 60_000,
+    });
+
+    expect(error.code).toBe('E_LLM_UPSTREAM');
+    expect(error.message).toContain('cancelled');
+    expect(error.message).not.toContain('did not answer');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('ends a retry wait as soon as the caller aborts', async () => {
+    const controller = new AbortController();
+    const script = scriptedFetch([() => jsonResponse({ error: { message: 'slow down' } }, 429)]);
+    const fetchImpl: FetchLike = async (url, init) => {
+      const response = await script.fetchImpl(url, init);
+      // Abort while the retry sleep is pending, not before it starts.
+      setTimeout(() => controller.abort(), 10);
+      return response;
+    };
+    const startedAt = Date.now();
+    const { error, calls } = await failureWith(fetchImpl, {
+      signal: controller.signal,
+      retryDelaysMs: [60_000],
+    });
+
+    expect(error.code).toBe('E_LLM_UPSTREAM');
+    expect(error.message).toContain('cancelled');
+    expect(calls).toHaveLength(1);
+    expect(Date.now() - startedAt).toBeLessThan(5_000);
+  });
+
+  it('does not start a retry after the signal aborts between attempts', async () => {
+    // Abort from the first fetch, after its 429 response is returned.
+    const controller = new AbortController();
+    const script = scriptedFetch([() => jsonResponse({ error: { message: 'slow down' } }, 429)]);
+    const fetchImpl: FetchLike = async (url, init) => {
+      const response = await script.fetchImpl(url, init);
+      controller.abort();
+      return response;
+    };
+    const { error, calls } = await failureWith(fetchImpl, {
+      signal: controller.signal,
+      retryDelaysMs: [60_000],
+    });
+
+    expect(error.code).toBe('E_LLM_UPSTREAM');
+    expect(error.message).toContain('cancelled');
+    expect(calls).toHaveLength(1);
   });
 });
 

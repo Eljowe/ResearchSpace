@@ -32,8 +32,13 @@ import {
   type BriefValidationError,
   type Result,
 } from '../../lib/brief/validate';
-import { contextBudgetError } from './errors';
-import type { CompletionRequest, LlmProvider, TokenUsage } from './provider';
+import { contextBudgetError, withUsage } from './errors';
+import type {
+  CompletionRequest,
+  CompletionResult,
+  LlmProvider,
+  TokenUsage,
+} from './provider';
 import {
   SECTION_CHAR_BUDGET,
   buildBriefPrompt,
@@ -114,6 +119,22 @@ function addUsage(total: BriefUsage | undefined, next: TokenUsage | undefined): 
     inputTokens: (total?.inputTokens ?? 0) + (next?.inputTokens ?? 0),
     outputTokens: (total?.outputTokens ?? 0) + (next?.outputTokens ?? 0),
   };
+}
+
+/**
+ * Runs one attempt, attaching usage an earlier attempt already consumed when
+ * the provider throws. The pipeline's failure then still reports that spend.
+ */
+async function completeCarryingUsage(
+  provider: LlmProvider,
+  request: CompletionRequest,
+  carried: BriefUsage,
+): Promise<CompletionResult> {
+  try {
+    return await provider.complete(request);
+  } catch (error) {
+    throw withUsage(error, carried);
+  }
 }
 
 /**
@@ -282,10 +303,14 @@ export async function generateBrief(
   const retryTurn = isLocal
     ? buildLocalBriefRetryTurn(firstCheck.error)
     : buildBriefRetryTurn(firstCheck.error);
-  const retry = await provider.complete({
-    ...request,
-    user: `${request.user}\n\n${retryTurn}`,
-  });
+  const retry = await completeCarryingUsage(
+    provider,
+    {
+      ...request,
+      user: `${request.user}\n\n${retryTurn}`,
+    },
+    firstUsage,
+  );
   const usage = addUsage(firstUsage, retry.usage);
   const retryText = isLocal ? withCitedQuotes(retry.text, localIndex) : retry.text;
   const retryCheck = validateBriefCandidate(retryText, validationOptions);

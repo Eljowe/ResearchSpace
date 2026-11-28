@@ -147,6 +147,47 @@ describe('createOllamaProvider', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('rejects as soon as the caller aborts instead of waiting for the command', async () => {
+    const controller = new AbortController();
+    const port: LocalLlmPort = {
+      status: async () => ({
+        running: true,
+        models: ['qwen3:4b'],
+        endpoint: 'http://127.0.0.1:11434',
+      }),
+      // The loopback command has no cancellation channel and never settles here.
+      complete: () => new Promise<LocalLlmOutcome>(() => {}),
+    };
+    const provider = createOllamaProvider({ model: 'qwen3:4b', port });
+
+    const settled = provider.complete({ ...request, signal: controller.signal }).then(
+      () => new Error('expected the call to reject'),
+      (error: unknown) => error,
+    );
+    controller.abort();
+
+    const error = await settled;
+    expect(error).toBeInstanceOf(LlmProviderError);
+    if (!(error instanceof LlmProviderError)) return;
+    expect(error.code).toBe('E_LLM_UPSTREAM');
+    expect(error.message).toContain('cancelled');
+  });
+
+  it('rejects an already-aborted signal before the port is called', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { port, calls } = scriptedPort(okOutcome());
+    const provider = createOllamaProvider({ model: 'qwen3:4b', port });
+
+    const promise = provider.complete({ ...request, signal: controller.signal });
+    await expect(promise).rejects.toBeInstanceOf(LlmProviderError);
+    await expect(promise).rejects.toMatchObject({
+      code: 'E_LLM_UPSTREAM',
+      message: 'The provider request was cancelled.',
+    });
+    expect(calls).toHaveLength(0);
+  });
+
   it('exposes the prompt budget an 8k local context can take', () => {
     const { port } = scriptedPort(okOutcome());
     const provider = createOllamaProvider({ model: 'qwen3:4b', port });

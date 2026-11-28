@@ -35,6 +35,7 @@ import { repository as memoryRepository } from '../../db/memory';
 import { IpcError, type MonthUsage } from '../contracts';
 import { invoke, isTauriRuntime } from '../ipc';
 import { generateBrief, type BriefGenerationCode, type BriefUsage } from '../llm/brief';
+import { usageOf } from '../llm/errors';
 import type { LlmProvider } from '../llm/provider';
 import {
   promptVersionForProfile,
@@ -261,8 +262,9 @@ function resolvePromptSource(
 
 /**
  * The current UTC month's stored brief usage. Fetched once per session because
- * the budget must not issue a database read before every click; a failed read is
- * not cached, so a Retry reaches the command again.
+ * the budget must not issue a database read before every click; a successful
+ * run drops the cache, so the next check sees the brief it just stored. A failed
+ * read is not cached, so a Retry reaches the command again.
  *
  * Browser mode has no persistent brief table, so the typed fallback says so
  * instead of reporting a made-up zero.
@@ -396,6 +398,14 @@ function addUsage(a: BriefUsage, b: BriefUsage): BriefUsage {
 
 function emptyUsage(): BriefUsage {
   return { inputTokens: 0, outputTokens: 0 };
+}
+
+/** Usage an attempt carried on the thrown error, or zero when it could not. */
+function errorUsage(error: unknown): BriefUsage {
+  const usage = usageOf(error);
+  return usage === undefined
+    ? emptyUsage()
+    : { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens };
 }
 
 /** The shape every brief runner returns; the pipeline does not care which ran. */
@@ -547,7 +557,7 @@ async function runPipeline(
       status: 'failed',
       ...identity,
       error: failureCode(error),
-      usage: emptyUsage(),
+      usage: errorUsage(error),
       attempts: 1,
     };
   }
@@ -591,6 +601,10 @@ async function runPipeline(
     attempts: generation.value.attempts,
     createdAt,
   });
+
+  // The run changed this month's stored usage; the next budget check must read
+  // it again rather than reuse the session snapshot.
+  resetMonthlyUsageCache();
 
   input.onPhase?.('grounding');
   return makeReady(stored, identity, false, null);
@@ -645,7 +659,7 @@ export async function regenerateBriefSection(
       status: 'failed',
       ...identity,
       error: failureCode(error),
-      usage: input.existing.usage,
+      usage: addUsage(input.existing.usage, errorUsage(error)),
       attempts: input.existing.attempts + 1,
     };
   }
@@ -710,6 +724,9 @@ export async function regenerateBriefSection(
     attempts: input.existing.attempts + generation.value.attempts,
     createdAt: input.existing.createdAt,
   });
+
+  // The regeneration added usage to this month's stored total.
+  resetMonthlyUsageCache();
 
   input.onPhase?.('grounding');
   return makeReady(stored, identity, false, section.sectionId);

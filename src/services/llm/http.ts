@@ -13,7 +13,11 @@
  * put it only in a header.
  */
 
-import { LlmProviderError, type LlmErrorDetails } from './errors';
+import {
+  LlmProviderError,
+  requestCancelledError,
+  type LlmErrorDetails,
+} from './errors';
 
 /** Injected transport; global `fetch` when omitted. */
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
@@ -100,9 +104,23 @@ export interface JsonPostResult {
   status: number;
 }
 
-function sleep(ms: number): Promise<void> {
+/** Resolves after `ms`, or as soon as `signal` aborts, so a cancel ends a retry wait. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    // Added after the timer, so `onAbort` only runs once `timer` is bound.
+    signal.addEventListener('abort', onAbort, { once: true });
   });
 }
 
@@ -250,7 +268,11 @@ export async function postJson(request: JsonPostRequest): Promise<JsonPostResult
   const payload = JSON.stringify(request.body);
 
   const controller = new AbortController();
+  // Set only by this transport's own timer, so an abort can be told apart from
+  // the caller's cancellation.
+  let timedOut = false;
   const timer = setTimeout(() => {
+    timedOut = true;
     controller.abort();
   }, request.timeoutMs);
   const onAbort = (): void => {
@@ -258,16 +280,38 @@ export async function postJson(request: JsonPostRequest): Promise<JsonPostResult
   };
   request.signal?.addEventListener('abort', onAbort, { once: true });
 
+  function timeoutError(): LlmProviderError {
+    const seconds = Math.max(1, Math.round(request.timeoutMs / 1000));
+    return new LlmProviderError(
+      'E_LLM_TIMEOUT',
+      `${request.label} did not answer within ${seconds} seconds.`,
+      { provider: request.label },
+    );
+  }
+
+  /** The abort that ended the attempt: this transport's timeout, or the caller's. */
+  function abortFailure(): LlmProviderError {
+    return timedOut ? timeoutError() : requestCancelledError();
+  }
+
+  function callerCancelled(): boolean {
+    return request.signal?.aborted === true;
+  }
+
   async function sleepBeforeRetry(attempt: number): Promise<void> {
     const fallback = LLM_RETRY_DELAYS_MS[LLM_MAX_ATTEMPTS - 2] ?? 0;
     const delay =
       request.retryDelaysMs[Math.min(attempt, request.retryDelaysMs.length - 1)] ?? fallback;
-    if (delay > 0) await sleep(delay);
+    if (delay > 0) await sleep(delay, controller.signal);
   }
 
   try {
     for (let attempt = 0; attempt < LLM_MAX_ATTEMPTS; attempt += 1) {
+      // A signal that was already aborted never fires its listener, so check
+      // before every attempt as well as after the retry wait.
+      if (callerCancelled() || timedOut) throw abortFailure();
       if (attempt > 0) await sleepBeforeRetry(attempt - 1);
+      if (callerCancelled() || timedOut) throw abortFailure();
 
       let response: Response;
       try {
@@ -280,6 +324,7 @@ export async function postJson(request: JsonPostRequest): Promise<JsonPostResult
       } catch {
         // Network failure or abort: no response body to inspect, and the
         // underlying error is never attached because it may carry the URL.
+        if (callerCancelled() || timedOut) throw abortFailure();
         throw upstreamError('The provider request did not complete (network error or timeout).');
       }
 

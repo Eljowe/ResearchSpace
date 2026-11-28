@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createMemoryRepository } from '../../../../src/db/memory';
 import type { Brief, CompletionRequest, LlmProvider } from '../../../../src/services/llm/provider';
 import { createMockProvider } from '../../../../src/services/llm/mock';
+import { LlmProviderError } from '../../../../src/services/llm/errors';
 import {
   briefContentHash,
   generateGroundedBrief,
@@ -255,6 +256,38 @@ describe('generateGroundedBrief cache identity', () => {
     expect(other.cached).toBe(false);
     expect(other.model).toBe('another-model');
     expect(counter.calls()).toBe(2);
+  });
+
+  it('reports the first attempt usage when the retry call throws', async () => {
+    // LLM-06: the first attempt was billed even though the retry never answered.
+    const { base } = freshInput();
+    const mock = createMockProvider({ brief: validBrief() });
+    let calls = 0;
+    const provider: LlmProvider = {
+      id: 'mock',
+      label: 'Failing retry provider',
+      summarise: (request) => mock.summarise(request),
+      chat: (request) => mock.chat(request),
+      complete: async () => {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            text: 'not json at all',
+            usage: { inputTokens: 100, outputTokens: 20 },
+            finishReason: 'stop',
+          };
+        }
+        throw new LlmProviderError('E_LLM_UPSTREAM', 'The provider request did not complete.');
+      },
+    };
+
+    const result = await generateGroundedBrief({ ...base, provider });
+
+    expect(result.status).toBe('failed');
+    if (result.status !== 'failed') return;
+    expect(calls).toBe(2);
+    expect(result.error.code).toBe('E_LLM_UPSTREAM');
+    expect(result.usage).toEqual({ inputTokens: 100, outputTokens: 20 });
   });
 
   it('uses the provider model, never the provider id, when no model is given', async () => {
