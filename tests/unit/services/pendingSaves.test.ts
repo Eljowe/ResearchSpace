@@ -69,6 +69,20 @@ describe('pending saves registry', () => {
     expect(outcome.timedOut).toBe(true);
   });
 
+  it('runs the newest writer first, so a child commits before its container writes', async () => {
+    const order: string[] = [];
+    register('board:layout', () => {
+      order.push('layout');
+    });
+    register('board:text', () => {
+      order.push('text');
+    });
+
+    await flushPendingSaves();
+
+    expect(order).toEqual(['text', 'layout']);
+  });
+
   it('forgets a writer once its cleanup runs', async () => {
     const dispose = registerPendingSave({ label: 'note', flush: () => {} });
     expect(pendingSaveCount()).toBe(1);

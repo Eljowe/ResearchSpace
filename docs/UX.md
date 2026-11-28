@@ -313,6 +313,7 @@ Empty query lists the last eight submitted queries, most recent first, deduped c
 - Edge creation: drag from a node handle to another node; choose relation in a small menu. Edge label editable inline.
 - Groups are resizable frames; dragging a group moves its children. Dropping a card inside a group frame joins it; the frame tints and outlines while a dragged card is over it, and dropping outside every group leaves the group. The group foot's `Add cards…` opens a searchable picker and is the keyboard path to the same membership. A member card shows `In “<group>”` with `Remove from group` to reverse it. The frame reads `N cards`, or `N hidden` while collapsed.
 - Deleted papers render as a placeholder node until removed, so the board never silently loses layout.
+- Text cards save the typed body on a 500 ms debounce, on blur, when leaving the board and on window close; Escape reverts the draft.
 
 ## 12. Settings and providers
 

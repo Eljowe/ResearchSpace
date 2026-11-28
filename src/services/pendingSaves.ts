@@ -67,7 +67,10 @@ export function pendingSaveCount(): number {
 export async function flushPendingSaves(
   timeoutMs: number = CLOSE_FLUSH_TIMEOUT_MS,
 ): Promise<PendingSaveFlush> {
-  const saves = [...entries.values()];
+  // Newest first: child editors register after the container they belong to
+  // (a board text card after the board layout), so the card's text commit runs
+  // before the layout's write and is included in it.
+  const saves = [...entries.values()].reverse();
   if (saves.length === 0) return { flushed: 0, failed: 0, timedOut: false };
 
   let failed = 0;
