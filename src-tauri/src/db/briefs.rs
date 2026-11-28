@@ -1004,7 +1004,7 @@ mod tests {
         let (_temp, db) = open("briefs-rollback");
         insert_source(&db, "src-1");
         let rects = rects();
-        let too_long = "x".repeat(401);
+        let too_long = "x".repeat(501);
         let anchors = [NewBriefAnchor {
             claim_id: "c1",
             quote_index: 0,

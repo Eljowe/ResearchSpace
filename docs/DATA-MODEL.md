@@ -12,7 +12,7 @@ source_fts 1--1 sources; note_fts 1--1 notes
 Anchors use a polymorphic owner (`owner_kind`, `owner_id`) because the same resolved quote can belong to a brief claim, a note reference, or an annotation. `owner_id` is deliberately not a foreign key; referential cleanup happens in the same transaction that deletes the owner, and purging deleted papers (Settings → Storage) is a user action, not a scheduled job: nothing runs on a schedule in v1.
 
 ## 2. DDL
-Schema as implemented in `src-tauri/migrations/0001_init.sql` through `0004_drop_collections.sql`. This document describes the result of all applied migrations and remains the source of truth for new DDL; applied files are never edited (section 4), so a change is the next numbered migration.
+Schema as implemented in `src-tauri/migrations/0001_init.sql` through `0006_anchor_quote_500.sql`. This document describes the result of all applied migrations and remains the source of truth for new DDL; applied files are never edited (section 4), so a change is the next numbered migration.
 
 ```sql
 PRAGMA journal_mode = WAL;
@@ -128,7 +128,7 @@ CREATE TABLE anchors (
   owner_kind  TEXT NOT NULL CHECK (owner_kind IN ('brief_claim','note_ref','annotation')),
   owner_id    TEXT NOT NULL,
   quote_index INTEGER NOT NULL DEFAULT 0,
-  quote       TEXT NOT NULL CHECK (length(quote) <= 400),
+  quote       TEXT NOT NULL CHECK (length(quote) <= 500),
   page        INTEGER,
   rects_json  TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(rects_json)),
   prefix      TEXT NOT NULL DEFAULT '',

@@ -19,9 +19,9 @@ use crate::db::{Db, DbError};
 use crate::error::CommandError;
 
 /// Longest accepted passage quote. The anchors table caps its own quotes at
-/// 400; keeping the note-side row inside the same bound avoids a quote that can
+/// 500; keeping the note-side row inside the same bound avoids a quote that can
 /// never be anchored. Mirrored by `NOTE_REF_QUOTE_MAX_LENGTH`.
-pub const NOTE_REF_QUOTE_MAX_LENGTH: usize = 400;
+pub const NOTE_REF_QUOTE_MAX_LENGTH: usize = 500;
 
 /// Longest accepted quote context on each side; mirrors the DDL CHECK bound
 /// used by `commands::annotations`.

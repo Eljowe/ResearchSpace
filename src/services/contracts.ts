@@ -905,7 +905,7 @@ export const anchorOwnerKindSchema = z.enum(ANCHOR_OWNER_KINDS);
 export type AnchorOwnerKind = z.infer<typeof anchorOwnerKindSchema>;
 
 /** Longest accepted annotation quote; mirrors the DDL CHECK on `anchors.quote`. */
-export const ANNOTATION_QUOTE_MAX_LENGTH = 400;
+export const ANNOTATION_QUOTE_MAX_LENGTH = 500;
 
 /** Longest accepted annotation body; mirrors `ANNOTATION_BODY_MAX_LENGTH` in Rust. */
 export const ANNOTATION_BODY_MAX_LENGTH = 10_000;
@@ -1106,7 +1106,7 @@ export type AnnotationDeleteResult = z.infer<typeof annotationDeleteResultSchema
  * rectangles yet. `quote` may be the locator as an honest fallback until
  * selected text exists. `anchor` is the full row the id points at, or null.
  */
-export const NOTE_REF_QUOTE_MAX_LENGTH = 400;
+export const NOTE_REF_QUOTE_MAX_LENGTH = 500;
 
 export const noteRefRecordSchema = z.object({
   id: z.string().min(1),

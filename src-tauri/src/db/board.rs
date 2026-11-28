@@ -720,7 +720,7 @@ mod tests {
         }
 
         let upgraded = Db::open(&path).expect("the v2 database should upgrade");
-        assert_eq!(upgraded.schema_version().expect("user_version"), 5);
+        assert_eq!(upgraded.schema_version().expect("user_version"), 6);
         upgraded
             .with_connection(|connection| {
                 let parent: Option<String> = connection.query_row(

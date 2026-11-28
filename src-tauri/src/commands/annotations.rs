@@ -22,7 +22,7 @@ use crate::db::Db;
 use crate::error::CommandError;
 
 /// Longest accepted annotation quote; mirrors the DDL CHECK on `anchors.quote`.
-pub const ANNOTATION_QUOTE_MAX_LENGTH: usize = 400;
+pub const ANNOTATION_QUOTE_MAX_LENGTH: usize = 500;
 /// Longest accepted annotation body; mirrors `ANNOTATION_BODY_MAX_LENGTH`.
 pub const ANNOTATION_BODY_MAX_LENGTH: usize = 10_000;
 /// Hard cap on rectangles per anchor; mirrors `ANCHOR_RECTS_MAX`.

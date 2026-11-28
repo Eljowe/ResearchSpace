@@ -49,6 +49,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "last_read",
         sql: include_str!("../../migrations/0005_last_read.sql"),
     },
+    Migration {
+        version: 6,
+        name: "anchor_quote_500",
+        sql: include_str!("../../migrations/0006_anchor_quote_500.sql"),
+    },
 ];
 
 /// What a migration run did.
@@ -212,8 +217,9 @@ mod tests {
         MIGRATIONS[2],
         MIGRATIONS[3],
         MIGRATIONS[4],
+        MIGRATIONS[5],
         Migration {
-            version: 6,
+            version: 7,
             name: "add_note_pins",
             sql: "CREATE TABLE note_pins (id TEXT PRIMARY KEY);",
         },
@@ -274,7 +280,7 @@ mod tests {
             Err(error) => error,
         };
         match error {
-            DbError::FutureSchema(message) => assert!(message.contains('6')),
+            DbError::FutureSchema(message) => assert!(message.contains('7')),
             other => panic!("unexpected error: {other}"),
         }
     }
@@ -291,9 +297,9 @@ mod tests {
             UPGRADE_MIGRATIONS,
         )
         .expect("the upgrade should work");
-        assert_eq!(report.applied, vec![6]);
+        assert_eq!(report.applied, vec![7]);
 
-        let backup = temp.join("backups").join("pre-migration-0006.db");
+        let backup = temp.join("backups").join("pre-migration-0007.db");
         assert!(backup.is_file(), "an upgrade should back up the database");
     }
 
@@ -318,7 +324,7 @@ mod tests {
         }
 
         let upgraded = Db::open(&path).expect("the v4 database should upgrade");
-        assert_eq!(upgraded.schema_version().expect("user_version"), 5);
+        assert_eq!(upgraded.schema_version().expect("user_version"), 6);
 
         let (declared_type, not_null) = upgraded
             .with_connection(|connection| {
@@ -343,6 +349,106 @@ mod tests {
             })
             .expect("the row should survive the upgrade");
         assert_eq!(last_read, None, "a v4 row has never been read");
+    }
+
+    #[test]
+    fn upgrades_a_v5_database_and_keeps_anchor_references() {
+        let temp = TempDir::new("migrate-anchor-quote");
+        let path = temp.join("researchspace.db");
+
+        {
+            let v5 = Db::open_with_migrations(&path, &MIGRATIONS[..5])
+                .expect("the version 5 database should open");
+            assert_eq!(v5.schema_version().expect("user_version"), 5);
+            v5.with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO sources (id, csl_json, cite_key, title)
+                     VALUES ('src-1', '{\"id\":\"src-1\"}', 'doe2024', 'A paper')",
+                    [],
+                )?;
+                connection.execute(
+                    "INSERT INTO anchors (id, source_id, owner_kind, owner_id, quote, method)
+                     VALUES ('anchor-ann', 'src-1', 'annotation', 'ann-1', 'A highlight', 'exact'),
+                            ('anchor-ref', 'src-1', 'note_ref', 'ref-1', 'A passage', 'exact'),
+                            ('anchor-free', 'src-1', 'brief_claim', 'brief-1:c1', 'A claim', 'exact')",
+                    [],
+                )?;
+                connection.execute(
+                    "INSERT INTO annotations (id, source_id, anchor_id, kind, page, rects_json)
+                     VALUES ('ann-1', 'src-1', 'anchor-ann', 'highlight', 1, '[]')",
+                    [],
+                )?;
+                connection.execute(
+                    "INSERT INTO notes (id, title, body_md) VALUES ('note-1', 'Reading', 'Body')",
+                    [],
+                )?;
+                connection.execute(
+                    "INSERT INTO note_refs (id, note_id, source_id, anchor_id, cite_key)
+                     VALUES ('ref-1', 'note-1', 'src-1', 'anchor-ref', 'doe2024')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .expect("the version 5 rows should insert");
+        }
+
+        let upgraded = Db::open(&path).expect("the version 5 database should upgrade");
+        assert_eq!(upgraded.schema_version().expect("user_version"), 6);
+
+        upgraded
+            .with_connection(|connection| {
+                let count: i64 =
+                    connection.query_row("SELECT COUNT(*) FROM anchors", [], |row| row.get(0))?;
+                assert_eq!(count, 3, "every anchor row survives the rebuild");
+
+                let annotation_anchor: Option<String> = connection.query_row(
+                    "SELECT anchor_id FROM annotations WHERE id = 'ann-1'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(
+                    annotation_anchor.as_deref(),
+                    Some("anchor-ann"),
+                    "the annotation keeps its anchor reference"
+                );
+                let note_ref_anchor: Option<String> = connection.query_row(
+                    "SELECT anchor_id FROM note_refs WHERE id = 'ref-1'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(
+                    note_ref_anchor.as_deref(),
+                    Some("anchor-ref"),
+                    "the note ref keeps its anchor reference"
+                );
+
+                let indexes: i64 = connection.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master
+                      WHERE type = 'index' AND name IN ('ux_anchors_owner', 'ix_anchors_source',
+                                                        'ix_anchors_page', 'ix_anchors_owner_id')",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(indexes, 4, "the rebuilt table has its indexes");
+
+                let at_bound = "x".repeat(500);
+                connection.execute(
+                    "UPDATE anchors SET quote = ?1 WHERE id = 'anchor-free'",
+                    rusqlite::params![at_bound],
+                )?;
+                let over_bound = "x".repeat(501);
+                assert!(
+                    connection
+                        .execute(
+                            "UPDATE anchors SET quote = ?1 WHERE id = 'anchor-free'",
+                            rusqlite::params![over_bound],
+                        )
+                        .is_err(),
+                    "the new CHECK rejects a quote over 500 characters"
+                );
+                Ok(())
+            })
+            .expect("the upgraded anchors should be readable");
     }
 
     #[test]

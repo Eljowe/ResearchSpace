@@ -107,7 +107,7 @@ describe('note reference contracts', () => {
       passageRefSavePayloadSchema.safeParse({
         noteId: 'note-1',
         sourceId: 'src-001',
-        quote: 'q'.repeat(401),
+        quote: 'q'.repeat(501),
       }).success,
     ).toBe(false);
     expect(

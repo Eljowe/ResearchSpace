@@ -25,7 +25,7 @@ use crate::error::CommandError;
 /// Longest accepted brief body; the schema limits are far below this cap.
 pub const BRIEF_JSON_MAX_LENGTH: usize = 5_000_000;
 /// Longest accepted anchor quote; mirrors the DDL CHECK.
-pub const BRIEF_QUOTE_MAX_LENGTH: usize = 400;
+pub const BRIEF_QUOTE_MAX_LENGTH: usize = 500;
 /// Hard cap on rectangles per anchor; mirrors `ANCHOR_RECTS_MAX`.
 pub const ANCHOR_RECTS_MAX: usize = 2_000;
 /// Locating methods the resolver can store.
