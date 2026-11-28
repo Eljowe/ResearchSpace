@@ -36,8 +36,11 @@ export interface SectionRailProps {
   collapsed?: boolean;
   readingStatus: ReadingStatus;
   backlinkCount: number;
+  /** True when the backlink read failed; the footer offers a retry. */
+  backlinksFailed?: boolean | undefined;
   onSelect: (section: RailSection) => void;
   onOpenBacklinks: () => void;
+  onRetryBacklinks?: (() => void) | undefined;
 }
 
 /**
@@ -60,8 +63,10 @@ export function SectionRail({
   collapsed = false,
   readingStatus,
   backlinkCount,
+  backlinksFailed = false,
   onSelect,
   onOpenBacklinks,
+  onRetryBacklinks,
 }: SectionRailProps) {
   const split = annotationSplit !== undefined && annotationPanel != null ? annotationSplit : null;
 
@@ -155,7 +160,29 @@ export function SectionRail({
           <span>{pageCount} pages</span>
           <span>{annotationCount} annotations</span>
           <span className="reader-rail__reading">Reading: {readingStatus}</span>
-          {backlinkCount > 0 ? (
+          {backlinksFailed ? (
+            <span>
+              References unavailable.{' '}
+              {onRetryBacklinks === undefined ? null : (
+                <button
+                  type="button"
+                  className="reader-rail__reading"
+                  style={{
+                    border: 0,
+                    background: 'none',
+                    color: 'var(--accent-strong)',
+                    font: 'inherit',
+                    cursor: 'pointer',
+                    padding: 0,
+                    textAlign: 'left',
+                  }}
+                  onClick={onRetryBacklinks}
+                >
+                  Retry
+                </button>
+              )}
+            </span>
+          ) : backlinkCount > 0 ? (
             <span>
               <button
                 type="button"

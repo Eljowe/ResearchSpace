@@ -364,6 +364,8 @@ function ReaderArticle() {
 
   const [backlinkRows, setBacklinkRows] = useState<BacklinkRowRecord[]>([]);
   const [backlinkToken, setBacklinkToken] = useState(0);
+  /** Set when the backlink read fails, so the rail can offer a retry. */
+  const [backlinksFailed, setBacklinksFailed] = useState(false);
   const [focusRef, setFocusRef] = useState<NoteRefRecord | null>(null);
   const [focusLoading, setFocusLoading] = useState(false);
   const [noteRefError, setNoteRefError] = useState<string | null>(null);
@@ -376,16 +378,20 @@ function ReaderArticle() {
   useEffect(() => {
     if (sourceId === undefined) {
       setBacklinkRows([]);
+      setBacklinksFailed(false);
       return undefined;
     }
 
     let cancelled = false;
+    setBacklinksFailed(false);
     backlinksForSource(sourceId)
       .then((rows) => {
         if (!cancelled) setBacklinkRows(rows);
       })
       .catch(() => {
-        if (!cancelled) setBacklinkRows([]);
+        if (cancelled) return;
+        setBacklinkRows([]);
+        setBacklinksFailed(true);
       });
 
     return () => {
@@ -394,6 +400,10 @@ function ReaderArticle() {
   }, [backlinkToken, sourceId]);
 
   const handleBacklinksChanged = useCallback(() => {
+    setBacklinkToken((token) => token + 1);
+  }, []);
+
+  const retryBacklinks = useCallback(() => {
     setBacklinkToken((token) => token + 1);
   }, []);
 
@@ -3141,7 +3151,9 @@ function ReaderArticle() {
           collapsed={paneState.railCollapsed}
           readingStatus={readingStatus}
           backlinkCount={backlinkRows.length}
+          backlinksFailed={backlinksFailed}
           onSelect={handleSectionSelect}
+          onRetryBacklinks={retryBacklinks}
           onOpenBacklinks={() =>
             navigate(
               backlinkRows[0] === undefined
