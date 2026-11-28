@@ -249,9 +249,19 @@ pandoc chapter-3.md --citeproc --bibliography=chapter-3.bib \
   state.
 - The renderer builds the whole document first, then sends it to `export_save`
   with the chosen absolute path. Rust validates the path (absolute, no `..`, an
-  existing parent, a file name), caps the UTF-8 body at 16 MiB, and writes with
-  the same atomic helper as the store: temp file, fsync, rename. A failed write
-  leaves an existing file untouched.
+  existing parent, a file name, an allowed extension), caps the UTF-8 body at
+  16 MiB, and writes with the same atomic helper as the store: temp file, fsync,
+  rename. A failed write leaves an existing file untouched.
+- The save command only accepts `.txt`, `.bib`, `.ris`, `.md` and `.json`
+  (case-insensitive): anything else could be planted as a program or script.
+  It also refuses reserved Windows device names (`CON.bib`, `NUL.txt`, ...),
+  Windows device paths (`\\?\`, `\\.\`; a normal `\\server\share` UNC path is
+  fine), and writes into the app data directory, the Windows directory (and
+  System32 beneath it), Program Files, or the per-user and shared Startup
+  folders. These checks compare the canonical parent case-insensitively, so a
+  different spelling or casing does not bypass them. The dialog plugin returns
+  simplified (non-verbatim) paths, so a `\\?\` path reaching the command means
+  the native dialog was bypassed.
 - After a successful save the dialog shows the real path and the shell's byte
   count. A browser has no native write: it keeps the existing download flow and
   says so in the dialog, and `export_save`'s typed fallback reports that saving

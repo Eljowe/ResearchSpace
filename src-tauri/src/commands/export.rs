@@ -10,6 +10,7 @@
 //! `exportSavePayloadSchema`, and `exportSaveResultSchema` schemas in
 //! `src/services/contracts.ts`.
 
+use std::ffi::OsStr;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
@@ -18,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::json;
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::db::sources_list::{self, CslSourceRow};
 use crate::db::Db;
@@ -27,6 +28,18 @@ use crate::error::CommandError;
 /// Largest export body the shell writes. Mirrors `EXPORT_CONTENTS_MAX_BYTES` in
 /// `src/services/contracts.ts`.
 pub const EXPORT_CONTENTS_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// Extensions an export may carry: the bibliography formats (`txt`, `bib`,
+/// `ris`), a note (`md`) and a JSON document. Anything else could be planted as
+/// a program or a script, so the save command refuses it.
+const EXPORT_EXTENSIONS: &[&str] = &["txt", "bib", "ris", "md", "json"];
+
+/// Windows resolves these base names to devices even with an extension, so a
+/// file called `CON.bib` would write to the console rather than the folder.
+const WINDOWS_DEVICE_NAMES: &[&str] = &[
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
 
 /// `export_save` result; mirrors `exportSaveResultSchema`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -80,21 +93,32 @@ pub(crate) fn sources_csl_list_into(
 /// Writes one rendered export to an absolute path, replacing the target only
 /// once the new bytes are safely on disk.
 #[tauri::command]
-pub fn export_save(path: String, contents: String) -> Result<ExportSaveResult, CommandError> {
-    export_save_into(&path, &contents)
+pub fn export_save(
+    app: tauri::AppHandle,
+    path: String,
+    contents: String,
+) -> Result<ExportSaveResult, CommandError> {
+    let app_data_dir = app.path().app_data_dir().map_err(|error| {
+        CommandError::internal(format!("Cannot resolve the app data directory: {error}"))
+    })?;
+    export_save_into(&path, &contents, Some(&app_data_dir))
 }
 
 /// Validates the target and body, then performs the atomic write.
 ///
 /// The path must be absolute, end in a file name with no `..` segment, not be a
-/// directory, and sit in an existing directory. The 16 MiB cap applies to the
-/// UTF-8 body. Write failures are `E_IO`; validation failures are `E_VALIDATION`
-/// with `field: "path"` or `"contents"`.
+/// directory, sit in an existing directory, and carry an allowed export
+/// extension. Reserved device names, Windows device paths, and protected
+/// folders (the app data directory, the Windows directory, Program Files, and
+/// Startup) are refused. The 16 MiB cap applies to the UTF-8 body. Write
+/// failures are `E_IO`; validation failures are `E_VALIDATION` with
+/// `field: "path"` or `"contents"`.
 pub(crate) fn export_save_into(
     path: &str,
     contents: &str,
+    app_data_dir: Option<&Path>,
 ) -> Result<ExportSaveResult, CommandError> {
-    let path = validate_export_path(path)?;
+    let path = validate_export_path(path, app_data_dir)?;
     if contents.len() > EXPORT_CONTENTS_MAX_BYTES {
         return Err(CommandError::validation(format!(
             "An export is limited to {EXPORT_CONTENTS_MAX_BYTES} bytes."
@@ -119,9 +143,23 @@ fn invalid_path(message: &str) -> CommandError {
 }
 
 /// Rejects anything that would let the renderer write outside the file it named.
-fn validate_export_path(raw: &str) -> Result<PathBuf, CommandError> {
+///
+/// `app_data_dir` is the live app data directory from the Tauri path resolver;
+/// tests pass `None` and exercise the other guards. The dialog plugin returns
+/// simplified paths (it calls `rfd`'s `simplified`), so a `\\?\` prefix here is
+/// a caller that bypassed the dialog, not a normal save.
+fn validate_export_path(raw: &str, app_data_dir: Option<&Path>) -> Result<PathBuf, CommandError> {
+    validate_export_path_guarded(raw, &guarded_export_dirs(app_data_dir))
+}
+
+fn validate_export_path_guarded(raw: &str, guarded: &[PathBuf]) -> Result<PathBuf, CommandError> {
     if raw.trim().is_empty() {
         return Err(invalid_path("An export path is required."));
+    }
+    if is_windows_device_path(raw) {
+        return Err(invalid_path(
+            "The export path cannot be a Windows device path.",
+        ));
     }
 
     let path = PathBuf::from(raw);
@@ -146,6 +184,32 @@ fn validate_export_path(raw: &str) -> Result<PathBuf, CommandError> {
             "The export path must name a file, not a directory.",
         ));
     }
+
+    let extension = path.extension().and_then(OsStr::to_str);
+    let allowed = extension.is_some_and(|extension| {
+        EXPORT_EXTENSIONS
+            .iter()
+            .any(|allowed| extension.eq_ignore_ascii_case(allowed))
+    });
+    if !allowed {
+        return Err(invalid_path(&format!(
+            "An export must be one of these file types: {}.",
+            EXPORT_EXTENSIONS
+                .iter()
+                .map(|extension| format!(".{extension}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
+    if path.components().any(|component| match component {
+        Component::Normal(name) => is_windows_device_name(name),
+        _ => false,
+    }) {
+        return Err(invalid_path(
+            "The export path cannot use a reserved Windows device name.",
+        ));
+    }
+
     let Some(parent) = path.parent() else {
         return Err(invalid_path(
             "The export path must name a file inside an existing folder.",
@@ -157,7 +221,123 @@ fn validate_export_path(raw: &str) -> Result<PathBuf, CommandError> {
         ));
     }
 
+    // Compare canonical spellings so `C:\WINDOWS\System32`, an 8.3 alias, or a
+    // junction into a protected folder is still caught. A canonical path on
+    // Windows carries a `\\?\` prefix, stripped before the case-insensitive
+    // component comparison.
+    let parent = without_verbatim_prefix(&canonical_or_self(parent));
+    for guarded_dir in guarded {
+        let guarded_dir = without_verbatim_prefix(&canonical_or_self(guarded_dir));
+        if path_is_within(&parent, &guarded_dir) {
+            return Err(invalid_path(
+                "The export cannot be written into the app data, Windows, Program Files, or Startup folder.",
+            ));
+        }
+    }
+
     Ok(path)
+}
+
+/// `\\?\` and `\\.\` are Windows device namespaces; a normal UNC path
+/// (`\\server\share`) is not one. Forward slashes are separators on Windows too,
+/// so both spellings are checked.
+fn is_windows_device_path(raw: &str) -> bool {
+    [r"\\?\", r"\\.\", "//?/", "//./"]
+        .iter()
+        .any(|prefix| raw.starts_with(prefix))
+}
+
+/// Windows resolves a device name before the extension, so `CON.bib` writes to
+/// the console rather than the folder. Trailing dots and spaces are ignored by
+/// Windows and must not smuggle a device name past the check.
+fn is_windows_device_name(name: &OsStr) -> bool {
+    let name = name.to_string_lossy();
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches([' ', '.']);
+    WINDOWS_DEVICE_NAMES
+        .iter()
+        .any(|device| stem.eq_ignore_ascii_case(device))
+}
+
+/// Folders an export must never be written into. `app_data_dir` is included so
+/// an export cannot overwrite the library database or a stored PDF.
+fn guarded_export_dirs(app_data_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut guarded: Vec<PathBuf> = app_data_dir.map(Path::to_path_buf).into_iter().collect();
+
+    #[cfg(windows)]
+    {
+        for variable in [
+            "SystemRoot",
+            "windir",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramW6432",
+        ] {
+            if let Some(value) = std::env::var_os(variable) {
+                if !value.is_empty() {
+                    guarded.push(PathBuf::from(value));
+                }
+            }
+        }
+        for variable in ["APPDATA", "ProgramData"] {
+            if let Some(value) = std::env::var_os(variable) {
+                if !value.is_empty() {
+                    guarded.push(
+                        PathBuf::from(value)
+                            .join("Microsoft")
+                            .join("Windows")
+                            .join("Start Menu")
+                            .join("Programs")
+                            .join("Startup"),
+                    );
+                }
+            }
+        }
+    }
+
+    guarded
+}
+
+fn canonical_or_self(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// `std::fs::canonicalize` returns `\\?\C:\...` (or `\\?\UNC\...`) on Windows;
+/// the dialog returns the plain spelling. Strip the prefix so both compare.
+fn without_verbatim_prefix(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    path.to_path_buf()
+}
+
+/// Whether `path` is `root` or below it, comparing components case-insensitively
+/// (Windows file names are case-insensitive; `Path::starts_with` is not).
+fn path_is_within(path: &Path, root: &Path) -> bool {
+    if root.as_os_str().is_empty() {
+        return false;
+    }
+    let mut remaining = path.components();
+    for root_component in root.components() {
+        let Some(component) = remaining.next() else {
+            return false;
+        };
+        if !component
+            .as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&root_component.as_os_str().to_string_lossy())
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Writes `contents` through a sibling temp file and renames it over `path`.
@@ -256,7 +436,7 @@ mod tests {
         let temp = temp_dir();
         let path = temp.join("references.bib");
 
-        let result = export_save_into(&path_string(&path), "@book{one}\n")
+        let result = export_save_into(&path_string(&path), "@book{one}\n", None)
             .expect("the export should be written");
 
         assert_eq!(result.path, path_string(&path));
@@ -274,8 +454,8 @@ mod tests {
         let path = temp.join("references.bib");
         fs::write(&path, "old export").expect("the old export should be writable");
 
-        let result =
-            export_save_into(&path_string(&path), "new export").expect("the overwrite should run");
+        let result = export_save_into(&path_string(&path), "new export", None)
+            .expect("the overwrite should run");
 
         assert_eq!(result.bytes, 10);
         assert_eq!(
@@ -323,12 +503,154 @@ mod tests {
         ];
 
         for path in cases {
-            let error =
-                export_save_into(&path, "body").expect_err("an invalid export path must fail");
+            let error = export_save_into(&path, "body", None)
+                .expect_err("an invalid export path must fail");
 
             assert_eq!(error.code, ErrorCode::Validation, "accepted {path}");
             assert_eq!(error.details, Some(json!({ "field": "path" })));
         }
+    }
+
+    #[test]
+    fn accepts_only_the_documented_export_extensions() {
+        let temp = temp_dir();
+        for name in [
+            "refs.txt",
+            "refs.bib",
+            "refs.ris",
+            "notes.md",
+            "refs.json",
+            "REFS.BIB",
+        ] {
+            let path = temp.join(name);
+            export_save_into(&path_string(&path), "body", None)
+                .unwrap_or_else(|error| panic!("{name} was refused: {error:?}"));
+        }
+
+        for name in ["refs.exe", "refs.ps1", "refs.bib.exe", "refs", "refs."] {
+            let path = temp.join(name);
+            let error = export_save_into(&path_string(&path), "body", None)
+                .expect_err("an extension outside the allow-list must fail");
+
+            assert_eq!(error.code, ErrorCode::Validation, "accepted {name}");
+            assert_eq!(error.details, Some(json!({ "field": "path" })));
+            assert!(!path.exists(), "a rejected extension writes nothing");
+        }
+    }
+
+    #[test]
+    fn rejects_windows_device_names_and_device_paths() {
+        let temp = temp_dir();
+        for name in [
+            "CON.bib",
+            "con.txt",
+            "AUX.ris",
+            "NUL.md",
+            "COM1.json",
+            "LPT9.bib",
+            "CON .bib",
+        ] {
+            let path = temp.join(name);
+            let error = export_save_into(&path_string(&path), "body", None)
+                .expect_err("a reserved device name must fail");
+
+            assert_eq!(error.code, ErrorCode::Validation, "accepted {name}");
+        }
+
+        for raw in [
+            r"\\?\C:\exports\refs.bib",
+            r"\\.\C:\exports\refs.bib",
+            "//?/C:/exports/refs.bib",
+            "//./C:/exports/refs.bib",
+        ] {
+            let error =
+                export_save_into(raw, "body", None).expect_err("a Windows device path must fail");
+
+            assert_eq!(error.code, ErrorCode::Validation, "accepted {raw}");
+            assert!(
+                error.message.contains("device path"),
+                "unexpected message for {raw}: {}",
+                error.message
+            );
+        }
+
+        // A normal UNC path is not a device path and must reach the folder check.
+        assert!(!is_windows_device_path(r"\\server\share\refs.bib"));
+        assert!(!is_windows_device_path("//server/share/refs.bib"));
+    }
+
+    #[test]
+    fn rejects_the_app_data_dir_at_any_depth() {
+        let temp = temp_dir();
+        let app_data = temp.join("app-data");
+        let nested = app_data.join("sources").join("src-1");
+        fs::create_dir_all(&nested).expect("the app data tree should be creatable");
+
+        for parent in [&app_data, &nested] {
+            let path = parent.join("refs.bib");
+            let error = export_save_into(&path_string(&path), "body", Some(&app_data))
+                .expect_err("an export inside the app data directory must fail");
+
+            assert_eq!(error.code, ErrorCode::Validation, "accepted {path:?}");
+            assert!(
+                error.message.contains("app data"),
+                "unexpected message: {}",
+                error.message
+            );
+            assert!(!path.exists(), "a rejected path writes nothing");
+        }
+
+        // A sibling of the app data directory is still allowed.
+        let exports = temp.join("exports");
+        fs::create_dir(&exports).expect("the export folder should be creatable");
+        export_save_into(
+            &path_string(&exports.join("refs.bib")),
+            "body",
+            Some(&app_data),
+        )
+        .expect("a folder outside the guarded roots should be writable");
+    }
+
+    #[test]
+    fn rejects_guarded_system_folders_after_canonicalising_the_parent() {
+        let temp = temp_dir();
+        let windows = temp.join("Windows");
+        let system32 = windows.join("System32");
+        let program_files = temp.join("Program Files");
+        let startup = temp.join("Startup");
+        for directory in [&system32, &program_files, &startup] {
+            fs::create_dir_all(directory).expect("the guarded folder should be creatable");
+        }
+        let guarded = vec![windows.clone(), program_files.clone(), startup.clone()];
+
+        for parent in [&system32, &program_files, &startup] {
+            let path = parent.join("refs.bib");
+            let error = validate_export_path_guarded(&path_string(&path), &guarded)
+                .expect_err("a protected folder must be refused");
+
+            assert_eq!(error.code, ErrorCode::Validation, "accepted {path:?}");
+        }
+
+        let exports = temp.join("exports");
+        fs::create_dir(&exports).expect("the export folder should be creatable");
+        validate_export_path_guarded(&path_string(&exports.join("refs.bib")), &guarded)
+            .expect("a folder outside every guard should pass");
+    }
+
+    #[test]
+    fn the_within_check_is_case_insensitive_and_component_aware() {
+        assert!(path_is_within(
+            Path::new(r"C:\Users\Me\AppData\Roaming\rs\out.bib"),
+            Path::new(r"c:\users\me\appdata\roaming")
+        ));
+        assert!(
+            !path_is_within(Path::new(r"C:\Windowsx\out.bib"), Path::new(r"C:\Windows")),
+            "a sibling whose name starts with the guarded name is not inside it"
+        );
+        assert!(
+            !path_is_within(Path::new(r"C:\Windows"), Path::new(r"C:\Windows\System32")),
+            "a parent of the guarded folder is not inside it"
+        );
     }
 
     #[test]
@@ -337,7 +659,7 @@ mod tests {
         let path = temp.join("huge.bib");
         let body = "x".repeat(EXPORT_CONTENTS_MAX_BYTES + 1);
 
-        let error = export_save_into(&path_string(&path), &body)
+        let error = export_save_into(&path_string(&path), &body, None)
             .expect_err("an over-cap body must be rejected");
 
         assert_eq!(error.code, ErrorCode::Validation);
