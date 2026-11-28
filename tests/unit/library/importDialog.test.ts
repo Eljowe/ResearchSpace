@@ -39,7 +39,12 @@ function renderDialog(): string {
 describe('ImportDialog markup', () => {
   beforeEach(() => {
     runtime.desktop = true;
-    projects.mockReturnValue({ projects: [], activeProjectId: null, activeMembers: null });
+    projects.mockReturnValue({
+      projects: [],
+      activeProjectId: null,
+      activeMembers: null,
+      membersStatus: 'ready',
+    });
   });
 
   it('offers Browse next to the drop zone on desktop', () => {

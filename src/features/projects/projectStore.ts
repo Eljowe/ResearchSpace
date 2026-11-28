@@ -29,6 +29,12 @@ export interface ProjectsSnapshot {
   activeId: string | null;
   /** Member ids of the active project; null for "All projects". */
   activeMembers: ReadonlySet<string> | null;
+  /**
+   * The membership read for the active project. While it is `loading`,
+   * `activeMembers` still holds the previous project's set (or null), so a
+   * switch shows the screens' loading state instead of the whole library.
+   */
+  membersStatus: ProjectsStatus;
   /** One-line notice, such as a missing stored project falling back. */
   notice: string | null;
   error: string | null;
@@ -39,6 +45,7 @@ const INITIAL: ProjectsSnapshot = {
   projects: [],
   activeId: null,
   activeMembers: null,
+  membersStatus: 'loading',
   notice: null,
   error: null,
 };
@@ -94,6 +101,7 @@ async function readAll(activeId: string | null): Promise<ProjectsSnapshot> {
     projects,
     activeId: resolvedId,
     activeMembers,
+    membersStatus: 'ready',
     notice,
     error: null,
   };
@@ -147,19 +155,35 @@ export async function refreshProjects(): Promise<void> {
 export async function setActiveProject(id: string | null): Promise<void> {
   const nextId = id !== null && id.trim().length > 0 ? id : null;
   writeActiveProject(nextId);
-  emit({ ...snapshot, activeId: nextId, activeMembers: null, notice: null });
 
-  if (nextId === null) return;
+  if (nextId === null) {
+    emit({
+      ...snapshot,
+      activeId: null,
+      activeMembers: null,
+      membersStatus: 'ready',
+      notice: null,
+    });
+    return;
+  }
+
+  // Keep the previous member set while the new project's membership loads.
+  // `membersStatus` marks the gap, so the library shows its skeleton instead of
+  // briefly listing every paper.
+  emit({ ...snapshot, activeId: nextId, membersStatus: 'loading', notice: null });
 
   const current = ++generation;
   try {
     const members = new Set(await listProjectSources(nextId));
-    if (current === generation) emit({ ...snapshot, activeMembers: members });
+    if (current === generation) {
+      emit({ ...snapshot, activeMembers: members, membersStatus: 'ready' });
+    }
   } catch (caught) {
     if (current !== generation) return;
     emit({
       ...snapshot,
       status: 'failed',
+      membersStatus: 'failed',
       error: caught instanceof Error ? caught.message : 'The project could not be opened.',
     });
   }

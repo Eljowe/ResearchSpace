@@ -93,6 +93,24 @@ export function buildLibraryRows(
   );
 }
 
+/**
+ * Narrows the library to the active project's papers without letting a switch
+ * flash the whole library. While the membership read is in flight the previous
+ * set still filters (or nothing, when there is no previous set); a failed read
+ * shows no papers rather than falling back to every paper in the library.
+ */
+export function scopeSourcesToProject<T extends { id: string }>(
+  sources: readonly T[],
+  activeProjectId: string | null,
+  activeMembers: ReadonlySet<string> | null,
+  membersStatus: 'loading' | 'ready' | 'failed',
+): readonly T[] {
+  if (activeProjectId === null) return sources;
+  if (membersStatus === 'failed') return [];
+  if (activeMembers === null) return [];
+  return sources.filter((source) => activeMembers.has(source.id));
+}
+
 export interface LibraryRowFilter {
   /** Null or undefined means "any status". */
   readingStatus?: ReadingStatus | null;

@@ -62,6 +62,7 @@ import {
   LIBRARY_OVERSCAN,
   LIBRARY_ROW_HEIGHT,
   nextRowIndex,
+  scopeSourcesToProject,
   skeletonRowCount,
   sortLibraryRows,
   visibleRowRange,
@@ -387,10 +388,16 @@ export default function Library() {
     [sources, mergedAway],
   );
 
-  const scopedSources = useMemo(() => {
-    if (activeProjectId === null || projects.activeMembers === null) return liveSources;
-    return liveSources.filter((source) => projects.activeMembers?.has(source.id) === true);
-  }, [liveSources, activeProjectId, projects.activeMembers]);
+  const scopedSources = useMemo(
+    () =>
+      scopeSourcesToProject(
+        liveSources,
+        activeProjectId,
+        projects.activeMembers,
+        projects.membersStatus,
+      ),
+    [liveSources, activeProjectId, projects.activeMembers, projects.membersStatus],
+  );
 
   const browserRows = useMemo(() => {
     const rows = buildLibraryRows(scopedSources, {
@@ -501,6 +508,11 @@ export default function Library() {
   const displayRows = isDesktop ? (desktopRows ?? []) : browserRows;
   /** The first paint of the desktop table: the skeleton stands in for every row. */
   const loadingFirstPaint = listState === 'loading' && displayRows.length === 0;
+  /** A project switch waits on its membership read; keep the skeleton meanwhile. */
+  const membershipLoading = activeProjectId !== null && projects.membersStatus === 'loading';
+  /** A failed membership read shows an error, not an empty "no papers" library. */
+  const membershipFailed = activeProjectId !== null && projects.membersStatus === 'failed';
+  const showSkeleton = loadingFirstPaint || membershipLoading;
 
   const rowWindow = visibleRowRange({
     scrollTop,
@@ -1196,6 +1208,14 @@ export default function Library() {
             </button>
           </div>
         ) : null}
+        {membershipFailed ? (
+          <div className="library-notice" role="alert">
+            This project&apos;s papers could not be loaded.{' '}
+            <button type="button" className="btn btn--sm" onClick={() => void refreshProjects()}>
+              Retry
+            </button>
+          </div>
+        ) : null}
 
         <div className="library-toolbar">
           <div className="chip-row" role="group" aria-label="Filter sources by reading status">
@@ -1385,7 +1405,7 @@ export default function Library() {
                     </tr>
                   </thead>
                   <tbody>
-                    {loadingFirstPaint ? (
+                    {showSkeleton ? (
                       <LibrarySkeletonRows count={skeletonRowCount(viewportHeight)} />
                     ) : (
                       <>
@@ -1416,12 +1436,16 @@ export default function Library() {
                   </tbody>
                 </table>
               </div>
-              {loadingFirstPaint ? (
+              {showSkeleton ? (
                 <p className="sr-only" role="status" aria-live="polite">
                   Loading papers…
                 </p>
               ) : null}
-              {listState !== 'loading' && listState !== 'failed' && displayRows.length === 0 ? (
+              {!showSkeleton &&
+              !membershipFailed &&
+              listState !== 'loading' &&
+              listState !== 'failed' &&
+              displayRows.length === 0 ? (
                 activeProject !== undefined && activeProject.sourceCount === 0 ? (
                   <div className="empty" role="status">
                     <p>No papers in “{activeProject.name}” yet.</p>

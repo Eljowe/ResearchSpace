@@ -7,6 +7,7 @@ import {
   LIBRARY_ROW_HEIGHT,
   nextRowIndex,
   rowFromSource,
+  scopeSourcesToProject,
   skeletonRowCount,
   sortLibraryRows,
   visibleRowRange,
@@ -253,6 +254,38 @@ describe('visibleRowRange', () => {
     expect(window.start).toBe(0);
     expect(window.end).toBeGreaterThanOrEqual(1);
     expect(window.end).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('scopeSourcesToProject', () => {
+  const sources = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+
+  it('returns every paper for All projects', () => {
+    expect(scopeSourcesToProject(sources, null, null, 'ready')).toBe(sources);
+  });
+
+  it('filters with the member set once it is ready', () => {
+    expect(scopeSourcesToProject(sources, 'prj-1', new Set(['b']), 'ready')).toEqual([{ id: 'b' }]);
+  });
+
+  // Regression: a project switch kept the previous scope briefly (All projects)
+  // while membership loaded, so the whole library flashed under the new name.
+  it('keeps the previous member set while the next one loads', () => {
+    expect(scopeSourcesToProject(sources, 'prj-2', new Set(['a', 'c']), 'loading')).toEqual([
+      { id: 'a' },
+      { id: 'c' },
+    ]);
+  });
+
+  it('shows nothing while loading with no previous set', () => {
+    expect(scopeSourcesToProject(sources, 'prj-1', null, 'loading')).toEqual([]);
+  });
+
+  // Regression: a failed membership read fell back to every paper in the
+  // library while the project name still said otherwise.
+  it('shows no papers when the membership read failed', () => {
+    expect(scopeSourcesToProject(sources, 'prj-1', new Set(['a']), 'failed')).toEqual([]);
+    expect(scopeSourcesToProject(sources, 'prj-1', null, 'failed')).toEqual([]);
   });
 });
 
