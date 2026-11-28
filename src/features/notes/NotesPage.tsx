@@ -164,9 +164,7 @@ export default function Notes() {
       if (project === null) return false;
       try {
         const note = await getNote(noteId);
-        setNotes(
-          baseNotes.some((row) => row.id === note.id) ? baseNotes : [...baseNotes, note],
-        );
+        setNotes(baseNotes.some((row) => row.id === note.id) ? baseNotes : [...baseNotes, note]);
         setActiveId(note.id);
         setFiledElsewhere({ project, noteId: note.id });
         return true;
