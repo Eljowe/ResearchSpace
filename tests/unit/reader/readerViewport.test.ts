@@ -8,6 +8,7 @@ import {
   pageAtScrollTop,
   pageTopOffsets,
   rectToViewport,
+  settledScrollTop,
   topForPage,
   visiblePageRange,
 } from '../../../src/lib/readerViewport';
@@ -178,6 +179,53 @@ describe('visiblePageRange', () => {
         overscan: 0,
       }),
     ).toEqual({ first: 1, last: 1 });
+  });
+});
+
+describe('settledScrollTop', () => {
+  const GEOMETRY = { viewportHeight: 600, pageTops: TOPS, pageHeights: HEIGHTS, overscan: 1 };
+
+  it.each([
+    // [previous, next, expected, why]
+    [0, 0, 0, 'identical offset'],
+    [0, 50, 0, 'same window and indicator stay unmounted'],
+    [0, 700, 700, 'next page enters the window'],
+    [700, 750, 700, 'still the same window'],
+    [790, 810, 810, 'page indicator crosses into page 2'],
+    [5000, 9000, 5000, 'both offsets at the last page, same window'],
+    [Number.NaN, 900, 900, 'a malformed previous offset is treated as 0'],
+    [-100, -50, -100, 'a negative offset is only compared, never clamped'],
+  ])('previous %s, next %s -> %s (%s)', (previous, next, expected) => {
+    expect(settledScrollTop({ ...GEOMETRY, previous, next })).toBe(expected);
+  });
+
+  it('stores nothing when the document has no pages', () => {
+    expect(
+      settledScrollTop({
+        previous: 120,
+        next: 300,
+        viewportHeight: 600,
+        pageTops: [],
+        pageHeights: [],
+      }),
+    ).toBe(120);
+  });
+
+  it('compares with the same overscan the window is rendered with', () => {
+    expect(
+      settledScrollTop({
+        previous: 0,
+        next: 700,
+        viewportHeight: 600,
+        pageTops: TOPS,
+        pageHeights: HEIGHTS,
+        overscan: 0,
+      }),
+    ).toBe(700);
+  });
+
+  it('treats a non-finite next offset as the top', () => {
+    expect(settledScrollTop({ ...GEOMETRY, previous: 640, next: Number.NaN })).toBe(0);
   });
 });
 

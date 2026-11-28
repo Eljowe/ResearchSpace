@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -20,6 +21,7 @@ import {
   pageAtScrollTop,
   pageTopOffsets,
   rectToViewport,
+  settledScrollTop,
   topForPage,
   visiblePageRange,
   type ReaderScrollMemory,
@@ -37,6 +39,10 @@ const PAGE_H_PADDING = 48;
 const ZOOM_STEP = 0.1;
 /** Matches painted per render; the current match is always included. */
 const FIND_PAINT_CAP = 50;
+/** Shared empty arrays so a page with no rects, paints or marks keeps one identity. */
+const NO_RECTS: readonly AnchorRect[] = [];
+const NO_PAINTS: readonly AnnotationPaint[] = [];
+const NO_MARKS: readonly PageFindMarks[] = [];
 
 /** One find match's page rectangles; `current` paints the stronger treatment. */
 export interface FindHighlight {
@@ -177,6 +183,79 @@ function FindMarks({
 }
 
 /**
+ * One page slot in the scroll content, memoised. A scroll event that does not
+ * move the mounted window re-renders the viewer, but every slot's props keep
+ * their identity, so no slot (and no page canvas) re-renders with it.
+ */
+interface PageSlotProps {
+  pageNumber: number;
+  /** CSS top of the slot inside the scroll content. */
+  top: number;
+  width: number;
+  height: number;
+  mounted: boolean;
+  doc: PdfDocument;
+  extraction: ExtractionResult | null;
+  scale: number;
+  rects: readonly AnchorRect[];
+  annotations: readonly AnnotationPaint[];
+  marks: readonly PageFindMarks[];
+  selectedAnnotationId: string | null | undefined;
+  pulseKey: number | undefined;
+  onSelectAnnotation: ((id: string) => void) | undefined;
+  onTextSelected: ((selection: TextSelectionSnapshot) => void) | undefined;
+  onMeasured: (pageNumber: number, dims: PageSize) => void;
+}
+
+const PageSlot = memo(function PageSlot({
+  pageNumber,
+  top,
+  width,
+  height,
+  mounted,
+  doc,
+  extraction,
+  scale,
+  rects,
+  annotations,
+  marks,
+  selectedAnnotationId,
+  pulseKey,
+  onSelectAnnotation,
+  onTextSelected,
+  onMeasured,
+}: PageSlotProps) {
+  return (
+    <div className="pdf-page-slot" data-page-slot={pageNumber} style={{ top, width, height }}>
+      {mounted ? (
+        <>
+          <PageCanvas
+            doc={doc}
+            pageNumber={pageNumber}
+            extraction={extraction}
+            scale={scale}
+            width={width}
+            height={height}
+            rects={rects}
+            annotations={annotations}
+            selectedAnnotationId={selectedAnnotationId}
+            onSelectAnnotation={onSelectAnnotation}
+            pulseKey={pulseKey}
+            onTextSelected={onTextSelected}
+            onMeasured={onMeasured}
+          />
+          <FindMarks marks={marks} scale={scale} />
+        </>
+      ) : (
+        <span className="pdf-page-slot__placeholder" aria-hidden="true">
+          {pageNumber}
+        </span>
+      )}
+    </div>
+  );
+});
+
+/**
  * Windowed continuous PDF view.
  *
  * Every page keeps a stable slot in the scroll content, but only the visible
@@ -290,6 +369,31 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     heightsRef.current = heights;
   }, [heights, pageTops]);
 
+  const scrollTopRef = useRef(0);
+  const viewportHeightRef = useRef(0);
+
+  /**
+   * Stores the offset the page window and indicator are derived from. An offset
+   * that leaves both unchanged keeps the previous value, so React bails out
+   * instead of re-rendering every page slot for each scroll event. `force` is
+   * for programmatic jumps, which must land even inside the mounted window.
+   */
+  const settleScrollTop = useCallback((next: number, force = false): void => {
+    const offset = Math.max(0, Number.isFinite(next) ? next : 0);
+    const settled = force
+      ? offset
+      : settledScrollTop({
+          previous: scrollTopRef.current,
+          next: offset,
+          viewportHeight: viewportHeightRef.current,
+          pageTops: pageTopsRef.current,
+          pageHeights: heightsRef.current,
+          overscan: 1,
+        });
+    scrollTopRef.current = settled;
+    updateScrollTop(settled);
+  }, []);
+
   const initialised = useRef(false);
   const pendingInitial = useRef<PendingInitial | null>(null);
   const memoryTimer = useRef<number | undefined>(undefined);
@@ -385,10 +489,10 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
       const next = Math.max(0, Number.isFinite(top) ? top : 0);
       element.scrollTo({ top: next, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-      updateScrollTop(next);
+      settleScrollTop(next, true);
       scheduleMemorySave();
     },
-    [scheduleMemorySave],
+    [scheduleMemorySave, settleScrollTop],
   );
 
   const getJumpMetrics = useCallback((page: number): JumpMetrics => {
@@ -445,6 +549,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     if (element === null) return undefined;
 
     const measure = (): void => {
+      viewportHeightRef.current = element.clientHeight;
       setViewportHeight(element.clientHeight);
     };
     measure();
@@ -454,6 +559,16 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+
+  // Zoom and resize move the pages under a fixed offset, and a shrinking
+  // content height lets the browser clamp it: re-read the DOM whenever the
+  // geometry changes so the mounted window and indicator follow the page the
+  // reader can actually see.
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (element === null) return;
+    settleScrollTop(element.scrollTop, true);
+  }, [pageTops, settleScrollTop, viewportHeight]);
 
   useEffect(() => {
     if (initialised.current) return;
@@ -490,8 +605,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
     pendingInitial.current = null;
     element.scrollTop = Math.max(pending.scrollTop, topForPage(pending.page, pageTops));
-    updateScrollTop(element.scrollTop);
-  }, [pageTops, scale]);
+    settleScrollTop(element.scrollTop, true);
+  }, [pageTops, scale, settleScrollTop]);
 
   useEffect(() => {
     onPageChange?.(currentPage);
@@ -510,7 +625,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
   const handleScroll = (): void => {
     const element = scrollRef.current;
     if (element === null) return;
-    updateScrollTop(element.scrollTop);
+    settleScrollTop(element.scrollTop);
     scheduleMemorySave();
   };
 
@@ -650,43 +765,28 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         <div className="pdf-pages" style={{ height: contentHeight }}>
           {Array.from({ length: doc.numPages }, (_, index) => {
             const pageNumber = index + 1;
-            const top = pageTops[index] ?? 0;
-            const width = widths[index] ?? 0;
-            const height = heights[index] ?? 0;
             const mounted = pageNumber >= pageWindow.first && pageNumber <= pageWindow.last;
 
             return (
-              <div
+              <PageSlot
                 key={pageNumber}
-                className="pdf-page-slot"
-                data-page-slot={pageNumber}
-                style={{ top, width, height }}
-              >
-                {mounted ? (
-                  <>
-                    <PageCanvas
-                      doc={doc}
-                      pageNumber={pageNumber}
-                      extraction={extraction}
-                      scale={scale}
-                      width={width}
-                      height={height}
-                      rects={rectsByPage.get(pageNumber) ?? []}
-                      annotations={annotationPaintsByPage.get(pageNumber) ?? []}
-                      selectedAnnotationId={selectedAnnotationId}
-                      onSelectAnnotation={onSelectAnnotation}
-                      pulseKey={pulseKey}
-                      onTextSelected={onTextSelected}
-                      onMeasured={handleMeasured}
-                    />
-                    <FindMarks marks={findPaintsByPage.get(pageNumber) ?? []} scale={scale} />
-                  </>
-                ) : (
-                  <span className="pdf-page-slot__placeholder" aria-hidden="true">
-                    {pageNumber}
-                  </span>
-                )}
-              </div>
+                pageNumber={pageNumber}
+                top={pageTops[index] ?? 0}
+                width={widths[index] ?? 0}
+                height={heights[index] ?? 0}
+                mounted={mounted}
+                doc={doc}
+                extraction={extraction ?? null}
+                scale={scale}
+                rects={rectsByPage.get(pageNumber) ?? NO_RECTS}
+                annotations={annotationPaintsByPage.get(pageNumber) ?? NO_PAINTS}
+                marks={findPaintsByPage.get(pageNumber) ?? NO_MARKS}
+                selectedAnnotationId={selectedAnnotationId}
+                pulseKey={pulseKey}
+                onSelectAnnotation={onSelectAnnotation}
+                onTextSelected={onTextSelected}
+                onMeasured={handleMeasured}
+              />
             );
           })}
         </div>

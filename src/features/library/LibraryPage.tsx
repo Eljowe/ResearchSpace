@@ -63,6 +63,7 @@ import {
   LIBRARY_ROW_HEIGHT,
   nextRowIndex,
   scopeSourcesToProject,
+  settledRowScrollTop,
   skeletonRowCount,
   sortLibraryRows,
   visibleRowRange,
@@ -1364,7 +1365,21 @@ export default function Library() {
                 role="region"
                 aria-label="Paper list. Use j and k to move, Enter to open, x to check a row for bulk actions."
                 tabIndex={0}
-                onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+                onScroll={(event) => {
+                  const next = event.currentTarget.scrollTop;
+                  // Only offsets that move the mounted window are stored, so a
+                  // scroll pixel inside one window re-renders nothing.
+                  setScrollTop((previous) =>
+                    settledRowScrollTop({
+                      previous,
+                      next,
+                      viewportHeight,
+                      rowHeight: LIBRARY_ROW_HEIGHT,
+                      total: displayRows.length,
+                      overscan: LIBRARY_OVERSCAN,
+                    }),
+                  );
+                }}
                 onKeyDown={handleListKeyDown}
               >
                 <table className="table library-table">

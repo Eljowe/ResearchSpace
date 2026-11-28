@@ -155,6 +155,46 @@ export function pageAtScrollTop(scrollTop: number, pageTops: readonly number[]):
   return index + 1;
 }
 
+export interface SettledScrollInput {
+  /** Offset currently held in state. */
+  previous: number;
+  /** Offset just read from the scroll container. */
+  next: number;
+  viewportHeight: number;
+  pageTops: readonly number[];
+  pageHeights: readonly number[];
+  overscan?: number;
+}
+
+/**
+ * The offset worth storing after a scroll event: `next` only when it moves the
+ * mounted page window or the page indicator, otherwise `previous`.
+ *
+ * The viewer derives its window and page indicator from this state, so an
+ * unchanged window means an unchanged render; returning the old offset lets
+ * React bail out instead of re-rendering every page slot per scroll pixel.
+ */
+export function settledScrollTop(input: SettledScrollInput): number {
+  const previous = Number.isFinite(input.previous) ? input.previous : 0;
+  const next = Number.isFinite(input.next) ? input.next : 0;
+  if (previous === next) return previous;
+
+  const geometry = {
+    viewportHeight: input.viewportHeight,
+    pageTops: input.pageTops,
+    pageHeights: input.pageHeights,
+    overscan: input.overscan,
+  };
+  const before = visiblePageRange({ ...geometry, scrollTop: previous });
+  const after = visiblePageRange({ ...geometry, scrollTop: next });
+  if (before.first !== after.first || before.last !== after.last) return next;
+
+  if (pageAtScrollTop(previous, input.pageTops) !== pageAtScrollTop(next, input.pageTops)) {
+    return next;
+  }
+  return previous;
+}
+
 /** Cumulative page tops from measured heights and a constant gap between pages. */
 export function pageTopOffsets(pageHeights: readonly number[], gap = 0): number[] {
   const safeGap = nonNegative(gap);

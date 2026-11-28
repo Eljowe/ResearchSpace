@@ -244,6 +244,37 @@ export function visibleRowRange(input: RowWindowInput): RowWindow {
   };
 }
 
+export interface SettledRowScrollInput extends Omit<RowWindowInput, 'scrollTop'> {
+  /** Offset currently held in state. */
+  previous: number;
+  /** Offset just read from the scroll container. */
+  next: number;
+}
+
+/**
+ * The offset worth storing after a scroll event: `next` only when it moves the
+ * mounted row window, otherwise `previous`.
+ *
+ * `LibraryPage` derives the virtual window and both spacers from this state, so
+ * an unchanged window means an unchanged render; returning the old offset lets
+ * React bail out instead of re-rendering the table on every scroll pixel.
+ */
+export function settledRowScrollTop(input: SettledRowScrollInput): number {
+  const previous = nonNegative(input.previous);
+  const next = nonNegative(input.next);
+  if (previous === next) return previous;
+
+  const geometry = {
+    viewportHeight: input.viewportHeight,
+    rowHeight: input.rowHeight,
+    total: input.total,
+    overscan: input.overscan,
+  };
+  const before = visibleRowRange({ ...geometry, scrollTop: previous });
+  const after = visibleRowRange({ ...geometry, scrollTop: next });
+  return before.start === after.start && before.end === after.end ? previous : next;
+}
+
 /**
  * Placeholder rows that fill the table while the first desktop page loads, so
  * the skeleton ends where the real rows begin. Bounded both ways: a huge window

@@ -8,6 +8,7 @@ import {
   nextRowIndex,
   rowFromSource,
   scopeSourcesToProject,
+  settledRowScrollTop,
   skeletonRowCount,
   sortLibraryRows,
   visibleRowRange,
@@ -254,6 +255,37 @@ describe('visibleRowRange', () => {
     expect(window.start).toBe(0);
     expect(window.end).toBeGreaterThanOrEqual(1);
     expect(window.end).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('settledRowScrollTop', () => {
+  const GEOMETRY = {
+    viewportHeight: 600,
+    rowHeight: LIBRARY_ROW_HEIGHT,
+    total: 2000,
+    overscan: LIBRARY_OVERSCAN,
+  };
+
+  it.each([
+    // [previous, next, expected, why]
+    [0, 0, 0, 'identical offset'],
+    [0, 32, 0, 'inside the first window keeps the old offset'],
+    [0, LIBRARY_ROW_HEIGHT, 64, 'a new row enters the window'],
+    [1000, 1020, 1000, 'still the same rows'],
+    [1000, 1400, 1400, 'the window moves'],
+    [Number.NaN, 640, 640, 'a malformed previous offset is treated as 0'],
+    [640, Number.NaN, 0, 'a malformed next offset is treated as the top'],
+    [-10, 20, 0, 'negative offsets clamp to 0'],
+  ])('previous %s, next %s -> %s (%s)', (previous, next, expected) => {
+    expect(settledRowScrollTop({ ...GEOMETRY, previous, next })).toBe(expected);
+  });
+
+  it('stores nothing for an empty list', () => {
+    expect(settledRowScrollTop({ ...GEOMETRY, total: 0, previous: 100, next: 900 })).toBe(100);
+  });
+
+  it('uses the overscan the window is rendered with', () => {
+    expect(settledRowScrollTop({ ...GEOMETRY, overscan: 0, previous: 0, next: 64 })).toBe(64);
   });
 });
 
