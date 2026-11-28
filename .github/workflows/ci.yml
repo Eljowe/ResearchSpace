@@ -1,10 +1,13 @@
 # Continuous integration: every push to main and every pull request.
 #
-# Two independent jobs, mirroring the definition of done in AGENTS.md section 10:
-# the Node job covers the TypeScript app (lint, typecheck, unit/integration
-# tests, production build, then browser-mode Playwright e2e), and the Rust job
-# covers the Tauri shell on the same Linux system dependencies as release.yml.
-# Artefacts and traces are uploaded only on failure, which is when they help.
+# Three independent jobs, mirroring the definition of done in AGENTS.md
+# section 10. The Node job covers the TypeScript app on Linux (lint, prettier,
+# typecheck, unit/integration tests, the recorded brief eval, production build,
+# then browser-mode Playwright e2e); the Windows job builds and tests the same
+# code on the primary target (its system dependencies ship with the runner); and
+# the Rust job covers the Tauri shell on the same Linux system dependencies as
+# release.yml, including cargo fmt. Artefacts and traces are uploaded only on
+# failure, which is when they help.
 
 name: CI
 
@@ -19,7 +22,7 @@ permissions:
 
 jobs:
   node:
-    name: Node (lint, typecheck, tests, build, e2e)
+    name: Node (format, lint, typecheck, tests, build, e2e)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -38,14 +41,31 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # `--end-of-line auto` lets each checkout keep its own endings, so the gate
+      # only judges formatting, not the CRLF a Windows clone has.
+      - name: Format check (prettier)
+        run: npx prettier --check --end-of-line auto .
+
       - name: Typecheck
         run: npm run typecheck
 
       - name: Unit and integration tests
         run: npm test
 
+      # Replays committed fixtures only: no network and no downloads.
+      - name: Brief eval
+        run: npm run eval:brief
+
       - name: Build
         run: npm run build
+
+      # `public/ocr` and `public/pdfjs/wasm` are gitignored and normally filled
+      # by the `predev`/`prebuild` hooks; Playwright starts Vite directly, so a
+      # fresh checkout needs the sync here or the OCR spec finds no engine.
+      - name: Sync OCR and pdf.js assets
+        run: |
+          npm run ocr:assets
+          npm run pdfjs:assets
 
       # The browser-mode e2e suite starts its own Vite server; only Chromium is
       # needed, and --with-deps installs the Ubuntu libraries it links against.
@@ -64,8 +84,56 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The primary target. No apt step: WebView2, MSVC and the Windows SDK are on
+  # the runner. The e2e suite is not repeated here; the Linux Node job covers it.
+  windows:
+    name: Windows (typecheck, tests, build, Rust)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit and integration tests
+        run: npm test
+
+      # Runs the `prebuild` asset sync first, so this also proves the packaged
+      # webview assets are reachable from a clean install.
+      - name: Build
+        run: npm run build
+
+      - name: Rust test
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Rust clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
+
   rust:
-    name: Rust (test, clippy)
+    name: Rust (fmt, test, clippy)
     runs-on: ubuntu-22.04
     timeout-minutes: 40
     env:
@@ -77,7 +145,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
@@ -103,6 +171,9 @@ jobs:
             curl \
             wget \
             file
+
+      - name: Format check (cargo fmt)
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 
       - name: Test
         run: cargo test --manifest-path src-tauri/Cargo.toml
