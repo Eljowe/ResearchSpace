@@ -893,12 +893,12 @@ mod tests {
         assert_eq!(env.title(), "Original title");
         assert_eq!(env.pdf(), b"%PDF-1.7 original bytes");
         assert_eq!(result.sources, 1);
-        assert_eq!(result.schema_version, 6);
+        assert_eq!(result.schema_version, 7);
         assert_eq!(
             env.db
                 .schema_version()
                 .expect("the restored database is open"),
-            6
+            7
         );
         let safety = PathBuf::from(&result.pre_restore_path);
         assert!(safety.is_dir(), "the pre-restore folder must be kept");
@@ -1018,7 +1018,7 @@ mod tests {
             connection
                 .execute_batch(
                     "DROP TABLE anchors;
-                     DELETE FROM schema_migrations WHERE version = 6;
+                     DELETE FROM schema_migrations WHERE version >= 6;
                      PRAGMA user_version = 5;",
                 )
                 .expect("the snapshot should be damaged behind a known version");
@@ -1041,7 +1041,7 @@ mod tests {
             env.db
                 .schema_version()
                 .expect("the previous database should be open"),
-            6
+            7
         );
     }
 

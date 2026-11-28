@@ -54,6 +54,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "anchor_quote_500",
         sql: include_str!("../../migrations/0006_anchor_quote_500.sql"),
     },
+    Migration {
+        version: 7,
+        name: "sources_content_hash",
+        sql: include_str!("../../migrations/0007_sources_content_hash.sql"),
+    },
 ];
 
 /// What a migration run did.
@@ -221,8 +226,9 @@ mod tests {
         MIGRATIONS[3],
         MIGRATIONS[4],
         MIGRATIONS[5],
+        MIGRATIONS[6],
         Migration {
-            version: 7,
+            version: 8,
             name: "add_note_pins",
             sql: "CREATE TABLE note_pins (id TEXT PRIMARY KEY);",
         },
@@ -283,7 +289,7 @@ mod tests {
             Err(error) => error,
         };
         match error {
-            DbError::FutureSchema(message) => assert!(message.contains('7')),
+            DbError::FutureSchema(message) => assert!(message.contains('8')),
             other => panic!("unexpected error: {other}"),
         }
     }
@@ -312,9 +318,9 @@ mod tests {
             UPGRADE_MIGRATIONS,
         )
         .expect("the upgrade should work");
-        assert_eq!(report.applied, vec![7]);
+        assert_eq!(report.applied, vec![8]);
 
-        let backup = temp.join("backups").join("pre-migration-0007.db");
+        let backup = temp.join("backups").join("pre-migration-0008.db");
         assert!(backup.is_file(), "an upgrade should back up the database");
 
         // `VACUUM INTO` writes a readable, standalone snapshot of the old schema.
@@ -322,7 +328,7 @@ mod tests {
         let version: i64 = snapshot
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("the copy's user_version should be readable");
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
         let sources: i64 = snapshot
             .query_row("SELECT COUNT(*) FROM sources", [], |row| row.get(0))
             .expect("the copy's rows should be readable");
@@ -350,7 +356,7 @@ mod tests {
         }
 
         let upgraded = Db::open(&path).expect("the v4 database should upgrade");
-        assert_eq!(upgraded.schema_version().expect("user_version"), 6);
+        assert_eq!(upgraded.schema_version().expect("user_version"), 7);
 
         let (declared_type, not_null) = upgraded
             .with_connection(|connection| {
@@ -419,7 +425,7 @@ mod tests {
         }
 
         let upgraded = Db::open(&path).expect("the version 5 database should upgrade");
-        assert_eq!(upgraded.schema_version().expect("user_version"), 6);
+        assert_eq!(upgraded.schema_version().expect("user_version"), 7);
 
         upgraded
             .with_connection(|connection| {
@@ -475,6 +481,65 @@ mod tests {
                 Ok(())
             })
             .expect("the upgraded anchors should be readable");
+    }
+
+    #[test]
+    fn upgrades_a_v6_database_and_adds_the_content_hash_index() {
+        let temp = TempDir::new("migrate-content-hash");
+        let path = temp.join("researchspace.db");
+
+        {
+            let v6 = Db::open_with_migrations(&path, &MIGRATIONS[..6])
+                .expect("the version 6 database should open");
+            assert_eq!(v6.schema_version().expect("user_version"), 6);
+            v6.with_connection(|connection| {
+                // Two rows may share a digest: the new index is not UNIQUE.
+                connection.execute(
+                    "INSERT INTO sources (id, csl_json, cite_key, title, content_hash)
+                     VALUES ('src-1', '{\"id\":\"src-1\"}', 'doe2024', 'A paper', 'abc123'),
+                            ('src-2', '{\"id\":\"src-2\"}', 'roe2025', 'Another paper', 'abc123')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .expect("the v6 rows should insert");
+        }
+
+        let upgraded = Db::open(&path).expect("the v6 database should upgrade");
+        assert_eq!(upgraded.schema_version().expect("user_version"), 7);
+
+        upgraded
+            .with_connection(|connection| {
+                let indexes: i64 = connection.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master
+                      WHERE type = 'index' AND name = 'ix_sources_content_hash'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(indexes, 1, "the digest lookup has an index");
+
+                // The duplicate-check query names the indexed column, so SQLite
+                // plans it as an index probe rather than a table scan.
+                let plan: String = connection.query_row(
+                    "EXPLAIN QUERY PLAN
+                     SELECT id FROM sources WHERE content_hash = 'abc123' ORDER BY added_at LIMIT 1",
+                    [],
+                    |row| row.get(3),
+                )?;
+                assert!(
+                    plan.contains("ix_sources_content_hash"),
+                    "the duplicate check does not use the index: {plan}"
+                );
+
+                let rows: i64 = connection.query_row(
+                    "SELECT COUNT(*) FROM sources WHERE content_hash = 'abc123'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(rows, 2, "a shared digest is still allowed");
+                Ok(())
+            })
+            .expect("the upgraded index should be readable");
     }
 
     #[test]
