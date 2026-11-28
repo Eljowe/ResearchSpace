@@ -165,7 +165,10 @@ function enqueueCanvasRender<T>(canvas: HTMLCanvasElement, work: () => Promise<T
   const next = previous.then(work, work);
   // Keep the stored chain settled so a failed render is neither an unhandled
   // rejection nor a block for the next one.
-  canvasQueues.set(canvas, next.then(undefined, () => undefined));
+  canvasQueues.set(
+    canvas,
+    next.then(undefined, () => undefined),
+  );
   return next;
 }
 

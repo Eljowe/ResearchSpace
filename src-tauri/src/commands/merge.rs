@@ -98,9 +98,7 @@ pub(crate) fn merge_duplicate_into(
 
     let outcome = db
         .with_connection(|connection| {
-            Ok(merge::merge_sources(
-                connection, keep_id, absorb_id, &moves,
-            ))
+            Ok(merge::merge_sources(connection, keep_id, absorb_id, &moves))
         })
         .map_err(database_error)?;
     outcome.map_err(CommandError::from)

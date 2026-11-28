@@ -75,9 +75,7 @@ function scriptedProvider(answers: readonly (string | CompletionResult)[]): Scri
         requests.push(request);
         const next = queue.shift();
         if (next === undefined) throw new Error('provider script exhausted');
-        return typeof next === 'string'
-          ? { text: next, usage: USAGE, finishReason: 'stop' }
-          : next;
+        return typeof next === 'string' ? { text: next, usage: USAGE, finishReason: 'stop' } : next;
       },
     },
   };
@@ -192,7 +190,11 @@ describe('generateLongBrief', () => {
 
     let caught: unknown;
     try {
-      await generateLongBrief(provider, { source: source(), sections: SECTIONS, model: 'mock-model' });
+      await generateLongBrief(provider, {
+        source: source(),
+        sections: SECTIONS,
+        model: 'mock-model',
+      });
     } catch (error) {
       caught = error;
     }

@@ -150,9 +150,7 @@ test('unsaved Provider edits survive a tab round trip', async ({ page }) => {
   );
 
   // The key was never written to web storage.
-  const stored = await page.evaluate(() =>
-    JSON.stringify({ ...localStorage, ...sessionStorage }),
-  );
+  const stored = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
   expect(stored).not.toContain('sk-ant-draft-key');
 
   expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);

@@ -108,9 +108,9 @@ pub fn split_stored_path(rel_path: &str) -> Result<(&str, &str), StoreError> {
         .ok_or_else(|| {
             StoreError::Invalid(format!("the stored path {rel_path} is not under sources/"))
         })?;
-    let (id, relative) = rest.split_once('/').ok_or_else(|| {
-        StoreError::Invalid(format!("the stored path {rel_path} names no file"))
-    })?;
+    let (id, relative) = rest
+        .split_once('/')
+        .ok_or_else(|| StoreError::Invalid(format!("the stored path {rel_path} names no file")))?;
     validate_segment(id, "source id")?;
     validate_relative_path(relative)?;
     Ok((id, relative))
@@ -245,10 +245,7 @@ mod tests {
             "elsewhere/src-1/original.pdf",
             "sources/src-1/../escape.pdf",
         ] {
-            assert!(
-                split_stored_path(value).is_err(),
-                "accepted {value:?}"
-            );
+            assert!(split_stored_path(value).is_err(), "accepted {value:?}");
         }
     }
 

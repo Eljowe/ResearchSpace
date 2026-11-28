@@ -115,10 +115,7 @@ export function uniqueCiteKey(item: CslItem, taken: Iterable<string>): string {
  * get `a`, `b`, ... after the year, so a library whose stored keys are missing
  * (the browser seam) still exports one unique key per paper.
  */
-export function uniqueCiteKeys(
-  items: readonly CslItem[],
-  taken: Iterable<string> = [],
-): string[] {
+export function uniqueCiteKeys(items: readonly CslItem[], taken: Iterable<string> = []): string[] {
   const used = new Set(taken);
   const keys: string[] = [];
   for (const item of items) {

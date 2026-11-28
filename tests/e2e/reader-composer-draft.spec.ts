@@ -102,4 +102,3 @@ test('a composer draft survives closing the margin, switching papers and a disca
 
   expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
 });
-

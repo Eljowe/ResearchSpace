@@ -200,9 +200,7 @@ export function createOllamaProvider(options: OllamaProviderOptions): LlmProvide
       );
     }
 
-    return toCompletion(
-      await untilAborted(() => port.complete(payload.data), request.signal),
-    );
+    return toCompletion(await untilAborted(() => port.complete(payload.data), request.signal));
   }
 
   async function summarise(request: SummariseRequest): Promise<Brief> {

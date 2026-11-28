@@ -834,8 +834,7 @@ mod tests {
             .expect("the snapshot should be writable");
         file.seek(SeekFrom::Start(((root - 1) * page_size) as u64))
             .expect("seek to the table root");
-        file.write_all(&[0xFF; 64])
-            .expect("damage the page header");
+        file.write_all(&[0xFF; 64]).expect("damage the page header");
     }
 
     #[test]

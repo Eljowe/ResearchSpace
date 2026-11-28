@@ -308,7 +308,9 @@ describe('generateGroundedBrief cache identity', () => {
       },
     };
 
-    const result = requireReady(await generateGroundedBrief({ ...base, provider, model: undefined }));
+    const result = requireReady(
+      await generateGroundedBrief({ ...base, provider, model: undefined }),
+    );
 
     expect(requests[0]?.model).toBe('claude-sonnet-4-6');
     expect(result.model).toBe('claude-sonnet-4-6');

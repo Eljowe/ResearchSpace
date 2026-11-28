@@ -26,12 +26,7 @@ import {
 import { validateLongSection } from '../../lib/brief/longSection';
 import { buildBriefRetryTurn, generateBrief, type BriefUsage } from '../llm/brief';
 import { withUsage } from '../llm/errors';
-import type {
-  CompletionRequest,
-  CompletionResult,
-  LlmProvider,
-  TokenUsage,
-} from '../llm/provider';
+import type { CompletionRequest, CompletionResult, LlmProvider, TokenUsage } from '../llm/provider';
 import {
   LONG_PROMPT_VERSION,
   LONG_SECTION_MAX_OUTPUT_TOKENS,

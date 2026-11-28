@@ -655,9 +655,7 @@ pub struct MismatchedFileRow {
 /// Merges before the keeper rewrite left a survivor's `rel_path` as
 /// `sources/<absorbed>/...`; the repair copies those bytes under the owner and
 /// rewrites the row, and purge refuses to delete a file such a row still names.
-pub fn mismatched_file_paths(
-    connection: &Connection,
-) -> Result<Vec<MismatchedFileRow>, DbError> {
+pub fn mismatched_file_paths(connection: &Connection) -> Result<Vec<MismatchedFileRow>, DbError> {
     let mut statement = connection.prepare(
         "SELECT f.id, f.source_id, f.rel_path, f.sha256
            FROM source_files f
@@ -1079,12 +1077,7 @@ mod tests {
 
         let merged = db
             .with_connection(|connection| {
-                Ok(merge_sources(
-                    connection,
-                    "src-keep",
-                    "src-absorb",
-                    &moves,
-                ))
+                Ok(merge_sources(connection, "src-keep", "src-absorb", &moves))
             })
             .expect("the connection should be available")
             .expect("the merge should succeed");

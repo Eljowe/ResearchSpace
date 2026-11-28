@@ -212,8 +212,9 @@ pub(crate) fn purge_into(db: &Db, store: &Store) -> Result<PurgeResult, CommandE
         if still_used {
             failed.push(PurgeFailure {
                 source_id: id,
-                message: "A live paper still uses a file in this paper's folder; nothing was deleted."
-                    .to_string(),
+                message:
+                    "A live paper still uses a file in this paper's folder; nothing was deleted."
+                        .to_string(),
             });
             continue;
         }
@@ -443,7 +444,11 @@ mod tests {
         let result = purge_into(&env.db, &env.store).expect("the purge should run");
 
         assert_eq!(result.purged, 0, "the referenced folder must be kept");
-        assert_eq!(result.failed.len(), 1, "the refusal is reported: {result:?}");
+        assert_eq!(
+            result.failed.len(),
+            1,
+            "the refusal is reported: {result:?}"
+        );
         assert_eq!(result.failed[0].source_id, "src-gone");
         assert!(
             env.file_exists("sources/src-gone/original.pdf"),
@@ -473,7 +478,11 @@ mod tests {
         let result = purge_into(&env.db, &env.store).expect("the purge should report the failure");
 
         assert_eq!(result.purged, 0, "the row could not be deleted");
-        assert_eq!(result.failed.len(), 1, "the failure is reported: {result:?}");
+        assert_eq!(
+            result.failed.len(),
+            1,
+            "the failure is reported: {result:?}"
+        );
         assert_eq!(env.source_count("src-deleted"), 1, "the row stays");
         assert!(
             env.file_exists("sources/src-deleted/original.pdf"),
@@ -493,8 +502,7 @@ mod tests {
             "hash-moved",
         );
 
-        let report =
-            repair_merged_file_paths(&env.db, &env.store).expect("the repair should run");
+        let report = repair_merged_file_paths(&env.db, &env.store).expect("the repair should run");
 
         assert_eq!(report.repaired, 1);
         assert_eq!(report.missing, 0);

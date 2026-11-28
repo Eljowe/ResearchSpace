@@ -13,11 +13,7 @@
  * put it only in a header.
  */
 
-import {
-  LlmProviderError,
-  requestCancelledError,
-  type LlmErrorDetails,
-} from './errors';
+import { LlmProviderError, requestCancelledError, type LlmErrorDetails } from './errors';
 
 /** Injected transport; global `fetch` when omitted. */
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;

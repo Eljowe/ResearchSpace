@@ -138,8 +138,7 @@ function quoteForSelection(text: string): string {
   // The cap counts UTF-16 units; never let the window end on the high surrogate
   // of an astral character, or the stored quote would carry half a pair.
   const lastUnit = collapsed.charCodeAt(QUOTE_MAX_CHARS - 1);
-  const room =
-    lastUnit >= 0xd800 && lastUnit <= 0xdbff ? QUOTE_MAX_CHARS - 1 : QUOTE_MAX_CHARS;
+  const room = lastUnit >= 0xd800 && lastUnit <= 0xdbff ? QUOTE_MAX_CHARS - 1 : QUOTE_MAX_CHARS;
   const head = collapsed.slice(0, room);
   const boundary = head.lastIndexOf(' ');
   return boundary > 0 ? head.slice(0, boundary) : head;

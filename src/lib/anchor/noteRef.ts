@@ -216,10 +216,7 @@ export function backlinkRowsForSource(
  * a derived collision gets the same `a`/`b` suffix as an export. A stored
  * desktop key is never passed here, so it is never rewritten.
  */
-export function noteRefSourceFor(
-  source: Source,
-  taken: Iterable<string> = [],
-): NoteRefSource {
+export function noteRefSourceFor(source: Source, taken: Iterable<string> = []): NoteRefSource {
   const author = source.authors[0] ?? 'Unknown';
   const parts = author.split(' ').filter((part) => part.length > 0);
   const family = parts[parts.length - 1] ?? author;

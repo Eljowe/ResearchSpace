@@ -117,7 +117,9 @@ mod tests {
         let temp = TempDir::new("hash-copy");
         let source = temp.join("source.bin");
         let target = temp.join("target.bin");
-        let bytes: Vec<u8> = (0..(CHUNK_BYTES + 17)).map(|index| (index % 251) as u8).collect();
+        let bytes: Vec<u8> = (0..(CHUNK_BYTES + 17))
+            .map(|index| (index % 251) as u8)
+            .collect();
         fs::write(&source, &bytes).expect("the source should be writable");
 
         let hash = copy_and_hash(&source, &target).expect("the copy should hash");

@@ -101,9 +101,7 @@ describe('cite key policy (M5-02)', () => {
     }
 
     expect(uniqueCiteKey(SMITH, taken)).toBe('smith2020aaalpha');
-    expect(uniqueCiteKey(SMITH, new Set([...taken, 'smith2020aaalpha']))).toBe(
-      'smith2020abalpha',
-    );
+    expect(uniqueCiteKey(SMITH, new Set([...taken, 'smith2020aaalpha']))).toBe('smith2020abalpha');
   });
 
   it('assigns collection keys in order without rewriting an earlier item', () => {

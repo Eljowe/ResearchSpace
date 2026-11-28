@@ -12,9 +12,7 @@ describe('normalize', () => {
     const result = normalize('\u{1D54F}');
 
     expect(result.norm).toBe('X');
-    expect(result.segments).toEqual([
-      { normStart: 0, normEnd: 1, origStart: 0, origEnd: 2 },
-    ]);
+    expect(result.segments).toEqual([{ normStart: 0, normEnd: 1, origStart: 0, origEnd: 2 }]);
     expect(normalize('\u{1F600}').norm).toBe('\u{1F600}');
   });
 

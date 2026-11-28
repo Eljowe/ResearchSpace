@@ -151,8 +151,7 @@ impl Db {
     /// Returns the snapshot's `PRAGMA user_version`; `target` must not exist.
     pub fn backup_to(&self, target: &Path) -> Result<i64, DbError> {
         self.with_connection(|connection| {
-            let version: i64 =
-                connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
             connection.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])?;
             Ok(version)
         })

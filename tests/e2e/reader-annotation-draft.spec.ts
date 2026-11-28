@@ -68,4 +68,3 @@ test('a pending comment is not written back once its annotation is deleted', asy
 
   expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
 });
-

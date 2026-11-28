@@ -33,12 +33,7 @@ import {
   type Result,
 } from '../../lib/brief/validate';
 import { contextBudgetError, withUsage } from './errors';
-import type {
-  CompletionRequest,
-  CompletionResult,
-  LlmProvider,
-  TokenUsage,
-} from './provider';
+import type { CompletionRequest, CompletionResult, LlmProvider, TokenUsage } from './provider';
 import {
   SECTION_CHAR_BUDGET,
   buildBriefPrompt,
@@ -90,7 +85,7 @@ export interface BriefGenerationError {
 export interface GenerateBriefOptions {
   source: BriefPromptSource;
   sections: readonly BriefPromptSection[];
-/** Provider model id; a request's own `model` wins, then the configured one. */
+  /** Provider model id; a request's own `model` wins, then the configured one. */
   model?: string;
   /**
    * Title + abstract + section text, already concatenated. When supplied, the

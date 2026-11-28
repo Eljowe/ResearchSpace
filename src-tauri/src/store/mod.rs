@@ -72,12 +72,7 @@ impl Store {
     /// For callers that only ever write a fresh id. Replacing stored bytes
     /// would leave every row that describes the old file pointing at content
     /// with a different hash and size.
-    pub fn write_new(
-        &self,
-        id: &str,
-        relative: &str,
-        bytes: &[u8],
-    ) -> Result<String, StoreError> {
+    pub fn write_new(&self, id: &str, relative: &str, bytes: &[u8]) -> Result<String, StoreError> {
         let target = paths::source_file(&self.root, id, relative)?;
         if target.exists() {
             return Err(StoreError::Exists(format!(
@@ -134,7 +129,10 @@ impl Store {
                 "the copy finished without producing a digest",
             ))
         })?;
-        Ok((format!("{}/{}/{}", paths::SOURCES_DIR, id, relative), digest))
+        Ok((
+            format!("{}/{}/{}", paths::SOURCES_DIR, id, relative),
+            digest,
+        ))
     }
 
     /// Reads `sources/<id>/<relative>`.
