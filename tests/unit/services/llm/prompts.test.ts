@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import promptSource from '../../../../prompts/brief.v5.md?raw';
+import promptSource from '../../../../prompts/brief.v6.md?raw';
 import {
   ABSTRACT_MAX_CHARS,
   ABSTRACT_TRUNCATION_MARKER,
@@ -24,11 +24,11 @@ const sections = [
 ];
 
 describe('buildBriefPrompt', () => {
-  it('uses brief@5 and leaves no placeholder behind', () => {
-    expect(PROMPT_VERSION).toBe('brief@5');
+  it('uses brief@6 and leaves no placeholder behind', () => {
+    expect(PROMPT_VERSION).toBe('brief@6');
     const { prompt, promptVersion } = buildBriefPrompt({ source, sections });
 
-    expect(promptVersion).toBe('brief@5');
+    expect(promptVersion).toBe('brief@6');
     expect(prompt).toContain('6 to 60 words');
     expect(prompt).toContain('6 to 500 characters');
     expect(prompt).not.toContain('6 to 35 words');
@@ -93,12 +93,37 @@ describe('buildBriefPrompt', () => {
     expect(prompt).not.toContain('{{');
   });
 
-  it('renders each section as id, char range, then text', () => {
+  it('renders each section as id, role, char range, then text', () => {
     const { prompt, truncation } = buildBriefPrompt({ source, sections });
 
-    expect(prompt).toContain('## id: s1\n0-120\nWe introduce a routing policy.');
-    expect(prompt).toContain('## id: s2\n120-400\nResults improve on all baselines.');
+    expect(prompt).toContain('## id: s1\nrole: body\n0-120\nWe introduce a routing policy.');
+    expect(prompt).toContain('## id: s2\nrole: body\n120-400\nResults improve on all baselines.');
     expect(truncation).toEqual([]);
+  });
+
+  it('renders the detected role in the section header', () => {
+    const { prompt } = buildBriefPrompt({
+      source,
+      sections: sections.map((section, index) => ({
+        ...section,
+        role: index === 0 ? ('introduction' as const) : ('results' as const),
+      })),
+    });
+
+    expect(prompt).toContain('## id: s1\nrole: introduction\n0-120\n');
+    expect(prompt).toContain('## id: s2\nrole: results\n120-400\n');
+  });
+
+  it('tells the model results live in results, discussion and conclusion sections', () => {
+    const { prompt } = buildBriefPrompt({ source, sections });
+
+    expect(prompt).toContain('Results are expected in the abstract');
+    expect(prompt).toContain('`results`, `discussion`, or `conclusion`');
+    expect(prompt).toContain('only when');
+    expect(prompt).toContain("explicitly reports this work's own outcome");
+    expect(prompt).toContain('A digit alone never makes a result');
+    expect(prompt).toContain('choose `claim`');
+    expect(prompt).toContain('list of attachments, references, or other back matter');
   });
 
   it('ignores a section kind, which only feeds the abstract fallback', () => {
@@ -251,13 +276,13 @@ describe('buildBriefPrompt local profile', () => {
     },
   ];
 
-  it('renders numbered sentences and returns brief-local@2', () => {
+  it('renders numbered sentences and returns brief-local@3', () => {
     const build = buildBriefPrompt({ source, sections: localSections, profile: 'local' });
 
-    expect(build.promptVersion).toBe('brief-local@2');
+    expect(build.promptVersion).toBe('brief-local@3');
     expect(build.promptVersion).toBe(LOCAL_PROMPT_VERSION);
     expect(build.prompt).toContain(
-      '## id: s1\n0-66\n[1] We introduce a routing policy.\n[2] It sends each token to two experts.',
+      '## id: s1\nrole: body\n0-66\n[1] We introduce a routing policy.\n[2] It sends each token to two experts.',
     );
     expect(build.prompt).toContain('"cites": [2, 5]');
     expect(build.localIndex?.[0]?.sentences).toEqual([

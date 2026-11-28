@@ -1,33 +1,35 @@
 /**
- * Brief prompt assembly. The hosted prompt text lives in `prompts/brief.v5.md`;
- * the local sentence-citation profile lives in `prompts/brief.local.v2.md` and
+ * Brief prompt assembly. The hosted prompt text lives in `prompts/brief.v6.md`;
+ * the local sentence-citation profile lives in `prompts/brief.local.v3.md` and
  * its paper-level synthesis turn in `prompts/brief.local.synthesis.v2.md`.
  * This module only interpolates the delimited variables documented there.
  *
- * Section character ranges are passed through as context for the model and are
- * never trusted on return; the validator checks ids, not ranges.
+ * Each section header carries the detected role (see `SectionRole`); long mode
+ * renders it as its own `Role:` line. Roles and character ranges are passed
+ * through as context for the model and are never trusted on return; the
+ * validator checks ids, not ranges or roles.
  */
 
 import briefLocalSynthesisV2Raw from '../../../prompts/brief.local.synthesis.v2.md?raw';
-import briefLocalV2Raw from '../../../prompts/brief.local.v2.md?raw';
-import briefLongV1Raw from '../../../prompts/brief.long.v1.md?raw';
-import briefV5Raw from '../../../prompts/brief.v5.md?raw';
+import briefLocalV3Raw from '../../../prompts/brief.local.v3.md?raw';
+import briefLongV2Raw from '../../../prompts/brief.long.v2.md?raw';
+import briefV6Raw from '../../../prompts/brief.v6.md?raw';
 import type { LocalSentenceIndex } from '../../lib/brief/citations';
 import type { BriefSection } from '../../lib/brief/schema';
 import type { TruncationEntry } from '../../lib/brief/truncation';
 import type { SectionKind, SectionRole } from '../../lib/text/sections';
 import { splitSentences } from '../../lib/text/sentences';
 
-export const PROMPT_VERSION = 'brief@5';
+export const PROMPT_VERSION = 'brief@6';
 
 /** Version of the local profile that asks for sentence numbers instead of quotes. */
-export const LOCAL_PROMPT_VERSION = 'brief-local@2';
+export const LOCAL_PROMPT_VERSION = 'brief-local@3';
 
 /**
  * Version of the per-section ("long document") profile. Its own version string
- * keeps the cache key separate from `brief@5` and `brief-local@2`.
+ * keeps the cache key separate from `brief@6` and `brief-local@3`.
  */
-export const LONG_PROMPT_VERSION = 'brief-long@1';
+export const LONG_PROMPT_VERSION = 'brief-long@2';
 
 /** Output budget for one section answer; a section brief is small. */
 export const LONG_SECTION_MAX_OUTPUT_TOKENS = 2_000;
@@ -110,6 +112,11 @@ export interface BuildBriefPromptInput {
  * from the sentence it names.
  */
 export interface LocalSectionIndexEntry extends LocalSentenceIndex {
+  /**
+   * Detected section role, rendered in the prompt header so the model can
+   * judge what a sentence does. `body` when the caller supplied none.
+   */
+  role: SectionRole;
   /** Original `docText` offsets, end-exclusive. */
   charStart: number;
   charEnd: number;
@@ -189,6 +196,15 @@ function localSectionSentences(text: string, charBudget: number): LocalSectionSe
 }
 
 /**
+ * The role text a section header shows. A hand-built section without a
+ * detected role renders as `body`, the role the detector uses for a heading
+ * that names none.
+ */
+function sectionRoleLabel(role: SectionRole | undefined): SectionRole {
+  return role ?? 'body';
+}
+
+/**
  * The numbered sentences of every section, in the order the local prompt shows
  * them. The same entries drive the renderer and the citation resolver.
  */
@@ -202,6 +218,7 @@ export function buildLocalSectionIndex(
     const local = localSectionSentences(section.text, budget);
     return {
       sectionId: section.id,
+      role: sectionRoleLabel(section.role),
       charStart: section.charStart,
       charEnd: section.charEnd,
       sentences: local.sentences,
@@ -292,14 +309,19 @@ function renderSections(
     .map((section) => {
       const budget = sectionCharBudgets?.get(section.id) ?? charBudget;
       const body = truncateMiddle(section.text, budget);
-      return `## id: ${section.id}\n${section.charStart}-${section.charEnd}\n${body.text}`;
+      const role = sectionRoleLabel(section.role);
+      return `## id: ${section.id}\nrole: ${role}\n${section.charStart}-${section.charEnd}\n${body.text}`;
     })
     .join('\n\n');
 }
 
-/** One local section: id, range, then `[n] sentence` lines with the cut marked. */
+/** One local section: id, role, range, then `[n] sentence` lines with the cut marked. */
 function renderLocalSection(entry: LocalSectionIndexEntry): string {
-  const lines = [`## id: ${entry.sectionId}`, `${entry.charStart}-${entry.charEnd}`];
+  const lines = [
+    `## id: ${entry.sectionId}`,
+    `role: ${entry.role}`,
+    `${entry.charStart}-${entry.charEnd}`,
+  ];
   entry.sentences.forEach((sentence, position) => {
     if (entry.truncated && position === entry.headSentenceCount) lines.push('[truncated]');
     lines.push(`[${position + 1}] ${sentence}`);
@@ -343,9 +365,11 @@ function renderSectionSummaries(sections: readonly BriefSection[]): string {
  * abstract and the kept summaries. `SECTIONS` is replaced last, so a summary
  * can never trigger another placeholder.
  *
- * The synthesis file carries the same `brief-local@2` version as the section
- * prompt: the two are one profile, and a change to either bumps
- * `LOCAL_PROMPT_VERSION`.
+ * The synthesis file is the paper-level turn of the same `brief-local@N`
+ * profile: a change to either the section prompt or the synthesis prompt bumps
+ * `LOCAL_PROMPT_VERSION`, so the cache key moves for both. The synthesis file
+ * itself has not changed since `brief-local@2`; the section prompt's role
+ * header is what took the profile to `brief-local@3`.
  */
 export function buildLocalSynthesisPrompt(input: BuildLocalSynthesisPromptInput): string {
   const values = new Map<string, string>([
@@ -391,13 +415,14 @@ export function buildLongSectionPrompt(input: BuildLongSectionPromptInput): Long
     ['ABSTRACT', formatAbstract(input.source.abstract)],
     ['SECTION_ID', input.section.id],
     ['SECTION_TITLE', title !== undefined && title.length > 0 ? title : input.section.id],
+    ['SECTION_ROLE', sectionRoleLabel(input.section.role)],
     ['CHAR_START', String(input.section.charStart)],
     ['CHAR_END', String(input.section.charEnd)],
     ['SECTION_TEXT', body],
   ]);
 
   return {
-    prompt: fillTemplate(briefLongV1Raw, values),
+    prompt: fillTemplate(briefLongV2Raw, values),
     promptVersion: LONG_PROMPT_VERSION,
     truncation: parts.truncated
       ? [
@@ -456,7 +481,7 @@ export function buildBriefPrompt(input: BuildBriefPromptInput): BriefPromptBuild
   ]);
 
   const build: BriefPromptBuild = {
-    prompt: fillTemplate(localIndex === undefined ? briefV5Raw : briefLocalV2Raw, values),
+    prompt: fillTemplate(localIndex === undefined ? briefV6Raw : briefLocalV3Raw, values),
     promptVersion: promptVersionForProfile(profile),
     truncation,
   };

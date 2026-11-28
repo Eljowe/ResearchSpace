@@ -251,14 +251,16 @@ interface DocumentClaimDraft {
 }
 
 /**
- * Read `## id: <id>` blocks from the rendered prompt. The block ends at the
- * next section heading or at the prompt's `## Task` heading; the character
- * range line is matched but not trusted (the prompt template owns it).
+ * Read `## id: <id>` blocks from the rendered prompt. A block may carry a
+ * `role: <role>` line (prompt v6 onward) before the character range; the block
+ * ends at the next section heading or at the prompt's `## Task` heading. The
+ * role and range lines are matched but not trusted (the prompt template owns
+ * them).
  */
 function promptSectionBlocks(prompt: string): PromptSectionBlock[] {
   const blocks: PromptSectionBlock[] = [];
   const pattern =
-    /^## id: (\S+)[ \t]*\r?\n(\d+)-(\d+)[ \t]*\r?\n([\s\S]*?)(?=\r?\n## id: |\r?\n## Task\b|(?![\s\S]))/gm;
+    /^## id: (\S+)[ \t]*\r?\n(?:role: \S+[ \t]*\r?\n)?(\d+)-(\d+)[ \t]*\r?\n([\s\S]*?)(?=\r?\n## id: |\r?\n## Task\b|(?![\s\S]))/gm;
 
   for (const match of prompt.matchAll(pattern)) {
     const id = match[1];

@@ -373,7 +373,7 @@ describe('generateGroundedBrief cache identity', () => {
     expect(result.model).toBe('claude-sonnet-4-6');
   });
 
-  it('stores brief-local@2 and calls the runner once per section plus the synthesis', async () => {
+  it('stores brief-local@3 and calls the runner once per section plus the synthesis', async () => {
     const { base } = freshInput();
     const mock = createMockProvider({ brief: validBrief() });
     const queue = [
@@ -404,7 +404,7 @@ describe('generateGroundedBrief cache identity', () => {
 
     const ready = requireReady(result);
     expect(requests).toHaveLength(3);
-    expect(ready.promptVersion).toBe('brief-local@2');
+    expect(ready.promptVersion).toBe('brief-local@3');
     expect(ready.brief.sections.map((section) => section.sectionId)).toEqual(['s1', 's2']);
     expect(ready.brief.sections[0]?.claims[0]?.quotes[0]?.text).toBe(FIRST);
     expect(ready.brief.sections[1]?.claims[0]?.quotes[0]?.text).toBe(THIRD);
@@ -489,7 +489,7 @@ describe('brief generation mode', () => {
     );
 
     expect(script.requests).toHaveLength(3);
-    expect(ready.promptVersion).toBe('brief-long@1');
+    expect(ready.promptVersion).toBe('brief-long@2');
     expect(ready.cached).toBe(false);
     expect(ready.brief.sections.map((section) => section.sectionId)).toEqual(['s1', 's2']);
   });
@@ -500,7 +500,7 @@ describe('brief generation mode', () => {
     const ready = requireReady(await generateGroundedBrief({ ...base, mode: 'auto' }));
 
     expect(counter.calls()).toBe(1);
-    expect(ready.promptVersion).toBe('brief@5');
+    expect(ready.promptVersion).toBe('brief@6');
   });
 
   it('keeps the 28-section user brief with one provider call when two quotes are short', async () => {
@@ -530,15 +530,16 @@ describe('brief generation mode', () => {
     expect(ready.brief.warnings).toContain('Section s27: 1 short quote widened.');
   });
 
-  it("mode: 'auto' falls back to the long path for the floor-shortfall document", async () => {
+  it("mode: 'auto' falls back to the long path when the single prompt cannot fit", async () => {
     const { base } = freshInput();
     const script = scriptedLongProvider(LONG_ANSWERS);
-    // Two non-empty sections each need a 2,000-character floor; this window
-    // leaves only 3,200 characters in total, so no single-call allocation
-    // exists and `generateBrief` would throw E_LLM_CONTEXT.
+    // The v6 prompt template alone is over 2,500 tokens, so a 2,800-token
+    // window has no single-call allocation once the sections are added: the
+    // assembled-prompt preflight fails and `auto` switches to per-section. The
+    // synthesis call over the condensed sections still fits.
     const provider: LlmProvider = {
       ...script.provider,
-      promptBudget: { contextTokens: 2_400, maxOutputTokens: 100 },
+      promptBudget: { contextTokens: 2_800, maxOutputTokens: 100 },
     };
 
     const ready = requireReady(
@@ -551,7 +552,7 @@ describe('brief generation mode', () => {
     );
 
     expect(script.requests).toHaveLength(3);
-    expect(ready.promptVersion).toBe('brief-long@1');
+    expect(ready.promptVersion).toBe('brief-long@2');
     expect(ready.brief.sections.map((section) => section.sectionId)).toEqual(['s1', 's2']);
   });
 

@@ -114,7 +114,7 @@ describe('generateLongBrief', () => {
       new Set(result.value.brief.sections.flatMap((entry) => entry.claims.map((claim) => claim.id)))
         .size,
     ).toBe(3);
-    expect(result.value.promptVersion).toBe('brief-long@1');
+    expect(result.value.promptVersion).toBe('brief-long@2');
     expect(result.value.attempts).toBe(4);
     expect(result.value.usage).toEqual({ inputTokens: 8, outputTokens: 12 });
     expect(result.value.skipped).toEqual([]);

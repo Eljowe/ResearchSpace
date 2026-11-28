@@ -550,7 +550,7 @@ describe('generateBrief local profile', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.promptVersion).toBe(LOCAL_PROMPT_VERSION);
-    expect(result.value.promptVersion).toBe('brief-local@2');
+    expect(result.value.promptVersion).toBe('brief-local@3');
     expect(result.value.brief.sections[0]?.claims[0]?.quotes).toEqual([
       { text: 'We use sparse routing with a top two policy on every token.' },
     ]);
