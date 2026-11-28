@@ -32,6 +32,19 @@ pub const BOARD_EDGE_KINDS: &[&str] = &["cites", "extends", "supports", "contrad
 /// Longest accepted board id; mirrors `BOARD_ID_MAX_LENGTH`.
 pub const MAX_BOARD_ID_LENGTH: usize = 128;
 
+/// Most cards one `board_nodes_upsert` may carry; mirrors the zod
+/// `.max(5_000)` on `boardNodesUpsertPayloadSchema`.
+pub const MAX_BOARD_NODES_PER_CALL: usize = 5_000;
+
+/// Most relations one `board_edges_upsert` may carry; mirrors the zod
+/// `.max(20_000)` on `boardEdgesUpsertPayloadSchema`.
+pub const MAX_BOARD_EDGES_PER_CALL: usize = 20_000;
+
+/// Total `body` bytes across one node batch. Deliberately larger than any real
+/// board (5,000 cards of 1 MiB would be far past this) so a legitimate save is
+/// never refused while a runaway payload is still bounded.
+pub const MAX_BOARD_REQUEST_BYTES: usize = 32 * 1024 * 1024;
+
 /// `board_state_get` result; mirrors `boardStateGetResultSchema`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BoardStateResult {
@@ -209,6 +222,37 @@ fn validate_edge(edge: &BoardEdgeInput) -> Result<(), CommandError> {
     Ok(())
 }
 
+fn validate_node_batch(nodes: &[BoardNodeInput]) -> Result<(), CommandError> {
+    if nodes.len() > MAX_BOARD_NODES_PER_CALL {
+        return Err(invalid(
+            "nodes",
+            format!("A board save is limited to {MAX_BOARD_NODES_PER_CALL} cards at a time."),
+        ));
+    }
+    let body_bytes: usize = nodes
+        .iter()
+        .filter_map(|node| node.body.as_deref())
+        .map(str::len)
+        .sum();
+    if body_bytes > MAX_BOARD_REQUEST_BYTES {
+        return Err(invalid(
+            "body",
+            "This board save carries too much text; save fewer cards at a time.",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_edge_batch(edges: &[BoardEdgeInput]) -> Result<(), CommandError> {
+    if edges.len() > MAX_BOARD_EDGES_PER_CALL {
+        return Err(invalid(
+            "edges",
+            format!("A board save is limited to {MAX_BOARD_EDGES_PER_CALL} relations at a time."),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_viewport(viewport: &BoardViewportInput) -> Result<(), CommandError> {
     validate_finite(viewport.x, "x")?;
     validate_finite(viewport.y, "y")?;
@@ -253,6 +297,7 @@ pub fn board_nodes_upsert(
     db: State<'_, Db>,
     nodes: Vec<BoardNodeInput>,
 ) -> Result<BoardNodesResult, CommandError> {
+    validate_node_batch(&nodes)?;
     for node in &nodes {
         validate_node(node)?;
     }
@@ -282,6 +327,7 @@ pub fn board_edges_upsert(
     db: State<'_, Db>,
     edges: Vec<BoardEdgeInput>,
 ) -> Result<BoardEdgesResult, CommandError> {
+    validate_edge_batch(&edges)?;
     for edge in &edges {
         validate_edge(edge)?;
     }
@@ -481,6 +527,52 @@ mod tests {
             zoom: 1.0
         })
         .is_ok());
+    }
+
+    #[test]
+    fn caps_the_cards_and_relations_in_one_batch() {
+        let nodes: Vec<BoardNodeInput> = (0..=MAX_BOARD_NODES_PER_CALL)
+            .map(|index| node(&format!("n-{index}"), "text"))
+            .collect();
+        assert_eq!(
+            validate_node_batch(&nodes)
+                .expect_err("one card over the batch cap must fail")
+                .details,
+            Some(json!({ "field": "nodes" }))
+        );
+
+        let edges: Vec<BoardEdgeInput> = (0..=MAX_BOARD_EDGES_PER_CALL)
+            .map(|index| edge(&format!("e-{index}"), "a", "b"))
+            .collect();
+        assert_eq!(
+            validate_edge_batch(&edges)
+                .expect_err("one relation over the batch cap must fail")
+                .details,
+            Some(json!({ "field": "edges" }))
+        );
+
+        assert!(validate_node_batch(&nodes[..MAX_BOARD_NODES_PER_CALL]).is_ok());
+        assert!(validate_edge_batch(&edges[..MAX_BOARD_EDGES_PER_CALL]).is_ok());
+    }
+
+    #[test]
+    fn caps_the_total_body_bytes_in_one_batch() {
+        let over = BoardNodeInput {
+            body: Some("b".repeat(MAX_BOARD_REQUEST_BYTES + 1)),
+            ..node("n-1", "text")
+        };
+        assert_eq!(
+            validate_node_batch(&[over])
+                .expect_err("too much body text must fail")
+                .details,
+            Some(json!({ "field": "body" }))
+        );
+
+        let at_limit = BoardNodeInput {
+            body: Some("b".repeat(MAX_BOARD_REQUEST_BYTES)),
+            ..node("n-1", "text")
+        };
+        assert!(validate_node_batch(&[at_limit]).is_ok());
     }
 
     #[test]

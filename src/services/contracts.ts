@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { briefSchema } from '../lib/brief/schema';
 import { cslItemSchema } from '../lib/csl/schema';
 import { BOARD_EDGE_KINDS, BOARD_NODE_KINDS } from '../lib/db/types';
-import { TAG_LIMIT } from '../lib/tags';
+import { TAG_LIMIT, TAG_MAX_CHARS } from '../lib/tags';
 import { isHttpsUrl } from './llm/openai-compatible';
 import { pageTextSchema, paperLayoutSchema } from './pdf/schema';
 
@@ -1200,19 +1200,22 @@ export type BacklinksForSourceResult = z.infer<typeof backlinksForSourceResultSc
  * Tags ride on the `sources` row (`tags_json`), so one `source_tags_set` call
  * both writes the list and returns the updated row; `source_tags_get` reads the
  * same row without touching it. The same rules are applied here and in Rust:
- * trim each tag, drop empties, dedupe case-insensitively, and keep at most
- * `TAG_LIMIT`.
+ * trim each tag, drop empties, dedupe case-insensitively, keep at most
+ * `TAG_LIMIT`, and write no tag longer than `TAG_MAX_CHARS`. The read schema
+ * deliberately has no length cap, so a library imported before the cap keeps
+ * its longer tags readable.
  */
 
 /**
- * Hard cap on tags per source; defined in `src/lib/tags.ts` beside the rules
- * and re-exported here so existing importers of the contracts keep compiling.
+ * Caps on tags per source and characters per tag; defined in `src/lib/tags.ts`
+ * beside the rules and re-exported here so existing importers of the contracts
+ * keep compiling.
  */
-export { TAG_LIMIT };
+export { TAG_LIMIT, TAG_MAX_CHARS };
 
 export const sourceTagsSetPayloadSchema = z.object({
   sourceId: z.string().trim().min(1),
-  tags: z.array(z.string()).max(TAG_LIMIT),
+  tags: z.array(z.string().max(TAG_MAX_CHARS)).max(TAG_LIMIT),
 });
 
 export type SourceTagsSetPayload = z.infer<typeof sourceTagsSetPayloadSchema>;

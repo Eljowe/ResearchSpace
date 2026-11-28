@@ -1,7 +1,13 @@
 import { useId, useState, type FormEvent } from 'react';
 import { describeError } from '../../lib/errors';
 import { setSourceTags } from '../../services/tags';
-import { TAG_DUPLICATE_MESSAGE, TAG_LIMIT_MESSAGE, addTag, removeTag } from './tagModel';
+import {
+  TAG_DUPLICATE_MESSAGE,
+  TAG_LIMIT_MESSAGE,
+  TAG_TOO_LONG_MESSAGE,
+  addTag,
+  removeTag,
+} from './tagModel';
 
 export interface TagEditorProps {
   sourceId: string;
@@ -63,6 +69,10 @@ export default function TagEditor({ sourceId, initialTags, onSaved }: TagEditorP
     }
     if (result.outcome === 'limit') {
       setFeedback({ tone: 'error', message: TAG_LIMIT_MESSAGE });
+      return;
+    }
+    if (result.outcome === 'too-long') {
+      setFeedback({ tone: 'error', message: TAG_TOO_LONG_MESSAGE });
       return;
     }
 

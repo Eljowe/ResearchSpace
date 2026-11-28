@@ -7,7 +7,10 @@
 //!
 //! - each tag is trimmed and empty entries are dropped;
 //! - duplicates are removed case-insensitively, keeping the first spelling;
-//! - one source carries at most `TAG_LIMIT` tags (also a DDL CHECK).
+//! - one source carries at most `TAG_LIMIT` tags (also a DDL CHECK);
+//! - one tag is at most `TAG_MAX_CHARS` characters. The cap applies to writes
+//!   only: a library imported before it existed keeps its longer tags readable
+//!   until the user edits that source's list.
 //!
 //! The whole write is one `UPDATE` inside a transaction, so a rejected list
 //! leaves the previous tags exactly as they were.
@@ -23,6 +26,10 @@ use super::DbError;
 /// Hard cap on tags per source. Mirrors the `sources` CHECK constraint and
 /// `TAG_LIMIT` in `src/services/contracts.ts`.
 pub const TAG_LIMIT: usize = 50;
+
+/// Hard cap on one tag's length, in Unicode scalar values. Mirrors
+/// `TAG_MAX_CHARS` in `src/lib/tags.ts`. Reads do not apply it.
+pub const TAG_MAX_CHARS: usize = 64;
 
 /// One source row's tags after a write; mirrors `sourceTagsSchema` in
 /// `src/services/contracts.ts`.
@@ -40,6 +47,8 @@ pub struct SourceTagsRow {
 pub enum TagError {
     #[error("a paper can carry at most {max} tags")]
     TooMany { max: usize },
+    #[error("a tag can be at most {max} characters")]
+    TooLong { max: usize },
     #[error("no source with id {0}")]
     NotFound(String),
     #[error(transparent)]
@@ -76,14 +85,21 @@ pub fn normalize_tags(tags: &[String]) -> Vec<String> {
 /// Replaces the tags of one live source and returns the stored row.
 ///
 /// The list is normalised first, so duplicate or blank input cannot fail the
-/// write; only exceeding `TAG_LIMIT` is rejected. The row is read back inside
-/// the same transaction, so the caller sees exactly what was persisted.
+/// write; only exceeding `TAG_LIMIT` or `TAG_MAX_CHARS` is rejected. The row is
+/// read back inside the same transaction, so the caller sees exactly what was
+/// persisted.
 pub fn set_source_tags(
     connection: &Connection,
     source_id: &str,
     tags: &[String],
 ) -> Result<SourceTagsRow, TagError> {
     let normalized = normalize_tags(tags);
+    if normalized
+        .iter()
+        .any(|tag| tag.chars().count() > TAG_MAX_CHARS)
+    {
+        return Err(TagError::TooLong { max: TAG_MAX_CHARS });
+    }
     if normalized.len() > TAG_LIMIT {
         return Err(TagError::TooMany { max: TAG_LIMIT });
     }
@@ -270,6 +286,44 @@ mod tests {
         let tags: Vec<String> =
             serde_json::from_str(&stored(&db, "src-1")).expect("stored tags should parse");
         assert_eq!(tags.len(), TAG_LIMIT);
+    }
+
+    #[test]
+    fn accepts_a_tag_at_the_length_limit_and_rejects_one_character_more() {
+        let (_temp, db) = open("tags-length");
+        insert_source(&db, "src-1");
+
+        let at_limit = "x".repeat(TAG_MAX_CHARS);
+        let row = set(&db, "src-1", &[at_limit.as_str()]).expect("exactly the cap is accepted");
+        assert_eq!(row.tags, vec![at_limit.clone()]);
+
+        let over = "y".repeat(TAG_MAX_CHARS + 1);
+        let error = set(&db, "src-1", &[over.as_str()])
+            .expect_err("one character over the cap must be rejected");
+        assert!(matches!(error, TagError::TooLong { max } if max == TAG_MAX_CHARS));
+
+        let unchanged = get(&db, "src-1").expect("the previous list must survive");
+        assert_eq!(unchanged.tags, vec![at_limit]);
+    }
+
+    #[test]
+    fn reads_a_long_tag_written_before_the_cap() {
+        let (_temp, db) = open("tags-old-long");
+        insert_source(&db, "src-1");
+
+        let old = "z".repeat(TAG_MAX_CHARS * 4);
+        let tags_json = serde_json::json!([old.clone()]).to_string();
+        db.with_connection(|connection| {
+            connection.execute(
+                "UPDATE sources SET tags_json = ?1 WHERE id = ?2",
+                params![tags_json, "src-1"],
+            )?;
+            Ok(())
+        })
+        .expect("the pre-cap value should insert");
+
+        let row = get(&db, "src-1").expect("a pre-cap tag must stay readable");
+        assert_eq!(row.tags, vec![old]);
     }
 
     #[test]

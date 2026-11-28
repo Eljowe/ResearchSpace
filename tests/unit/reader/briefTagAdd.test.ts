@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TAG_LIMIT } from '../../../src/lib/tags';
+import { TAG_LIMIT, TAG_MAX_CHARS } from '../../../src/lib/tags';
 import { briefTagAction } from '../../../src/features/reader/briefTagAdd';
 
 const chip = (tag: string) => ({ tag });
@@ -48,6 +48,12 @@ describe('briefTagAction', () => {
   it('reports limit when the union would exceed the cap, adding nothing', () => {
     const current = Array.from({ length: TAG_LIMIT - 1 }, (_, index) => `t${index}`);
     expect(briefTagAction(current, [chip('one'), chip('two')])).toEqual({ kind: 'limit' });
+  });
+
+  it('reports too-long when a chip exceeds the character cap, adding nothing', () => {
+    expect(briefTagAction(['kept'], [chip('x'.repeat(TAG_MAX_CHARS + 1))])).toEqual({
+      kind: 'too-long',
+    });
   });
 
   it('allows a union that lands exactly on the cap', () => {

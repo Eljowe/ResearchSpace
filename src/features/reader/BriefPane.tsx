@@ -18,7 +18,7 @@ import { anchorsForClaim, sectionCoverage } from '../../lib/brief/coverage';
 import { estimateBriefCost } from '../../lib/brief/pricing';
 import { briefIssueLines, type BriefValidationError } from '../../lib/brief/validate';
 import { errorMessage } from '../../lib/errors';
-import { TAG_LIMIT_MESSAGE } from '../../lib/tags';
+import { TAG_LIMIT_MESSAGE, TAG_TOO_LONG_MESSAGE } from '../../lib/tags';
 import type {
   BriefGenerationPhase,
   BriefPipelineError,
@@ -168,6 +168,7 @@ type TagAddState =
   | { status: 'added'; count: number }
   | { status: 'duplicate' }
   | { status: 'limit' }
+  | { status: 'too-long' }
   | { status: 'failed' };
 
 /** Reported by the separator before the head has been measured. */
@@ -345,9 +346,11 @@ export function BriefPane({
         ? 'These tags are already on this paper.'
         : tagAdd.status === 'limit'
           ? TAG_LIMIT_MESSAGE
-          : tagAdd.status === 'failed'
-            ? 'The tags could not be added. Try again.'
-            : null;
+          : tagAdd.status === 'too-long'
+            ? TAG_TOO_LONG_MESSAGE
+            : tagAdd.status === 'failed'
+              ? 'The tags could not be added. Try again.'
+              : null;
   const tagAddLabel =
     tagAdd.status === 'pending'
       ? 'Adding…'
@@ -452,6 +455,10 @@ export function BriefPane({
       }
       if (action.kind === 'limit') {
         setTagAdd({ status: 'limit' });
+        return;
+      }
+      if (action.kind === 'too-long') {
+        setTagAdd({ status: 'too-long' });
         return;
       }
       await setSourceTags(sourceId, action.tags);

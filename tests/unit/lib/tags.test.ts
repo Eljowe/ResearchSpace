@@ -3,6 +3,8 @@ import {
   TAG_DUPLICATE_MESSAGE,
   TAG_LIMIT,
   TAG_LIMIT_MESSAGE,
+  TAG_MAX_CHARS,
+  TAG_TOO_LONG_MESSAGE,
   addTag,
   hasTag,
   normalizeTags,
@@ -100,6 +102,25 @@ describe('addTag', () => {
 
     expect(result.outcome).toBe('added');
     expect(result.tags).toHaveLength(TAG_LIMIT);
+  });
+
+  it('reports too-long without adding a tag over the character cap', () => {
+    const tags = ['one'];
+    const tooLong = 'x'.repeat(TAG_MAX_CHARS + 1);
+
+    const result = addTag(tags, tooLong);
+
+    expect(result.outcome).toBe('too-long');
+    expect(result.tags).toEqual(tags);
+  });
+
+  it('accepts a tag exactly at the character cap', () => {
+    const atLimit = 'x'.repeat(TAG_MAX_CHARS);
+
+    const result = addTag([], atLimit);
+
+    expect(result.outcome).toBe('added');
+    expect(result.tags).toEqual([atLimit]);
   });
 
   it('does not mutate the list it was given', () => {
@@ -211,6 +232,22 @@ describe('planTagsToAdd', () => {
     expect(result.added).toEqual([]);
   });
 
+  it('reports too-long and adds nothing when a new tag is over the cap', () => {
+    const result = planTagsToAdd(['kept'], ['x'.repeat(TAG_MAX_CHARS + 1)]);
+
+    expect(result.outcome).toBe('too-long');
+    expect(result.tags).toEqual(['kept']);
+    expect(result.added).toEqual([]);
+  });
+
+  it('does not count a duplicate over-long tag as new', () => {
+    const long = 'x'.repeat(TAG_MAX_CHARS + 1);
+
+    const result = planTagsToAdd([long], [long]);
+
+    expect(result.outcome).toBe('duplicate');
+  });
+
   it('counts only the new tags when several would overflow', () => {
     const current = Array.from({ length: TAG_LIMIT - 1 }, (_value, index) => `tag-${index}`);
 
@@ -240,5 +277,10 @@ describe('tag messages', () => {
   it('states the 50-tag limit with its number', () => {
     expect(TAG_LIMIT_MESSAGE).toContain(String(TAG_LIMIT));
     expect(TAG_LIMIT_MESSAGE).toBe('A paper can carry at most 50 tags.');
+  });
+
+  it('states the 64-character tag limit with its number', () => {
+    expect(TAG_TOO_LONG_MESSAGE).toContain(String(TAG_MAX_CHARS));
+    expect(TAG_TOO_LONG_MESSAGE).toBe('A tag is limited to 64 characters.');
   });
 });

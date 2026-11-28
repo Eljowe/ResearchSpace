@@ -12,6 +12,8 @@ export {
   TAG_DUPLICATE_MESSAGE,
   TAG_LIMIT,
   TAG_LIMIT_MESSAGE,
+  TAG_MAX_CHARS,
+  TAG_TOO_LONG_MESSAGE,
   addTag,
   hasTag,
   normalizeTags,

@@ -78,6 +78,10 @@ impl From<TagError> for CommandError {
                 CommandError::validation(format!("A paper can carry at most {max} tags."))
                     .with_details(json!({ "field": "tags", "max": max }))
             }
+            TagError::TooLong { max } => {
+                CommandError::validation(format!("A tag can be at most {max} characters."))
+                    .with_details(json!({ "field": "tags", "maxChars": max }))
+            }
             TagError::NotFound(id) => CommandError::not_found(format!("No source with id {id}.")),
             TagError::Db(source) => {
                 CommandError::internal("The library database could not save the tags.")
@@ -105,6 +109,20 @@ mod tests {
             Some(json!({ "field": "tags", "max": tags::TAG_LIMIT }))
         );
         assert!(error.message.contains("50"));
+    }
+
+    #[test]
+    fn maps_a_too_long_tag_to_validation_with_the_character_cap() {
+        let error = CommandError::from(TagError::TooLong {
+            max: tags::TAG_MAX_CHARS,
+        });
+
+        assert_eq!(error.code, ErrorCode::Validation);
+        assert_eq!(
+            error.details,
+            Some(json!({ "field": "tags", "maxChars": tags::TAG_MAX_CHARS }))
+        );
+        assert!(error.message.contains("64"));
     }
 
     #[test]
