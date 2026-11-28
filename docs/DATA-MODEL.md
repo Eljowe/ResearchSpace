@@ -12,7 +12,7 @@ source_fts 1--1 sources; note_fts 1--1 notes
 Anchors use a polymorphic owner (`owner_kind`, `owner_id`) because the same resolved quote can belong to a brief claim, a note reference, or an annotation. `owner_id` is deliberately not a foreign key; referential cleanup happens in the same transaction that deletes the owner, and purging deleted papers (Settings → Storage) is a user action, not a scheduled job: nothing runs on a schedule in v1.
 
 ## 2. DDL
-Schema as implemented in `src-tauri/migrations/0001_init.sql` through `0006_anchor_quote_500.sql`. This document describes the result of all applied migrations and remains the source of truth for new DDL; applied files are never edited (section 4), so a change is the next numbered migration.
+Schema as implemented in `src-tauri/migrations/0001_init.sql` through `0008_brief_provider.sql`. This document describes the result of all applied migrations and remains the source of truth for new DDL; applied files are never edited (section 4), so a change is the next numbered migration.
 
 ```sql
 PRAGMA journal_mode = WAL;
@@ -181,6 +181,7 @@ CREATE TABLE briefs (
   content_hash       TEXT NOT NULL,
   prompt_version     TEXT NOT NULL,              -- brief@5 (hosted) / brief-local@2 (local)
   model              TEXT NOT NULL,              -- anthropic/claude-...
+  provider           TEXT,                       -- NULL on rows saved before 0008
   status             TEXT NOT NULL DEFAULT 'queued'
                        CHECK (status IN ('queued','running','ready','failed','stale')),
   file_path          TEXT NOT NULL,              -- sources/<id>/brief.json
@@ -202,6 +203,8 @@ CREATE INDEX ix_briefs_status ON briefs(status);
 ```
 
 The brief body stays in `brief.json`; the row exists for cache lookup, cost totals, coverage queries, and its own status. Multiple briefs per paper are retained (different model/prompt), at most one marked `ready` per cache key. The row's `status` is written by `brief_save`, not by a job: no job runner exists yet (ARCHITECTURE section 9).
+
+`provider` is the id that produced the latest run (`mock`, `ollama`, `opencode`, `anthropic`, ...), added by `0008_brief_provider.sql` so `brief_usage_month` can tell a billed run from a local or subscription one. It is nullable because rows saved before the column have no known provider and are still priced by model. Usage is accumulated per row, so a section regenerated with a different provider overwrites the attribution for the whole row; the budget treats the row's total as the latest provider's.
 
 The body's `brief.truncation` field is app-written input accounting and optional on read: a body stored before the field existed parses with `truncation: []`. It holds one entry per over-budget section (`sectionId`, `charsSent`, `charsTotal`), counts only, never quote or section text.
 

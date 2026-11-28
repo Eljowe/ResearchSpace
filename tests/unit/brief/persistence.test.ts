@@ -47,6 +47,7 @@ function record(overrides: Partial<BriefRecord> = {}): BriefRecord {
     contentHash: KEY.contentHash,
     promptVersion: KEY.promptVersion,
     model: KEY.model,
+    provider: 'mock',
     brief: validBrief(),
     anchors: [anchor()],
     coverage: {
@@ -75,6 +76,7 @@ describe('browser brief store', () => {
 
     const saved = await store.save(record());
     expect(saved.id).not.toBe('');
+    expect(saved.provider).toBe('mock');
 
     expect(await store.load(SOURCE.id)).toEqual(saved);
     expect(await store.load(SOURCE.id, KEY)).toEqual(saved);

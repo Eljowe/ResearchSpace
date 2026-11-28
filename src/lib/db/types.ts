@@ -89,6 +89,11 @@ export interface BriefRecord {
   contentHash: string;
   promptVersion: string;
   model: string;
+  /**
+   * Provider id that produced the latest run, when known. Stored for the
+   * monthly budget's billing check; older records may omit it.
+   */
+  provider?: string;
   brief: Brief;
   anchors: ClaimAnchor[];
   coverage: CoverageStats;

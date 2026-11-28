@@ -614,6 +614,7 @@ async function runPipeline(
     contentHash: identity.contentHash,
     promptVersion: identity.promptVersion,
     model: identity.model,
+    provider: input.provider.id,
     brief,
     anchors,
     coverage,
@@ -736,10 +737,14 @@ export async function regenerateBriefSection(
   const coverage = computeCoverage(mergedBrief, mergedAnchors);
   const usage = addUsage(input.existing.usage, generation.value.usage);
 
+  // Usage is accumulated on the brief row, so a section regenerated with a
+  // different provider records the latest provider for the whole row. The
+  // budget therefore attributes earlier tokens to that provider too.
   const stored = await persistBrief(store, {
     id: '',
     sourceId: input.sourceId,
     ...identity,
+    provider: input.provider.id,
     brief: mergedBrief,
     anchors: mergedAnchors,
     coverage,

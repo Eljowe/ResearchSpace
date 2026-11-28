@@ -102,6 +102,7 @@ export function createTauriBriefStore(): BriefStore {
         contentHash: record.contentHash,
         promptVersion: record.promptVersion,
         model: record.model,
+        provider: record.provider,
         briefJson: JSON.stringify(record.brief),
         anchors: record.anchors,
         coverage: record.coverage,

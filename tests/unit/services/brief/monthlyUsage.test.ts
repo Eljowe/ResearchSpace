@@ -48,7 +48,15 @@ function monthUsage(calls: number): MonthUsage {
     calls,
     inputTokens: calls * 10,
     outputTokens: calls * 5,
-    models: [{ model: 'mock-model', calls, inputTokens: calls * 10, outputTokens: calls * 5 }],
+    models: [
+      {
+        provider: 'mock',
+        model: 'mock-model',
+        calls,
+        inputTokens: calls * 10,
+        outputTokens: calls * 5,
+      },
+    ],
   };
 }
 

@@ -1441,6 +1441,8 @@ const briefCacheKeyShape = {
 export const briefSavePayloadSchema = z.object({
   sourceId: z.string().trim().min(1),
   ...briefCacheKeyShape,
+  /** Provider id that produced the run; stored for usage attribution. */
+  provider: z.string().trim().min(1).optional(),
   briefJson: z.string().trim().min(1).max(BRIEF_JSON_MAX_LENGTH),
   anchors: z.array(briefAnchorSchema).max(10_000),
   coverage: coverageStatsSchema,
@@ -1544,10 +1546,12 @@ export type ExportSaveResult = z.infer<typeof exportSaveResultSchema>;
  * `src-tauri/src/db/briefs.rs`.
  *
  * The aggregation covers the current UTC calendar month and groups stored
- * briefs by model. Rows with both token counters at zero are skipped, so
- * `calls` counts briefs that actually consumed tokens.
+ * briefs by provider and model. `provider` is `null` for rows stored before the
+ * briefs table recorded it. Rows with both token counters at zero are skipped,
+ * so `calls` counts briefs that actually consumed tokens.
  */
 export const modelMonthUsageSchema = z.object({
+  provider: z.string().min(1).nullable(),
   model: z.string().min(1),
   calls: z.number().int().min(0),
   inputTokens: z.number().int().min(0),

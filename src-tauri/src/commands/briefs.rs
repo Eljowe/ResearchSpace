@@ -201,6 +201,7 @@ pub fn brief_save(
     content_hash: String,
     prompt_version: String,
     model: String,
+    provider: Option<String>,
     brief_json: String,
     anchors: Vec<BriefAnchorInput>,
     coverage: CoverageInput,
@@ -212,6 +213,9 @@ pub fn brief_save(
     validate_id("contentHash", &content_hash)?;
     validate_id("promptVersion", &prompt_version)?;
     validate_id("model", &model)?;
+    if let Some(provider) = provider.as_deref() {
+        validate_id("provider", provider)?;
+    }
     validate_id("createdAt", &created_at)?;
     if brief_json.trim().is_empty() || brief_json.len() > BRIEF_JSON_MAX_LENGTH {
         return Err(CommandError::validation(format!(
@@ -260,6 +264,7 @@ pub fn brief_save(
                     content_hash: &content_hash,
                     prompt_version: &prompt_version,
                     model: &model,
+                    provider: provider.as_deref(),
                     brief_json: &brief_json,
                     usage: BriefUsage {
                         input_tokens: usage.input_tokens,

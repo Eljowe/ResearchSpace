@@ -1,20 +1,29 @@
 /**
  * Monthly spend and budget verdicts.
  *
- * `brief_usage_month` reports stored token usage per model; this module turns
- * that into an estimated dollar spend with the same list-price table the brief
- * pane uses, and decides whether the configured budget allows another run.
+ * `brief_usage_month` reports stored token usage per provider and model; this
+ * module turns that into an estimated dollar spend with the same list-price
+ * table the brief pane uses, and decides whether the configured budget allows
+ * another run.
  *
- * The estimate is deliberately conservative in one direction only: a model with
- * no listed price contributes zero dollars but still counts as a call. Nothing
- * here invents a price for an unknown model, and nothing persists the result.
+ * Only metered rows count: a local (mock, Ollama) or subscription (OpenCode Go)
+ * run is never a per-token charge, so its tokens are skipped rather than priced
+ * against a model id that may also be sold elsewhere. A row with no provider
+ * (stored before the provider column existed) is priced by model as before.
+ *
+ * The estimate is deliberately conservative in one direction only: a metered
+ * model with no listed price contributes zero dollars but still counts as a
+ * call. Nothing here invents a price for an unknown model, and nothing persists
+ * the result.
  *
  * Pure and synchronous: no I/O, no React, no provider types.
  */
 
-import { modelPriceFor } from './pricing';
+import { modelPriceFor, providerBillingFor } from './pricing';
 
 export interface ModelMonthUsageLike {
+  /** Provider id; `null` for a brief stored before the column existed. */
+  provider?: string | null;
   model: string;
   calls: number;
   inputTokens: number;
@@ -71,10 +80,10 @@ function callCount(value: number): number {
 /**
  * Estimated spend for one month of usage.
  *
- * Every model is priced independently. A model the table does not know is
- * reported in `unpricedModels` and adds nothing to `usd`, so a subscription or
- * local model never looks like a charge. Calls are never dropped: a run with an
- * unknown model still counts.
+ * Local and subscription rows are skipped entirely: their provider, not their
+ * model id, decides that no per-token charge applies. A metered model the table
+ * does not know is reported in `unpricedModels` and adds nothing to `usd`.
+ * Calls are never dropped: a run with an unknown model still counts.
  */
 export function estimateMonthlySpend(usage: MonthUsageLike): SpendEstimate {
   let usd = 0;
@@ -82,6 +91,10 @@ export function estimateMonthlySpend(usage: MonthUsageLike): SpendEstimate {
   const unpricedModels: string[] = [];
 
   for (const row of usage.models) {
+    if (providerBillingFor(row.provider) !== 'metered') {
+      continue;
+    }
+
     const price = modelPriceFor(row.model);
     if (price === null) {
       unpricedModels.push(row.model);

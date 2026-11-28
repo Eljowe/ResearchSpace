@@ -76,6 +76,21 @@ export type CostEstimate =
   | { kind: 'subscription' }
   | { kind: 'unknown' };
 
+/**
+ * How a provider bills a run: mock and Ollama are local, OpenCode Go is a
+ * subscription, and everything else is metered per token (or unpriced when the
+ * model is not in the table). The budget uses this to skip non-billed rows.
+ */
+export type ProviderBilling = 'local' | 'subscription' | 'metered';
+
+/** The billing model a provider id implies; an unknown id is metered. */
+export function providerBillingFor(provider: string | null | undefined): ProviderBilling {
+  const token = (provider ?? '').trim().toLowerCase();
+  if (token === 'mock' || token === 'ollama') return 'local';
+  if (token === 'opencode') return 'subscription';
+  return 'metered';
+}
+
 /** The list price for a model id, or null when the model is not in the table. */
 export function modelPriceFor(model: string): ModelPrice | null {
   const token = model.trim();
@@ -105,9 +120,9 @@ export function estimateBriefCost(input: {
   model: string;
   usage: { inputTokens: number; outputTokens: number };
 }): CostEstimate {
-  const provider = (input.provider ?? '').trim().toLowerCase();
-  if (provider === 'mock' || provider === 'ollama') return { kind: 'local' };
-  if (provider === 'opencode') return { kind: 'subscription' };
+  const billing = providerBillingFor(input.provider);
+  if (billing === 'local') return { kind: 'local' };
+  if (billing === 'subscription') return { kind: 'subscription' };
 
   const price = modelPriceFor(input.model);
   if (price === null) return { kind: 'unknown' };

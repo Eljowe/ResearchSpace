@@ -46,6 +46,85 @@ describe('estimateMonthlySpend', () => {
     expect(estimate.unpricedModels).toEqual([]);
   });
 
+  it('never charges local or subscription runs, even for a priced model id', () => {
+    const estimate = estimateMonthlySpend(
+      usage({
+        calls: 4,
+        inputTokens: 600_000,
+        outputTokens: 300_000,
+        models: [
+          {
+            provider: 'mock',
+            model: 'claude-sonnet-4-6',
+            calls: 1,
+            inputTokens: 100_000,
+            outputTokens: 50_000,
+          },
+          {
+            provider: 'ollama',
+            model: 'claude-sonnet-4-6',
+            calls: 1,
+            inputTokens: 100_000,
+            outputTokens: 50_000,
+          },
+          {
+            provider: 'opencode',
+            model: 'claude-sonnet-4-6',
+            calls: 2,
+            inputTokens: 400_000,
+            outputTokens: 200_000,
+          },
+        ],
+      }),
+    );
+
+    expect(estimate.usd).toBe(0);
+    expect(estimate.calls).toBe(4);
+    expect(estimate.pricedModels).toBe(0);
+    expect(estimate.unpricedModels).toEqual([]);
+  });
+
+  it('prices only the metered rows of a mixed month', () => {
+    const estimate = estimateMonthlySpend(
+      usage({
+        calls: 3,
+        models: [
+          { model: 'gpt-5', calls: 1, inputTokens: 200_000, outputTokens: 100_000 },
+          {
+            provider: 'opencode',
+            model: 'gpt-5',
+            calls: 2,
+            inputTokens: 900_000,
+            outputTokens: 900_000,
+          },
+        ],
+      }),
+    );
+
+    expect(estimate.usd).toBeCloseTo(1.25, 10);
+    expect(estimate.pricedModels).toBe(1);
+    expect(estimate.unpricedModels).toEqual([]);
+  });
+
+  it('prices a row with no provider by model, as legacy rows did', () => {
+    const estimate = estimateMonthlySpend(
+      usage({
+        models: [
+          {
+            provider: null,
+            model: 'gpt-5',
+            calls: 1,
+            inputTokens: 200_000,
+            outputTokens: 100_000,
+          },
+        ],
+      }),
+    );
+
+    expect(estimate.usd).toBeCloseTo(1.25, 10);
+    expect(estimate.pricedModels).toBe(1);
+  });
+
   it('prices an unknown model at zero but still counts its calls', () => {
     const estimate = estimateMonthlySpend(
       usage({
@@ -136,6 +215,34 @@ describe('evaluateMonthlyBudget', () => {
       expect(verdict.unlimited).toBe(true);
     },
   );
+
+  it('allows a small budget when only local and subscription runs happened', () => {
+    const verdict = evaluateMonthlyBudget({
+      budgetUsd: 0.01,
+      usage: usage({
+        calls: 4,
+        models: [
+          {
+            provider: 'ollama',
+            model: 'gpt-5',
+            calls: 2,
+            inputTokens: 900_000,
+            outputTokens: 900_000,
+          },
+          {
+            provider: 'opencode',
+            model: 'gpt-5',
+            calls: 2,
+            inputTokens: 900_000,
+            outputTokens: 900_000,
+          },
+        ],
+      }),
+    });
+
+    expect(verdict.status).toBe('allowed');
+    expect(verdict.spendUsd).toBe(0);
+  });
 
   it('allows a small budget when only unpriced models ran', () => {
     const verdict = evaluateMonthlyBudget({

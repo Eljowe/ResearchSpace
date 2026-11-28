@@ -39,6 +39,9 @@ pub struct BriefUsage {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelMonthUsage {
+    /// Provider id the month's rows were written with; `None` for a row stored
+    /// before the provider column existed.
+    pub provider: Option<String>,
     pub model: String,
     pub calls: i64,
     pub input_tokens: i64,
@@ -120,6 +123,8 @@ pub struct NewBrief<'a> {
     pub content_hash: &'a str,
     pub prompt_version: &'a str,
     pub model: &'a str,
+    /// Provider id that produced the latest run; `None` for a legacy save.
+    pub provider: Option<&'a str>,
     /// Serialised brief body (the `Brief` object from `lib/brief/schema`).
     pub brief_json: &'a str,
     pub usage: BriefUsage,
@@ -296,15 +301,16 @@ pub fn upsert_brief(connection: &Connection, input: &NewBrief<'_>) -> Result<Bri
 
     connection.execute(
         "INSERT INTO briefs
-             (id, source_id, content_hash, prompt_version, model, status, file_path,
+             (id, source_id, content_hash, prompt_version, model, provider, status, file_path,
               claim_count, resolved_count, grounding_coverage, tokens_in, tokens_out,
               cost_usd, warnings_json, error_code, created_at, finished_at)
          VALUES
-             (:id, :source_id, :content_hash, :prompt_version, :model, 'ready', :file_path,
-              :claim_count, :resolved_count, :grounding_coverage, :tokens_in, :tokens_out,
-              0, :warnings_json, NULL, :created_at, :finished_at)
+             (:id, :source_id, :content_hash, :prompt_version, :model, :provider, 'ready',
+              :file_path, :claim_count, :resolved_count, :grounding_coverage, :tokens_in,
+              :tokens_out, 0, :warnings_json, NULL, :created_at, :finished_at)
          ON CONFLICT(source_id, content_hash, prompt_version, model) DO UPDATE SET
              status = 'ready',
+             provider = excluded.provider,
              file_path = excluded.file_path,
              claim_count = excluded.claim_count,
              resolved_count = excluded.resolved_count,
@@ -322,6 +328,7 @@ pub fn upsert_brief(connection: &Connection, input: &NewBrief<'_>) -> Result<Bri
             ":content_hash": input.content_hash,
             ":prompt_version": input.prompt_version,
             ":model": input.model,
+            ":provider": input.provider,
             ":file_path": file_path,
             ":claim_count": input.coverage.total_claims,
             ":resolved_count": input.coverage.resolved_claims,
@@ -615,30 +622,33 @@ pub fn delete_briefs_for_source(
 ///
 /// Source: the `briefs.tokens_in` / `briefs.tokens_out` columns that
 /// `brief_save` writes (the same values the reader shows as `usage`), grouped by
-/// `briefs.model`. The month is read from `briefs.created_at`, stored as
-/// ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SS.sssZ`). A row whose two counters are both
-/// zero is treated as unrecorded usage and skipped, so a month with no brief and
-/// a month with only usage-less rows both return zeros. Models are ordered by
-/// name and the totals are the sum of the per-model rows.
+/// `briefs.provider` and `briefs.model`. The provider is what tells the budget
+/// whether a run is billed; rows written before the provider column report
+/// `null` and stay grouped under it. The month is read from `briefs.created_at`,
+/// stored as ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SS.sssZ`). A row whose two counters
+/// are both zero is treated as unrecorded usage and skipped, so a month with no
+/// brief and a month with only usage-less rows both return zeros. Rows are
+/// ordered by model, then provider, and the totals are the sum of the rows.
 pub fn usage_for_month(connection: &Connection, month: &str) -> Result<MonthUsage, DbError> {
     let mut statement = connection.prepare(
-        "SELECT model,
+        "SELECT provider, model,
                 COUNT(*) AS calls,
                 COALESCE(SUM(tokens_in), 0) AS input_tokens,
                 COALESCE(SUM(tokens_out), 0) AS output_tokens
            FROM briefs
           WHERE strftime('%Y-%m', created_at) = :month
             AND (tokens_in <> 0 OR tokens_out <> 0)
-          GROUP BY model
-          ORDER BY model",
+          GROUP BY provider, model
+          ORDER BY model, provider",
     )?;
     let models = statement
         .query_map(named_params! { ":month": month }, |row| {
             Ok(ModelMonthUsage {
-                model: row.get(0)?,
-                calls: row.get(1)?,
-                input_tokens: row.get(2)?,
-                output_tokens: row.get(3)?,
+                provider: row.get(0)?,
+                model: row.get(1)?,
+                calls: row.get(2)?,
+                input_tokens: row.get(3)?,
+                output_tokens: row.get(4)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -721,6 +731,7 @@ mod tests {
             content_hash,
             prompt_version: "brief@1",
             model: "mock-document",
+            provider: Some("mock"),
             brief_json: BRIEF_JSON,
             usage: BriefUsage {
                 input_tokens: 100,
@@ -1081,6 +1092,7 @@ mod tests {
     fn insert_usage_brief(
         db: &Db,
         id: &str,
+        provider: Option<&str>,
         model: &str,
         tokens_in: i64,
         tokens_out: i64,
@@ -1089,14 +1101,15 @@ mod tests {
         db.with_connection(|connection| {
             connection.execute(
                 "INSERT INTO briefs (
-                     id, source_id, content_hash, prompt_version, model, status, file_path,
-                     tokens_in, tokens_out, created_at)
-                 VALUES (?1, 'src-1', ?2, 'brief@1', ?3, 'ready',
-                         'sources/src-1/brief.json', ?4, ?5, ?6)",
+                     id, source_id, content_hash, prompt_version, model, provider, status,
+                     file_path, tokens_in, tokens_out, created_at)
+                 VALUES (?1, 'src-1', ?2, 'brief@1', ?3, ?4, 'ready',
+                         'sources/src-1/brief.json', ?5, ?6, ?7)",
                 params![
                     id,
                     format!("hash-{id}"),
                     model,
+                    provider,
                     tokens_in,
                     tokens_out,
                     created_at
@@ -1125,9 +1138,33 @@ mod tests {
         let (_temp, db) = open("briefs-usage-models");
         insert_source(&db, "src-1");
         let in_month = format!("{}-15T10:00:00.000Z", current_month(&db));
-        insert_usage_brief(&db, "brief-a1", "model-a", 100, 50, &in_month);
-        insert_usage_brief(&db, "brief-a2", "model-a", 20, 10, &in_month);
-        insert_usage_brief(&db, "brief-b1", "model-b", 7, 3, &in_month);
+        insert_usage_brief(
+            &db,
+            "brief-a1",
+            Some("anthropic"),
+            "model-a",
+            100,
+            50,
+            &in_month,
+        );
+        insert_usage_brief(
+            &db,
+            "brief-a2",
+            Some("anthropic"),
+            "model-a",
+            20,
+            10,
+            &in_month,
+        );
+        insert_usage_brief(
+            &db,
+            "brief-b1",
+            Some("anthropic"),
+            "model-b",
+            7,
+            3,
+            &in_month,
+        );
 
         let usage = usage_now(&db);
 
@@ -1138,12 +1175,14 @@ mod tests {
             usage.models,
             vec![
                 ModelMonthUsage {
+                    provider: Some("anthropic".to_string()),
                     model: "model-a".to_string(),
                     calls: 2,
                     input_tokens: 120,
                     output_tokens: 60,
                 },
                 ModelMonthUsage {
+                    provider: Some("anthropic".to_string()),
                     model: "model-b".to_string(),
                     calls: 1,
                     input_tokens: 7,
@@ -1151,6 +1190,103 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn groups_the_same_model_by_provider_and_keeps_legacy_rows_null() {
+        let (_temp, db) = open("briefs-usage-providers");
+        insert_source(&db, "src-1");
+        let in_month = format!("{}-12T10:00:00.000Z", current_month(&db));
+        insert_usage_brief(
+            &db,
+            "brief-hosted",
+            Some("anthropic"),
+            "claude-sonnet-4-6",
+            100,
+            10,
+            &in_month,
+        );
+        insert_usage_brief(
+            &db,
+            "brief-sub",
+            Some("opencode"),
+            "claude-sonnet-4-6",
+            70,
+            7,
+            &in_month,
+        );
+        insert_usage_brief(
+            &db,
+            "brief-legacy",
+            None,
+            "claude-sonnet-4-6",
+            5,
+            5,
+            &in_month,
+        );
+
+        let usage = usage_now(&db);
+
+        assert_eq!(
+            usage.models,
+            vec![
+                ModelMonthUsage {
+                    provider: None,
+                    model: "claude-sonnet-4-6".to_string(),
+                    calls: 1,
+                    input_tokens: 5,
+                    output_tokens: 5,
+                },
+                ModelMonthUsage {
+                    provider: Some("anthropic".to_string()),
+                    model: "claude-sonnet-4-6".to_string(),
+                    calls: 1,
+                    input_tokens: 100,
+                    output_tokens: 10,
+                },
+                ModelMonthUsage {
+                    provider: Some("opencode".to_string()),
+                    model: "claude-sonnet-4-6".to_string(),
+                    calls: 1,
+                    input_tokens: 70,
+                    output_tokens: 7,
+                },
+            ]
+        );
+        assert_eq!(usage.calls, 3);
+        assert_eq!(usage.input_tokens, 175);
+        assert_eq!(usage.output_tokens, 22);
+    }
+
+    #[test]
+    fn a_regeneration_records_the_latest_provider_for_the_whole_row() {
+        let (_temp, db) = open("briefs-provider-latest");
+        insert_source(&db, "src-1");
+
+        db.with_connection(|connection| {
+            let mut first = new_brief("hash-a", None);
+            first.provider = Some("opencode");
+            upsert_brief(connection, &first)?;
+
+            // Usage is accumulated per brief row; a section regenerated with
+            // another provider overwrites the attribution of the whole row.
+            let mut second = new_brief("hash-a", None);
+            second.provider = Some("anthropic");
+            second.usage = BriefUsage {
+                input_tokens: 300,
+                output_tokens: 90,
+            };
+            upsert_brief(connection, &second)?;
+
+            let provider: Option<String> = connection.query_row(
+                "SELECT provider FROM briefs WHERE source_id = 'src-1'",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(provider.as_deref(), Some("anthropic"));
+            Ok(())
+        })
+        .expect("the upserts should run");
     }
 
     #[test]
@@ -1166,7 +1302,15 @@ mod tests {
                 )?)
             })
             .expect("the previous month timestamp should be readable");
-        insert_usage_brief(&db, "brief-old", "model-a", 999, 999, &previous);
+        insert_usage_brief(
+            &db,
+            "brief-old",
+            Some("anthropic"),
+            "model-a",
+            999,
+            999,
+            &previous,
+        );
 
         let usage = usage_now(&db);
 
@@ -1181,7 +1325,15 @@ mod tests {
         let (_temp, db) = open("briefs-usage-missing");
         insert_source(&db, "src-1");
         let in_month = format!("{}-02T10:00:00.000Z", current_month(&db));
-        insert_usage_brief(&db, "brief-no-usage", "model-a", 0, 0, &in_month);
+        insert_usage_brief(
+            &db,
+            "brief-no-usage",
+            Some("anthropic"),
+            "model-a",
+            0,
+            0,
+            &in_month,
+        );
 
         let usage = usage_now(&db);
 

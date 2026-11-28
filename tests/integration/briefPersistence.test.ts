@@ -126,10 +126,12 @@ describe('tauri brief store', () => {
     const returned = await createTauriBriefStore().save({
       ...STORED,
       id: '',
+      provider: 'anthropic',
     });
 
     expect(returned).toEqual(STORED);
     const payload = savedPayload as Record<string, unknown>; // test-only shape probe
+    expect(payload.provider).toBe('anthropic');
     expect(payload).toMatchObject({
       sourceId: STORED.sourceId,
       contentHash: STORED.contentHash,

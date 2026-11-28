@@ -105,8 +105,8 @@ describe('export command contracts', () => {
       inputTokens: 1200,
       outputTokens: 800,
       models: [
-        { model: 'gpt-5', calls: 2, inputTokens: 1000, outputTokens: 700 },
-        { model: 'qwen3:4b', calls: 1, inputTokens: 200, outputTokens: 100 },
+        { provider: 'openai', model: 'gpt-5', calls: 2, inputTokens: 1000, outputTokens: 700 },
+        { provider: 'ollama', model: 'qwen3:4b', calls: 1, inputTokens: 200, outputTokens: 100 },
       ],
     });
 
@@ -121,7 +121,9 @@ describe('export command contracts', () => {
     expect(
       briefUsageMonthResultSchema.safeParse({
         ...usage,
-        models: [{ model: 'gpt-5', calls: 1, inputTokens: -1, outputTokens: 0 }],
+        models: [
+          { provider: 'openai', model: 'gpt-5', calls: 1, inputTokens: -1, outputTokens: 0 },
+        ],
       }).success,
     ).toBe(false);
   });
