@@ -4,8 +4,8 @@
 //! `sources/<id>/` tree stays on disk (`src-tauri/src/commands/sources.rs`).
 //! These two commands make the removal explicit and user-initiated:
 //! `maintenance_deleted_summary` reports what a purge would remove, and
-//! `maintenance_purge` deletes each deleted source's directory and row, then
-//! reports what went and which ids failed.
+//! `maintenance_purge` deletes each deleted source's row and then its
+//! directory, and reports what went and which ids failed.
 //!
 //! Purging is a command, not a `maintenance.purge` job, because v1 has no job
 //! runner (ADR-014); the planned queue is only the target design
@@ -183,12 +183,14 @@ pub(crate) fn summary_into(db: &Db, store: &Store) -> Result<DeletedSummary, Com
     })
 }
 
-/// Deletes each soft-deleted source's directory and row.
+/// Deletes each soft-deleted source's row and then its directory.
 ///
-/// The directory goes first and the row second: a failure in either step keeps
-/// the row, so the next purge sees it again and finishes the job. A row that
-/// vanished between the list and the delete counts as done (nothing left to
-/// remove), which makes a second sweep a no-op.
+/// The row goes first: a failure there leaves the files for a later purge, and
+/// the id is still listed. Once the row is gone the files cannot be found by a
+/// retry, so a failed directory delete is reported as a leftover instead of
+/// silently dropping the bytes. A row that vanished between the list and the
+/// delete counts as done (nothing left to remove), which makes a second sweep a
+/// no-op.
 pub(crate) fn purge_into(db: &Db, store: &Store) -> Result<PurgeResult, CommandError> {
     let ids = db
         .with_connection(list_deleted_source_ids)
@@ -227,25 +229,32 @@ pub(crate) fn purge_into(db: &Db, store: &Store) -> Result<PurgeResult, CommandE
             }
         };
 
-        if let Err(error) = store.delete_source(&id) {
-            failed.push(PurgeFailure {
-                source_id: id,
-                message: error.to_string(),
-            });
-            continue;
+        match db.with_connection(|connection| delete_source_row(connection, &id)) {
+            Ok(true) => {}
+            // Another writer removed the row first; there is nothing left to
+            // count.
+            Ok(false) => continue,
+            Err(error) => {
+                failed.push(PurgeFailure {
+                    source_id: id,
+                    message: error.to_string(),
+                });
+                continue;
+            }
         }
 
-        match db.with_connection(|connection| delete_source_row(connection, &id)) {
-            Ok(true) => {
+        match store.delete_source(&id) {
+            Ok(()) => {
                 purged += 1;
                 bytes_freed += measured;
             }
-            // Another writer removed the row first; the files are gone and there
-            // is nothing left to count.
-            Ok(false) => {}
+            // The row is gone, so a retry will not find these bytes. Report the
+            // leftover rather than leave it unexplained.
             Err(error) => failed.push(PurgeFailure {
                 source_id: id,
-                message: error.to_string(),
+                message: format!(
+                    "The paper's row was removed, but stored files could not be deleted: {error}"
+                ),
             }),
         }
     }
@@ -444,6 +453,31 @@ mod tests {
             env.source_count("src-gone"),
             1,
             "the row stays for a later purge"
+        );
+    }
+
+    #[test]
+    fn purge_keeps_files_when_the_row_cannot_be_deleted() {
+        let env = PurgeEnv::new("maintenance-purge-row-fails");
+        env.seed("src-deleted", b"%PDF-1.7 kept", true);
+        env.db
+            .with_connection(|connection| {
+                connection.execute_batch(
+                    "CREATE TRIGGER refuse_source_delete BEFORE DELETE ON sources
+                     BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+                )?;
+                Ok(())
+            })
+            .expect("the trigger should install");
+
+        let result = purge_into(&env.db, &env.store).expect("the purge should report the failure");
+
+        assert_eq!(result.purged, 0, "the row could not be deleted");
+        assert_eq!(result.failed.len(), 1, "the failure is reported: {result:?}");
+        assert_eq!(env.source_count("src-deleted"), 1, "the row stays");
+        assert!(
+            env.file_exists("sources/src-deleted/original.pdf"),
+            "a row that survived must keep its files"
         );
     }
 
