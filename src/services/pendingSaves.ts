@@ -84,7 +84,7 @@ export async function flushPendingSaves(
     }),
   ).then(() => 'done' as const);
 
-  let timer: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<'timeout'>((resolve) => {
     timer = setTimeout(() => resolve('timeout'), Math.max(0, timeoutMs));
   });

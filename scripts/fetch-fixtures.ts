@@ -514,10 +514,16 @@ async function verifyManifest(entries: readonly ManifestEntry[]): Promise<string
 }
 
 function printTable(outcomes: readonly Outcome[]): void {
-  const header = ['id', 'status', 'producer', 'bytes', 'title'];
+  const [idHeader, statusHeader, producerHeader, bytesHeader, titleHeader] = [
+    'id',
+    'status',
+    'producer',
+    'bytes',
+    'title',
+  ];
   console.log('');
   console.log(
-    `${header[0].padEnd(4)}  ${header[1].padEnd(6)}  ${header[2].padEnd(9)}  ${header[3].padStart(11)}  ${header[4]}`,
+    `${idHeader.padEnd(4)}  ${statusHeader.padEnd(6)}  ${producerHeader.padEnd(9)}  ${bytesHeader.padStart(11)}  ${titleHeader}`,
   );
   for (const { candidate, status, entry } of outcomes) {
     console.log(

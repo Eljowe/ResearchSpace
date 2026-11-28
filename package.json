@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Desktop-first reading and sense-making workspace for academic papers.",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18.0"
   },
   "scripts": {
     "predev": "node scripts/sync-ocr-assets.mjs && node scripts/sync-pdfjs-assets.mjs",
@@ -30,7 +30,7 @@
     "eval:ocr": "node scripts/ocr-eval.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json --noEmit",
     "tauri": "tauri",
     "installer": "tauri build",
     "installer:windows": "tauri build --bundles nsis,msi",
@@ -56,6 +56,7 @@
     "@napi-rs/canvas": "1.2.0",
     "@playwright/test": "^1.65.1",
     "@tauri-apps/cli": "^2.12.6",
+    "@types/node": "^22.20.7",
     "@types/react": "^19.1.9",
     "@types/react-dom": "^19.1.7",
     "@vitejs/plugin-react": "^5.0.0",

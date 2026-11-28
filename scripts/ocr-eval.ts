@@ -93,6 +93,7 @@ interface PdfViewport {
 
 interface PdfPage {
   getViewport(params: { scale: number }): PdfViewport;
+  getTextContent(): Promise<{ items: readonly unknown[] }>;
   render(params: { canvasContext: unknown; viewport: PdfViewport }): { promise: Promise<void> };
   cleanup?(): void;
 }

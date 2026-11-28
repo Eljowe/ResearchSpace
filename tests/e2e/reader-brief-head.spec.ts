@@ -126,8 +126,7 @@ function syntheticPdf(label: string): Uint8Array {
  * Playwright file payloads carry a Node `Buffer`; this tsconfig omits Node
  * types, so the runtime constructor is read through a structural type.
  */
-const NodeBuffer = (globalThis as unknown as { Buffer: { from(data: Uint8Array): Uint8Array } })
-  .Buffer;
+const NodeBuffer = (globalThis as unknown as { Buffer: { from(data: Uint8Array): Buffer } }).Buffer;
 
 function pdfPayload(name: string) {
   return { name, mimeType: 'application/pdf', buffer: NodeBuffer.from(syntheticPdf(name)) };

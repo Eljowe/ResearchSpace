@@ -21,7 +21,7 @@ Windows 10/11 x64 is the primary target; WebView2 is assumed present, and the PD
 | Citations | `@citation-js/core` 0.7.x with `plugin-bibtex` and `plugin-csl` |
 | Board | `@xyflow/react` 12.x |
 | Tests | Vitest 5.x; Playwright for browser-mode e2e; `cargo test`; no DOM testing library |
-| Node | 22 LTS, npm 10 |
+| Node | 22.18+ LTS, npm 10 |
 
 If a version must change, change it in one commit with the reason, and update this table.
 
@@ -44,7 +44,7 @@ Milestones in brackets record when a command arrived; a row marked `(not install
 | `npm run test:watch` | Vitest watch |
 | `npm run test:e2e` | Playwright against `npm run dev` with mocked IPC [M1] |
 | `npm run lint` | ESLint flat config, zero warnings allowed |
-| `npm run typecheck` | `tsc --noEmit` |
+| `npm run typecheck` | `tsc --noEmit` for the app, then `tsc -p tsconfig.scripts.json --noEmit` for `scripts/` and the eval specs |
 | `npm run format` | Prettier write; `format:check` in review |
 | `npm run fixtures:fetch` | Download eval PDFs into gitignored `tests/fixtures/pdfs/` [M0.5] |
 | `npm run eval:anchors` | Run the anchor fixture eval and print metrics [M0.5] |

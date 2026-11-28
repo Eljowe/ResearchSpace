@@ -19,7 +19,6 @@
  * between the columns by 5% in `two-column.json` to exercise the body median.
  */
 
-// @ts-expect-error - @types/node is not a project dependency; this runs under plain Node.
 import { writeFileSync } from 'node:fs';
 
 const PAGE_WIDTH = 595;
