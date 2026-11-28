@@ -272,17 +272,17 @@ pandoc chapter-3.md --citeproc --bibliography=chapter-3.bib \
 
 ## 9. Missing metadata
 
-| Missing | Behaviour | Export |
+The build exports each item as it stands and reports one count after a cited-only export: cited keys that matched no source (`skipped` in `BuiltExport`, `src/services/export.ts`, shown in the dialog). The per-field warnings in the table below are planned, not implemented. There is no "N items have incomplete metadata" prompt, no link from the export dialog to filter the library by `metadata_incomplete = 1`, and no `export-report.txt` sidecar. `metadata_incomplete` exists on `sources` and the metadata form shows it, so incomplete records are visible in the library and fixable there, not through export.
+
+| Missing | Behaviour | Export (per-field warning planned) |
 |---|---|---|
-| Title | Falls back to filename at import; flagged incomplete | Export as-is with warning |
-| Authors | `authors_text = ''`, CSL author omitted | citation-js renders "n.a."; warning lists the item |
-| Year | `year = NULL`, `issued` omitted | `n.d.` in APA/Chicago; BibTeX omits `year`; warning |
-| Container | Omitted | `@misc` for journal-like items; warning |
-| Pages | Omitted | No `pages`/`SP`; warning |
+| Title | Falls back to filename at import; flagged incomplete | Exported as-is |
+| Authors | `authors_text = ''`, CSL author omitted | citation-js renders "n.a." |
+| Year | `year = NULL`, `issued` omitted | `n.d.` in APA/Chicago; BibTeX omits `year` |
+| Container | Omitted | `@misc` for journal-like items |
+| Pages | Omitted | No `pages`/`SP` |
 | DOI | Omitted; no fabricated DOI | No `doi` field |
 | Publisher | Omitted | No `publisher` |
-
-The export dialog shows "N items have incomplete metadata" with a link to filter the library by `metadata_incomplete = 1`. Export proceeds if the user confirms; the produced file includes a comment header for BibTeX listing skipped fields? No: comments break some parsers. Instead, warnings are written to a sidecar `export-report.txt` and shown in the dialog.
 
 ## 10. Tests
 

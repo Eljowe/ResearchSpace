@@ -1,12 +1,12 @@
 # researchSpace
 
-A Windows-first desktop tool for reading and managing academic papers. Import a PDF, DOI, or arXiv URL; read the paper beside an LLM brief whose every claim carries a verbatim quote from the source; hover a claim to see the quote, click it to jump to that sentence in the PDF; highlight and annotate; write notes that cite exact passages; arrange papers on a spatial board; export references in APA, Chicago, IEEE, Vancouver, BibTeX, or RIS.
+A Windows-first desktop tool for reading and managing academic papers. Import a PDF, DOI, or arXiv URL; read the paper beside an LLM brief whose every claim carries a verbatim quote from the source; each claim shows its quote inline, and clicking the quote jumps to that sentence in the PDF; highlight and annotate; write notes that cite exact passages; arrange papers on a spatial board; export references in APA, Chicago, IEEE, Vancouver, BibTeX, or RIS.
 
 > **Thesis.** A research tool is only trustworthy if every generated statement can be traced, in one click, to the words on the page. Grounding is the product, not a feature.
 
 ## Status
 
-Design phase, November 2026. These documents are the specification for the code that follows; implementation tasks are in `TASKS.md`. The M0.5 anchoring spike (2-3 days, before any other feature) is the go/no-go gate for the whole architecture; if it misses its thresholds, stop and revisit the extraction runtime rather than build on a broken anchor layer.
+Implemented, November 2026. The desktop app builds and runs: import by PDF, DOI, or arXiv/URL with Crossref/arXiv metadata; a library with tags, duplicates and metadata editing; projects (migration `0002_projects.sql`, `src-tauri/src/commands/projects.rs`, `src/features/projects`) that scope the library, search, notes, board and reader; the three-pane reader with grounded briefs whose quotes are shown inline; highlights and notes with citations; the spatial board; FTS5 search; the OCR fallback for scanned pages (M8); and APA, Chicago, IEEE, Vancouver, BibTeX and RIS export. The M0.5 anchoring spike passed and is still the gate for the anchor layer; the remaining hardening tasks and their acceptance checks are in `TASKS.md`.
 
 ## What v1 does
 

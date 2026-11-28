@@ -94,8 +94,10 @@ eval forced them is the evidence that it measures the right thing.
 - Bold detection is font-name based (`fontName` matching `/bold/i`) and stays
   weak until font names come from `commonObjs`; it affects layout hints, not
   anchor resolution or these metrics.
-- Scanned and no-text-layer PDFs are out of v1 scope. M6-01 detects them
-  (`E_PDF_NO_TEXT`) and refuses instead of producing empty anchors.
+- Scanned and no-text-layer PDFs were out of v1 scope when the spike ran; M8
+  later added the OCR fallback. The reader detects them (`E_PDF_NO_TEXT`) and
+  offers "Recognise text" over the page images instead of producing empty
+  anchors. The metrics here still describe digital PDFs only.
 - Labels are machine-recorded from the same extraction the resolver consumes,
   so a high match rate partly measures consistency by construction. Mitigations
   already in the corpus: 39 fuzzy mutations that break exact matching, 26
@@ -118,8 +120,9 @@ two orders of magnitude under the 150 ms bound. The two defects the re-anchor
 eval exposed were in our own code, were fixed without relaxing any threshold,
 and now have regression tests, so the gate is measuring rather than affirming.
 The remaining risks are known and bounded: extractor-level item drops (E12),
-weak bold hints, scanned PDFs excluded from v1, and the consistency bias of
-machine-recorded labels, which the fuzzy and negative examples partly offset.
+weak bold hints, scanned PDFs outside the fixture corpus (the M8 OCR fallback
+came later and these anchor numbers do not cover it), and the consistency bias
+of machine-recorded labels, which the fuzzy and negative examples partly offset.
 None of these blocks building on the anchor layer.
 
 M2-08 must still prove grounding on live LLM output (paraphrase rejection,

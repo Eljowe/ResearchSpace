@@ -1,6 +1,6 @@
 # EVALS
 
-The anchor layer is the product's load-bearing assumption, so it gets a fixture set, hand labels, thresholds, and a gate. Brief quality is evaluated as grounding, not prose: a beautiful summary with unresolved quotes fails.
+The anchor layer is the product's load-bearing assumption, so it gets a fixture set, machine-recorded labels, thresholds, and a gate. Brief quality is evaluated as grounding, not prose: a beautiful summary with unresolved quotes fails.
 
 ## 1. Fixture set
 
@@ -39,14 +39,16 @@ Manifest entry:
 }
 ```
 
-## 2. Hand-labelled quotes
+## 2. Machine-recorded labels
 
-Per paper, 20 claims are sampled from a reference brief (8 results, 6 method, 4 claim/limitation, 2 random), yielding 200 labelled claims. Labels are built once, reviewed, and frozen; they are not regenerated when prompts change.
+Each paper gets 13 labels: 10 `found` verbatim body sentences (spread over pages where possible), 3 `fuzzy` mutations (one interior word dropped, recorded against the original range), and 2 `not-found` cross-paper negatives (three words replaced) that must not resolve. Thirteen papers yield 195 labels: 130 found, 39 fuzzy, 26 negatives. Every metric in section 3 is measured from these files.
+
+Labels are machine-recorded, not hand-typed: `scripts/generate-labels.ts` samples under a fixed seed, reads every offset from the extraction output, runs the resolver on each label, and refuses to write one that does not resolve as its `expect` says. The contract is `tests/fixtures/labels/schema.json`, described in `tests/fixtures/labels/README.md`. Labels are frozen once written; they are not regenerated when prompts or models change.
 
 ```json
 {
   "paperId": "E01",
-  "extractor": "pdfjs@5.4",
+  "extractor": "pdfjs@5.7.284",
   "claims": [
     {
       "id": "E01-c01",
@@ -55,25 +57,17 @@ Per paper, 20 claims are sampled from a reference brief (8 results, 6 method, 4 
       "page": 4,
       "charStart": 18234,
       "charEnd": 18357,
-      "labeler": "J",
-      "checked": true
+      "expect": "found",
+      "labeler": "generator",
+      "checked": false
     }
   ]
 }
 ```
 
-Procedure:
+Offsets are offsets in the extraction produced by the pinned extractor version. Re-extracting with a different pdf.js version invalidates every label, which is why `extractor` is recorded per file and the fixture set pins the version.
 
-1. Run the reference brief (current model, `temperature=0`) on the paper; export claims to CSV.
-2. For each sampled claim, open the PDF, select the supporting sentence(s) in the text layer, and use `scripts/label-range.ts` to print original `charStart`/`charEnd` and page.
-3. Reject claims that are not supported by any single contiguous passage; replace them with another sample.
-4. Render the label overlay in the reader and confirm the box covers the intended words.
-5. A second person checks 10% of labels, including all `charEnd` boundaries; disagreements are resolved and the label frozen.
-6. Store at `tests/fixtures/labels/<paperId>.json` and commit. Changing a label requires a note in the PR.
-
-Labels are offsets in the extraction produced by the pinned extractor version. Re-extracting with a new pdf.js version requires re-freezing labels (the harness recomputes offsets from quote text if the hash of `text.json` differs, and flags that labels moved).
-
-Section boundaries are labelled separately for the same ten papers: expected section titles and start pages, at least Abstract/Introduction/Method/Results/Conclusion/References where present.
+The human judgement in the anchor evaluation is the hallucination spot check in section 4; the labels themselves are not hand-labelled.
 
 ## 3. Metrics and thresholds
 
@@ -161,7 +155,7 @@ The current prompt is `brief@4`. v4 keeps v3's quote rules, caps and claim kinds
 tests/
   fixtures/
     pdfs/                 gitignored PDFs
-    labels/<paper>.json   hand labels (committed)
+    labels/<paper>.json   machine-recorded labels (committed)
     llm/<model>/<paper>.json  recorded outputs (committed)
   evals/
     extract.eval.ts       text quality: chars/page, dehyphenation, order
