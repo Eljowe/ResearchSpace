@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findAllExact, resolveQuote } from '../../../src/lib/anchor/resolve';
+import { findAllExact, resolveQuote, tokensForDoc } from '../../../src/lib/anchor/resolve';
 import { QUOTE_MAX_CHARS, QUOTE_MAX_WORDS } from '../../../src/lib/brief/schema';
 import { sampleArticle, sampleArticleText } from '../../../src/db/seed';
 import { buildStubDocument } from '../../../src/features/reader/stubDoc';
@@ -228,6 +228,41 @@ describe('resolveQuote fuzzy pass', () => {
 
     expect(match?.method).toBe('exact');
     expect(match?.confidence).toBe(1);
+  });
+});
+
+describe('tokensForDoc', () => {
+  it('tokenises a document once and returns the same array afterwards', () => {
+    const doc = buildDoc(['Attention is all you need.', 'The model attends to every token.']);
+
+    const first = tokensForDoc(doc);
+    const second = tokensForDoc(doc);
+
+    expect(second).toBe(first);
+    expect(first.map((token) => token.text)).toEqual([
+      'Attention',
+      'is',
+      'all',
+      'you',
+      'need.',
+      'The',
+      'model',
+      'attends',
+      'to',
+      'every',
+      'token.',
+    ]);
+  });
+
+  it('keeps a separate cache per document', () => {
+    const sentences = ['Attention is all you need.'];
+    const first = buildDoc(sentences);
+    const second = buildDoc(sentences);
+
+    expect(tokensForDoc(second)).not.toBe(tokensForDoc(first));
+    expect(tokensForDoc(second).map((token) => token.text)).toEqual(
+      tokensForDoc(first).map((token) => token.text),
+    );
   });
 });
 

@@ -52,6 +52,25 @@ function tokenize(text: string): Token[] {
   return tokens;
 }
 
+/**
+ * `doc.norm`'s tokens, memoised per `DocIndex`. A brief resolves many quotes
+ * against one document and the fuzzy pass needs the whole token stream, so
+ * re-tokenising the document for every quote dominated resolution latency.
+ *
+ * Exported for the resolver's tests; production reaches it through
+ * `resolveQuote`. The key is the `DocIndex` object itself, so a rebuilt index
+ * starts a fresh cache and a collected one takes its tokens with it.
+ */
+const tokenCache = new WeakMap<DocIndex, Token[]>();
+
+export function tokensForDoc(doc: DocIndex): Token[] {
+  const cached = tokenCache.get(doc);
+  if (cached !== undefined) return cached;
+  const tokens = tokenize(doc.norm);
+  tokenCache.set(doc, tokens);
+  return tokens;
+}
+
 /** Backstop for quotes brief validation already caps at the same bounds. */
 function isOverlong(rawQuote: string, normalizedQuote: string): boolean {
   if (rawQuote.length > QUOTE_MAX_CHARS) return true;
@@ -173,7 +192,7 @@ function fuzzyMatch(
   pageHint: number | undefined,
   minSimilarity: number,
 ): FuzzyCandidate | null {
-  const docTokens = tokenize(doc.norm);
+  const docTokens = tokensForDoc(doc);
   if (docTokens.length === 0) return null;
 
   const seeds = seedIndices(docTokens, quoteTokens);
