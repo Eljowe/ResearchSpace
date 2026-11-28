@@ -74,7 +74,7 @@ function buildExtraction(pageTexts: readonly string[]): ExtractionResult {
   });
 
   return extractionResultSchema.parse({
-    extractorVersion: 'pdfjs-dist@5.v1',
+    extractorVersion: 'pdfjs-dist@6.v1',
     docText,
     pages,
     layout: { pageCount: pageTexts.length, pages: layoutPages, items },
@@ -262,7 +262,7 @@ describe('extractWithOcr', () => {
     });
 
     expect(() => extractionResultSchema.parse(merged)).not.toThrow();
-    expect(merged.extractorVersion).toBe('pdfjs-dist@5.v1+ocr:tesseract/v1');
+    expect(merged.extractorVersion).toBe('pdfjs-dist@6.v1+ocr:tesseract/v1');
     expect(merged.pages.map((range) => range.origin)).toEqual(['text', 'ocr']);
     expect(merged.docText).toContain('recognised page 2');
     expect(merged.warnings).toEqual(['ocr: 1 page recognised']);

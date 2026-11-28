@@ -67,7 +67,7 @@ function buildExtraction(pageTexts: readonly string[]): ExtractionResult {
   });
 
   return extractionResultSchema.parse({
-    extractorVersion: 'pdfjs-dist@5.v1',
+    extractorVersion: 'pdfjs-dist@6.v1',
     docText,
     pages,
     layout: { pageCount: pageTexts.length, pages: layoutPages, items },
@@ -88,24 +88,24 @@ const OCR_TEXT = 'recognised page two\nits second line';
 function mergedFixture(): { base: ExtractionResult; merged: ReturnType<typeof mergeOcrPages> } {
   const base = buildExtraction(BASE_TEXT);
   const merged = mergeOcrPages(base, [recognisedPage(2, OCR_TEXT)], {
-    extractorVersion: 'pdfjs-dist@5.v1+ocr:tesseract/v1',
+    extractorVersion: 'pdfjs-dist@6.v1+ocr:tesseract/v1',
   });
   return { base, merged };
 }
 
 describe('ocrExtractorVersion', () => {
   it('composes base, engine and pipeline version', () => {
-    expect(ocrExtractorVersion('pdfjs-dist@5.v1')).toBe(
-      `pdfjs-dist@5.v1+ocr:${OCR_ENGINE_ID}/${OCR_PIPELINE_VERSION}`,
+    expect(ocrExtractorVersion('pdfjs-dist@6.v1')).toBe(
+      `pdfjs-dist@6.v1+ocr:${OCR_ENGINE_ID}/${OCR_PIPELINE_VERSION}`,
     );
-    expect(ocrExtractorVersion('pdfjs-dist@5.v1', 'tesseract')).toBe(
-      'pdfjs-dist@5.v1+ocr:tesseract/v1',
+    expect(ocrExtractorVersion('pdfjs-dist@6.v1', 'tesseract')).toBe(
+      'pdfjs-dist@6.v1+ocr:tesseract/v1',
     );
   });
 
   it('rejects an empty base or engine id', () => {
     expect(() => ocrExtractorVersion('')).toThrow(RangeError);
-    expect(() => ocrExtractorVersion('pdfjs-dist@5.v1', '')).toThrow(RangeError);
+    expect(() => ocrExtractorVersion('pdfjs-dist@6.v1', '')).toThrow(RangeError);
   });
 });
 
@@ -178,7 +178,7 @@ describe('mergeOcrPages', () => {
       warnings: ['page 2: dropped 1 text item(s)'],
     });
     const merged = mergeOcrPages(base, [recognisedPage(2, OCR_TEXT)], {
-      extractorVersion: 'pdfjs-dist@5.v1+ocr:tesseract/v1',
+      extractorVersion: 'pdfjs-dist@6.v1+ocr:tesseract/v1',
     });
     expect(merged.warnings).toEqual(['page 2: dropped 1 text item(s)', 'ocr: 1 page recognised']);
   });
@@ -187,7 +187,7 @@ describe('mergeOcrPages', () => {
     const base = buildExtraction(['Introduction\nSome text.', 'x']);
     const quoteText = 'The quick brown fox jumps over the lazy dog.';
     const merged = mergeOcrPages(base, [recognisedPage(2, quoteText)], {
-      extractorVersion: 'pdfjs-dist@5.v1+ocr:tesseract/v1',
+      extractorVersion: 'pdfjs-dist@6.v1+ocr:tesseract/v1',
     });
     const index = buildDocIndex({ docText: merged.docText, layout: merged.layout });
 
@@ -204,7 +204,7 @@ describe('mergeOcrPages', () => {
   it('still resolves a normalised quote from OCR text', () => {
     const base = buildExtraction(['Intro', 'x']);
     const merged = mergeOcrPages(base, [recognisedPage(2, 'It\u2019s a well\u2011known fact.')], {
-      extractorVersion: 'pdfjs-dist@5.v1+ocr:tesseract/v1',
+      extractorVersion: 'pdfjs-dist@6.v1+ocr:tesseract/v1',
     });
     const index = buildDocIndex({ docText: merged.docText, layout: merged.layout });
 

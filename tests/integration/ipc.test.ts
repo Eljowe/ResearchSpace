@@ -91,9 +91,9 @@ describe('typed IPC', () => {
 });
 
 describe('the browser extraction cache fixture (M8-02)', () => {
-  const args = { sourceId: 'src-cache', extractorVersion: 'pdfjs-dist@5.v1' };
+  const args = { sourceId: 'src-cache', extractorVersion: 'pdfjs-dist@6.v1' };
   const text = {
-    extractorVersion: 'pdfjs-dist@5.v1',
+    extractorVersion: 'pdfjs-dist@6.v1',
     docText: 'hello',
     pages: [{ page: 1, charStart: 0, charEnd: 5 }],
     warnings: [],

@@ -27,7 +27,7 @@ import {
 import { resetCommandRegistry } from '../../../../src/services/ipcRegistry';
 
 const HASH = 'a'.repeat(64);
-const EXTRACTOR_VERSION = 'pdfjs-dist@5.v1';
+const EXTRACTOR_VERSION = 'pdfjs-dist@6.v1';
 
 const extraction: ExtractionResult = {
   extractorVersion: EXTRACTOR_VERSION,

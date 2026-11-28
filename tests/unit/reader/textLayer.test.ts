@@ -68,7 +68,7 @@ function buildExtraction(specs: readonly PageSpec[]): ExtractionResult {
   });
 
   return extractionResultSchema.parse({
-    extractorVersion: 'pdfjs-dist@5.v1+ocr:tesseract/v1',
+    extractorVersion: 'pdfjs-dist@6.v1+ocr:tesseract/v1',
     docText,
     pages,
     layout: { pageCount: specs.length, pages: layoutPages, items },

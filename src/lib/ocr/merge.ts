@@ -74,7 +74,7 @@ export const OCR_ENGINE_ID = 'tesseract';
 /**
  * Compose the extractor version stored with an OCR'd extraction:
  * `<base>+ocr:<engine>/<pipeline-version>`, for example
- * `pdfjs-dist@5.v1+ocr:tesseract/v1`.
+ * `pdfjs-dist@6.v1+ocr:tesseract/v1`.
  */
 export function ocrExtractorVersion(baseVersion: string, engineId = OCR_ENGINE_ID): string {
   if (baseVersion.length === 0) {

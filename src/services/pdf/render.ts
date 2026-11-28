@@ -89,7 +89,7 @@ export async function loadPdfJsHandle(): Promise<PdfJsHandle> {
   return module;
 }
 
-/** Open a document for rendering. The caller owns `destroy()`. */
+/** Open a document for rendering. The caller owns destruction (`releasePdfDocument`). */
 export async function openDocument(bytes: Uint8Array): Promise<PdfDocument> {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) {
     throw new PdfRenderError('E_PDF_EMPTY', 'openDocument expects a non-empty Uint8Array');
@@ -180,7 +180,14 @@ export async function renderPageToCanvas(
     return { width: cssWidth, height: cssHeight, cancelled: true };
   }
 
-  const task = page.render({ canvas, viewport });
+  // pdf.js 6 defaults `canvas` to `canvasContext.canvas`, so a context is
+  // required even when the canvas itself is passed (5 accepted the pair).
+  const canvasContext = canvas.getContext('2d');
+  if (canvasContext === null) {
+    throw new PdfRenderError('E_PDF_RENDER', 'the page canvas has no 2D context');
+  }
+
+  const task = page.render({ canvas, canvasContext, viewport });
   const onAbort = (): void => {
     task.cancel();
   };

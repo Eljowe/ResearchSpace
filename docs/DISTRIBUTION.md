@@ -7,7 +7,7 @@ Tauri builds the desktop app against the OS webview and linker, so each platform
 | Platform | Runner | Bundles | Files |
 |---|---|---|---|
 | Windows 10/11 x64 | `windows-latest` | `nsis,msi` | NSIS `*-setup.exe`, WiX `.msi` |
-| macOS 11+ (arm64 + x86_64) | `macos-latest` | `app,dmg` | Universal `.app` inside a `.dmg` |
+| macOS 13+ (arm64 + x86_64) | `macos-latest` | `app,dmg` | Universal `.app` inside a `.dmg` |
 | Linux x86_64 | `ubuntu-22.04` | `deb,appimage` | Debian package, AppImage |
 
 Artifact names follow `productName` and the version from `src-tauri/tauri.conf.json` (`0.1.0` today); the workflow uploads whatever the Tauri CLI names. Bundle directories are:
@@ -20,7 +20,7 @@ Artifact names follow `productName` and the version from `src-tauri/tauri.conf.j
 
 The macOS path includes the target triple because the workflow passes `--target universal-apple-darwin`. A native single-architecture macOS build without `--target` lands under `src-tauri/target/release/bundle/macos/` instead. `npm run installer:macos` builds the host architecture; the universal bundle is the workflow's explicit command (section 3).
 
-The macOS bundle declares a minimum of macOS 11.0 and enables the hardened runtime, which is the prerequisite for signing and notarization later. Neither setting changes an unsigned build.
+The macOS bundle declares a minimum of macOS 13.0 and enables the hardened runtime, which is the prerequisite for signing and notarization later. Neither setting changes an unsigned build. macOS 13 is the floor because pdf.js 6's legacy build supports Safari 18+ (Ventura ships it), and the PDF renderer/extractor is not optional in the reader. On Windows the PDF stack similarly needs Chromium 125+; evergreen WebView2 on Windows 10/11 is past that. Linux bundles use WebKitGTK 4.1, which is untested against the pdf.js 6 legacy build (section 4); treat PDF support there as unverified until exercised.
 
 ## 2. Why installers are built on their own OS
 

@@ -4,7 +4,7 @@ Conventions for humans and AI agents working in this repository. Read this file,
 
 ## 1. Stack and versions
 
-Windows 10/11 x64 is the primary target; WebView2 is assumed present. macOS 11+ (universal) and Linux (WebKitGTK 4.1) bundles build from the same configuration, unsigned, through `.github/workflows/release.yml`; `docs/DISTRIBUTION.md` is the reference. macOS/Linux are untested in v1.
+Windows 10/11 x64 is the primary target; WebView2 is assumed present, and the PDF stack needs its Chromium 125+ engine (evergreen WebView2 is well past it). macOS 13+ (universal, Safari 18 WebKit) and Linux (WebKitGTK 4.1) bundles build from the same configuration, unsigned, through `.github/workflows/release.yml`; `docs/DISTRIBUTION.md` is the reference. macOS/Linux are untested in v1.
 
 | Layer | Choice |
 |---|---|
@@ -14,7 +14,7 @@ Windows 10/11 x64 is the primary target; WebView2 is assumed present. macOS 11+ 
 | Styling | Plain CSS with design tokens in `src/styles/tokens.css`; no CSS-in-JS |
 | State | React state in the shell and features; services own I/O behind zod; no server-state library, no Redux |
 | Validation | zod 4.x at every boundary |
-| PDF | pdfjs-dist 5.x (renderer and extraction) |
+| PDF | pdfjs-dist 6.x (renderer and extraction; its legacy build needs Chromium 125+ / Safari 18, hence macOS 13+ and WebKitGTK 4.1 compatibility unverified) |
 | SQLite | rusqlite (bundled SQLite with FTS5), WAL mode |
 | Jobs | Planned: SQLite `jobs` table with Rust and renderer consumers; no runner or writer yet |
 | LLM | Pluggable `LlmProvider`; Anthropic, OpenAI, Google first; mock always available |

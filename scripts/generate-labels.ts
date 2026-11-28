@@ -759,7 +759,7 @@ async function loadExtractor(): Promise<void> {
   }
   // schema.json names the extractor `<name>@<numeric version>`; the installed
   // pdfjs-dist version is what actually produced the text. The app's own
-  // contract string (EXTRACTOR_VERSION, `pdfjs-dist@5.v1`) is not semver, so the
+  // contract string (EXTRACTOR_VERSION, `pdfjs-dist@6.v1`) is not semver, so the
   // two are compared by pdf.js generation.
   EXTRACTED_BY = `pdfjs@${version}`;
   CONTRACT_MAJOR = version.split('.')[0] ?? '';

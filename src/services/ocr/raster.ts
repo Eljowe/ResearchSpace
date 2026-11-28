@@ -20,6 +20,7 @@ import { scaleForDpi } from '../../lib/ocr/coords';
 import type { OcrBitmap } from '../../lib/ocr/types';
 import { pdfDocumentOptions } from '../pdf/documentOptions';
 import type { PdfJsHandle } from '../pdf/extract';
+import { releasePdfDocument } from '../pdf/lifecycle';
 import { OcrError } from './errors';
 
 /** 300 DPI is tesseract's comfort zone for body text and keeps A4 near 8.7 Mpx. */
@@ -114,7 +115,7 @@ function createSurface(pageNumber: number, width: number, height: number): Surfa
   if (context === null) {
     throw new OcrRasterError(pageNumber, 'could not obtain a 2D canvas context');
   }
-  return { context, params: (viewport) => ({ canvas, viewport }) };
+  return { context, params: (viewport) => ({ canvas, canvasContext: context, viewport }) };
 }
 
 async function renderPage(
@@ -210,7 +211,7 @@ export async function createPdfRasteriser(source: RasterSource): Promise<PageRas
     async dispose() {
       if (disposed) return;
       disposed = true;
-      await quietly(documentProxy.destroy());
+      await releasePdfDocument(documentProxy);
     },
   };
 }

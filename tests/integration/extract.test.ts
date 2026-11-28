@@ -44,7 +44,7 @@ const TIMEOUT_MS = 60_000;
 interface CorpusPaper {
   readonly id: string;
   readonly producer: string;
-  /** Measured with pdfjs-dist 5.7.284 and this extractor. */
+  /** Measured with pdfjs-dist 6.5.438 and this extractor; 5.7.284 produced the same text. */
   readonly pages: number;
   /**
    * Pages measured under `MIN_PAGE_CHARS`, each checked by hand to be real:

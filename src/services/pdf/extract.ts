@@ -20,6 +20,7 @@
 import type { LayoutItem, PageLayout, PaperLayout } from '../../lib/anchor/types';
 import { pdfPageCountVerdict } from '../../lib/pdf/limits';
 import { pdfDocumentOptions, type PdfDocumentOptions } from './documentOptions';
+import { releasePdfDocument } from './lifecycle';
 import {
   EXTRACTOR_VERSION,
   extractionResultSchema,
@@ -51,7 +52,12 @@ export interface PdfLoadingTask {
 export interface PdfTextDocument {
   readonly numPages: number;
   getPage(pageNumber: number): Promise<PdfTextPage>;
-  destroy(): Promise<void>;
+  /**
+   * pdf.js 6 moved teardown here (`PDFDocumentProxy.loadingTask`); 5 exposed it
+   * on the document. `releasePdfDocument` accepts either shape.
+   */
+  readonly loadingTask?: { destroy?(): Promise<void> };
+  destroy?(): Promise<void>;
 }
 
 export interface PdfTextPage {
@@ -375,7 +381,7 @@ export async function countPdfPages(bytes: Uint8Array, opts: ExtractOptions = {}
   try {
     return document.numPages;
   } finally {
-    await quietly(document.destroy());
+    await releasePdfDocument(document);
   }
 }
 
@@ -398,7 +404,7 @@ export async function extractPaper(
   try {
     return await readDocument(document, tolerance);
   } finally {
-    await quietly(document.destroy());
+    await releasePdfDocument(document);
   }
 }
 

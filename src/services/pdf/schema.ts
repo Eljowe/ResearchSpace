@@ -10,11 +10,19 @@
  * re-resolved when it changes. Bump the part after `@` on any change to item
  * geometry, text assembly or ordering; bump the dependency major when pdf.js
  * changes how it reports text.
+ *
+ * SEC-01 moved the dependency from 5.7.284 to 6.5.438 and the major moved with
+ * it, for provenance: the contract string names the parser generation, not just
+ * the shape, and `scripts/generate-labels.ts` compares it with the installed
+ * major. The text did not change — docText and layout hashes are byte-identical
+ * on all 14 eval fixtures (see the SEC-01 commit) — so the bump costs one
+ * re-extraction per paper and leaves anchor geometry, stored anchors and brief
+ * cache keys (contentHash, promptVersion, model) untouched.
  */
 
 import { z } from 'zod';
 
-export const EXTRACTOR_VERSION = 'pdfjs-dist@5.v1';
+export const EXTRACTOR_VERSION = 'pdfjs-dist@6.v1';
 
 export const extractedItemSchema = z.object({
   page: z.number().int().positive(),

@@ -92,6 +92,7 @@ import {
   PdfRenderError,
   type PdfDocument,
 } from '../../services/pdf/render';
+import { releasePdfDocument } from '../../services/pdf/lifecycle';
 import type { ExtractionResult } from '../../services/pdf/schema';
 import { PdfOpenFileButton, PdfToolbar, type PdfFindBarProps } from './PdfToolbar';
 import { PdfViewer, type FindHighlight, type PdfViewerHandle } from './PdfViewer';
@@ -1742,7 +1743,7 @@ function ReaderArticle() {
         const extractionBytes = bytesForOcr.slice();
         const doc = await openDocument(bytes);
         if (loadRun !== pdfLoadRunRef.current) {
-          void doc.destroy();
+          void releasePdfDocument(doc);
           return;
         }
         pdfBytesRef.current = bytesForOcr;
@@ -1793,7 +1794,7 @@ function ReaderArticle() {
         }
 
         if (loadRun !== pdfLoadRunRef.current) {
-          void doc.destroy();
+          void releasePdfDocument(doc);
           return;
         }
 
@@ -1955,7 +1956,7 @@ function ReaderArticle() {
   useEffect(() => {
     if (activeDoc === null) return undefined;
     return () => {
-      void activeDoc.destroy();
+      void releasePdfDocument(activeDoc);
     };
   }, [activeDoc]);
 
