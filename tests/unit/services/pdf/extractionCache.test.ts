@@ -25,6 +25,7 @@ import {
   type ExtractionCacheIpc,
 } from '../../../../src/services/pdf/extractionCache';
 import { resetCommandRegistry } from '../../../../src/services/ipcRegistry';
+import { ocrExtractorVersion } from '../../../../src/lib/ocr/merge';
 
 const HASH = 'a'.repeat(64);
 const EXTRACTOR_VERSION = 'pdfjs-dist@6.v1';
@@ -223,6 +224,82 @@ describe('loadExtraction', () => {
     expect(loaded.fromCache).toBe(false);
     expect(loaded.warning).toBeUndefined();
     expect(calls.calls).toBe(1);
+  });
+});
+
+/** A hit payload for any extraction, not just the fixture one. */
+function hitFor(extracted: ExtractionResult): Record<string, unknown> {
+  const payload = cachePayloadOf(extracted);
+  return JSON.parse(
+    JSON.stringify({
+      state: 'hit',
+      extractHash: HASH,
+      text: payload.text,
+      layout: payload.layout,
+    }),
+  ) as Record<string, unknown>;
+}
+
+/** An IPC keyed by the exact version string, recording the versions asked for. */
+function versionedIpc(hits: ReadonlyMap<string, unknown>): {
+  ipc: ExtractionCacheIpc;
+  reads: string[];
+} {
+  const reads: string[] = [];
+  return {
+    reads,
+    ipc: {
+      read: (_sourceId, extractorVersion) => {
+        reads.push(extractorVersion);
+        return Promise.resolve(hits.get(extractorVersion) ?? { state: 'miss', reason: 'version' });
+      },
+      write: () => Promise.resolve({ extractHash: HASH }),
+    },
+  };
+}
+
+describe('loadExtraction after OCR', () => {
+  it('reopens the OCR-merged entry instead of the digital one', async () => {
+    const calls = { calls: 0 };
+    const merged: ExtractionResult = {
+      ...extraction,
+      extractorVersion: ocrExtractorVersion(EXTRACTOR_VERSION),
+      warnings: ['ocr: 1 page recognised'],
+    };
+    const { ipc, reads } = versionedIpc(new Map([[merged.extractorVersion, hitFor(merged)]]));
+
+    const loaded = await loadExtraction({
+      sourceId: 'src-1',
+      bytes: Uint8Array.from([1, 2, 3]),
+      extractor: fakeExtractor(calls),
+      ipc,
+    });
+
+    expect(loaded.fromCache).toBe(true);
+    expect(loaded.extraction).toEqual(merged);
+    expect(calls.calls).toBe(0);
+    expect(reads).toEqual([ocrExtractorVersion(EXTRACTOR_VERSION)]);
+  });
+
+  it('ignores an OCR entry filed under a different base version', async () => {
+    const calls = { calls: 0 };
+    const stale: ExtractionResult = {
+      ...extraction,
+      extractorVersion: ocrExtractorVersion('pdfjs-dist@5.v1'),
+    };
+    const { ipc, reads } = versionedIpc(new Map([[stale.extractorVersion, hitFor(stale)]]));
+
+    const loaded = await loadExtraction({
+      sourceId: 'src-1',
+      bytes: Uint8Array.from([1, 2, 3]),
+      extractor: fakeExtractor(calls),
+      ipc,
+    });
+
+    expect(loaded.fromCache).toBe(false);
+    expect(calls.calls).toBe(1);
+    // A base-version bump moves both candidate keys, so the old entry misses.
+    expect(reads).toEqual([ocrExtractorVersion(EXTRACTOR_VERSION), EXTRACTOR_VERSION]);
   });
 });
 

@@ -16,6 +16,7 @@
 
 import { z } from 'zod';
 
+import { ocrExtractorVersion } from '../../lib/ocr/merge';
 import type { ExtractOptions } from './extract';
 import type { PdfExtractor } from './extractor';
 import { extractionResultSchema, type ExtractionResult } from './schema';
@@ -174,6 +175,20 @@ export interface LoadedExtraction {
 }
 
 /**
+ * The keys a stored entry may be filed under, most complete first.
+ *
+ * OCR writes its merged extraction under `ocrExtractorVersion(base)`, while the
+ * extractor's own pass is filed under `base`. A reopened paper must look for the
+ * recognised entry first or the OCR text is never seen again. Both keys embed
+ * the base version and the cache key embeds the file hash, so bumping either
+ * still invalidates every candidate.
+ */
+function cacheVersions(version: string): string[] {
+  if (version.length === 0 || version.includes('+ocr:')) return [version];
+  return [ocrExtractorVersion(version), version];
+}
+
+/**
  * Loads one source's extraction: the cache when it is valid, otherwise the
  * extractor, whose result is then written back.
  *
@@ -185,19 +200,21 @@ export async function loadExtraction(input: LoadExtractionInput): Promise<Loaded
   let warning: string | undefined;
 
   if (ipc !== null) {
-    try {
-      const read = await readExtractionCache(input.sourceId, input.extractor.version, ipc);
-      if (read.state === 'hit') {
-        const extraction = extractionResultSchema.parse({
-          ...read.text,
-          layout: read.layout,
-        });
-        return { extraction, fromCache: true };
+    for (const version of cacheVersions(input.extractor.version)) {
+      try {
+        const read = await readExtractionCache(input.sourceId, version, ipc);
+        if (read.state === 'hit') {
+          const extraction = extractionResultSchema.parse({
+            ...read.text,
+            layout: read.layout,
+          });
+          return { extraction, fromCache: true };
+        }
+      } catch {
+        // A cache that cannot be read is a miss, not an error: the extraction is
+        // recomputed below and the entry is replaced.
+        warning = CACHE_READ_WARNING;
       }
-    } catch {
-      // A cache that cannot be read is a miss, not an error: the extraction is
-      // recomputed below and the entry is replaced.
-      warning = CACHE_READ_WARNING;
     }
   }
 
