@@ -56,6 +56,21 @@ export function checkedIdsInOrder(
 }
 
 /**
+ * The export dialog's selection scope: every checked row in list order, or the
+ * row being inspected when nothing is ticked. Checked rows win, so starting a
+ * tick never silently drops the earlier checked set.
+ */
+export function exportSelection(
+  checked: ReadonlySet<string>,
+  rows: readonly { id: string }[],
+  inspectedId: string | null,
+): string[] {
+  const ids = checkedIdsInOrder(checked, rows);
+  if (ids.length > 0) return ids;
+  return inspectedId !== null && rows.some((row) => row.id === inspectedId) ? [inspectedId] : [];
+}
+
+/**
  * The live progress line while a run is in flight. Counts only; a long run is
  * polled every few items rather than per paper.
  */

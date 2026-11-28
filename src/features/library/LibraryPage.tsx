@@ -73,6 +73,7 @@ import { readLibraryView, withLibraryView, type LibraryStatusFilter } from './li
 import {
   bulkSummaryText,
   checkedIdsInOrder,
+  exportSelection,
   setCheckedIds,
   toggleCheckedId,
   type BulkAction,
@@ -1606,7 +1607,8 @@ export default function Library() {
         <ExportDialog
           sources={exportSources}
           notes={notes}
-          selectedIds={selectedId === null ? [] : [selectedId]}
+          selectedIds={exportSelection(checked, displayRows, selectedId)}
+          projectId={activeProjectId ?? undefined}
           notesStatus={notesStatus}
           notesError={notesError}
           onClose={closeExport}

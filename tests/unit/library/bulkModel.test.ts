@@ -3,6 +3,7 @@ import {
   bulkProgressText,
   bulkSummaryText,
   checkedIdsInOrder,
+  exportSelection,
   paperCount,
   setCheckedIds,
   toggleCheckedId,
@@ -35,6 +36,23 @@ describe('checkedIdsInOrder', () => {
     const checked = new Set(['c', 'gone', 'b']);
 
     expect(checkedIdsInOrder(checked, [{ id: 'a' }, { id: 'b' }, { id: 'c' }])).toEqual(['b', 'c']);
+  });
+});
+
+describe('exportSelection', () => {
+  const rows = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+
+  it('exports every checked row in list order', () => {
+    expect(exportSelection(new Set(['c', 'a']), rows, 'b')).toEqual(['a', 'c']);
+  });
+
+  it('falls back to the inspected row when nothing is ticked', () => {
+    expect(exportSelection(new Set(), rows, 'b')).toEqual(['b']);
+  });
+
+  it('stays empty when neither a checked nor an inspected row is on screen', () => {
+    expect(exportSelection(new Set(), rows, 'gone')).toEqual([]);
+    expect(exportSelection(new Set(), rows, null)).toEqual([]);
   });
 });
 
