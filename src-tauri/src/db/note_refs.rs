@@ -93,6 +93,12 @@ pub struct ParsedMarker {
 const NOTE_REF_COLUMNS: &str =
     "id, note_id, source_id, cite_key, locator, quote, page, anchor_id, created_at";
 
+/// [`NOTE_REF_COLUMNS`] qualified for the list query's join; the anchor
+/// columns follow, so [`anchors::joined_row`] reads from offset 9.
+const NOTE_REF_JOINED_COLUMNS: &str = "note_refs.id, note_refs.note_id, note_refs.source_id, \
+     note_refs.cite_key, note_refs.locator, note_refs.quote, note_refs.page, \
+     note_refs.anchor_id, note_refs.created_at";
+
 fn row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRefRow> {
     Ok(NoteRefRow {
         id: row.get(0)?,
@@ -106,6 +112,13 @@ fn row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRefRow> {
         created_at: row.get(8)?,
         anchor: None,
     })
+}
+
+/// Reads a ref row followed by the anchor columns the list join appends.
+fn joined_ref_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteRefRow> {
+    let mut note_ref = row_from_row(row)?;
+    note_ref.anchor = anchors::joined_row(row, 9)?;
+    Ok(note_ref)
 }
 
 /// Loads the anchor a resolved ref points at; a pending ref keeps none.
@@ -252,17 +265,17 @@ fn fetch_note_ref(
 /// Every ref of one note, oldest first.
 pub fn list_note_refs(connection: &Connection, note_id: &str) -> Result<Vec<NoteRefRow>, DbError> {
     let mut statement = connection.prepare(&format!(
-        "SELECT {NOTE_REF_COLUMNS}
+        "SELECT {NOTE_REF_JOINED_COLUMNS}, {anchor_columns}
            FROM note_refs
-          WHERE note_id = :note_id
-          ORDER BY created_at, id"
+           LEFT JOIN anchors ON anchors.id = note_refs.anchor_id
+          WHERE note_refs.note_id = :note_id
+          ORDER BY note_refs.created_at, note_refs.id",
+        anchor_columns = anchors::columns_prefixed("anchors"),
     ))?;
     let refs = statement
-        .query_map(named_params! { ":note_id": note_id }, row_from_row)?
+        .query_map(named_params! { ":note_id": note_id }, joined_ref_from_row)?
         .collect::<Result<Vec<_>, _>>()?;
-    refs.into_iter()
-        .map(|row| attach_anchor(connection, row))
-        .collect()
+    Ok(refs)
 }
 
 /// One ref by id, or `None` when the row is gone.

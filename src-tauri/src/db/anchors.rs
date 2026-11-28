@@ -80,13 +80,30 @@ fn parse_rects(json: &str) -> Result<Vec<AnchorRect>, DbError> {
         .map_err(|error| DbError::Config(format!("an anchor has invalid rects_json: {error}")))
 }
 
-fn row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AnchorRow> {
-    let rects_json: String = row.get(8)?;
+/// The [`ANCHOR_COLUMNS`] list qualified for a query that joins `anchors` as
+/// `alias`, for [`joined_row`] to read.
+pub fn columns_prefixed(alias: &str) -> String {
+    ANCHOR_COLUMNS
+        .split(',')
+        .map(|column| format!("{alias}.{}", column.trim()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Reads one anchor from columns produced by [`columns_prefixed`], starting at
+/// `offset`. A `LEFT JOIN` that finds no anchor fills every column with NULL,
+/// which reads as `None` rather than an error.
+pub fn joined_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Option<AnchorRow>> {
+    let Some(id) = row.get::<_, Option<String>>(offset)? else {
+        return Ok(None);
+    };
+
+    let rects_json: String = row.get(offset + 8)?;
     // JSON parsing is validated by the DDL CHECK; a corrupt value is a database
     // bug, so surface it as a SQLite error the command maps to E_INTERNAL.
     let rects = parse_rects(&rects_json).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(
-            8,
+            offset + 8,
             rusqlite::types::Type::Text,
             Box::new(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -95,25 +112,31 @@ fn row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AnchorRow> {
         )
     })?;
 
-    Ok(AnchorRow {
-        id: row.get(0)?,
-        source_id: row.get(1)?,
-        section_id: row.get(2)?,
-        owner_kind: row.get(3)?,
-        owner_id: row.get(4)?,
-        quote_index: row.get(5)?,
-        quote: row.get(6)?,
-        page: row.get(7)?,
+    Ok(Some(AnchorRow {
+        id,
+        source_id: row.get(offset + 1)?,
+        section_id: row.get(offset + 2)?,
+        owner_kind: row.get(offset + 3)?,
+        owner_id: row.get(offset + 4)?,
+        quote_index: row.get(offset + 5)?,
+        quote: row.get(offset + 6)?,
+        page: row.get(offset + 7)?,
         rects,
-        prefix: row.get(9)?,
-        suffix: row.get(10)?,
-        char_start: row.get(11)?,
-        char_end: row.get(12)?,
-        method: row.get(13)?,
-        confidence: row.get(14)?,
-        created_at: row.get(15)?,
-        updated_at: row.get(16)?,
-        orphaned_at: row.get(17)?,
+        prefix: row.get(offset + 9)?,
+        suffix: row.get(offset + 10)?,
+        char_start: row.get(offset + 11)?,
+        char_end: row.get(offset + 12)?,
+        method: row.get(offset + 13)?,
+        confidence: row.get(offset + 14)?,
+        created_at: row.get(offset + 15)?,
+        updated_at: row.get(offset + 16)?,
+        orphaned_at: row.get(offset + 17)?,
+    }))
+}
+
+fn row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AnchorRow> {
+    joined_row(row, 0)?.ok_or_else(|| {
+        rusqlite::Error::InvalidColumnType(0, "anchors.id".to_string(), rusqlite::types::Type::Null)
     })
 }
 
@@ -308,6 +331,41 @@ mod tests {
             .expect("the anchor should be readable")
             .expect("the anchor should exist");
         assert_eq!(fetched, inserted);
+    }
+
+    #[test]
+    fn reads_an_anchor_through_a_joined_column_list() {
+        let (_temp, db) = open("anchors-joined");
+        insert_source(&db, "src-1");
+        let rects = rects();
+        let inserted = db
+            .with_connection(|connection| insert_anchor(connection, &anchor_for(Some(2), &rects)))
+            .expect("the anchor should insert");
+
+        let (found, absent) = db
+            .with_connection(|connection| {
+                let mut statement = connection.prepare(&format!(
+                    "SELECT sources.id, {}
+                       FROM sources
+                       LEFT JOIN anchors ON anchors.source_id = sources.id
+                        AND sources.id = :match_source",
+                    columns_prefixed("anchors"),
+                ))?;
+
+                let found = statement
+                    .query_row(named_params! { ":match_source": "src-1" }, |row| {
+                        joined_row(row, 1)
+                    })?;
+                let absent = statement
+                    .query_row(named_params! { ":match_source": "src-2" }, |row| {
+                        joined_row(row, 1)
+                    })?;
+                Ok((found, absent))
+            })
+            .expect("the join should be readable");
+
+        assert_eq!(found, Some(inserted));
+        assert_eq!(absent, None, "a left join without an anchor reads as none");
     }
 
     #[test]

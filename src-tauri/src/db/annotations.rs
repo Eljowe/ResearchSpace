@@ -88,6 +88,13 @@ impl From<rusqlite::Error> for AnnotationError {
 const ANNOTATION_COLUMNS: &str =
     "id, source_id, anchor_id, kind, color, page, rects_json, body_md, created_at, updated_at";
 
+/// [`ANNOTATION_COLUMNS`] qualified for the list query's join; the anchor
+/// columns follow, so [`anchors::joined_row`] reads from offset 10.
+const ANNOTATION_JOINED_COLUMNS: &str = "annotations.id, annotations.source_id, \
+     annotations.anchor_id, annotations.kind, annotations.color, annotations.page, \
+     annotations.rects_json, annotations.body_md, annotations.created_at, \
+     annotations.updated_at";
+
 fn parse_rects(json: &str) -> Result<Vec<AnchorRect>, DbError> {
     serde_json::from_str(json)
         .map_err(|error| DbError::Config(format!("an annotation has invalid rects_json: {error}")))
@@ -121,6 +128,12 @@ fn annotation_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AnnotationRo
     })
 }
 
+fn joined_annotation_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AnnotationRow> {
+    let mut annotation = annotation_from_row(row)?;
+    annotation.anchor = anchors::joined_row(row, 10)?;
+    Ok(annotation)
+}
+
 fn attach_anchor(
     connection: &Connection,
     mut annotation: AnnotationRow,
@@ -149,22 +162,22 @@ pub fn list_annotations(
     source_id: &str,
 ) -> Result<Vec<AnnotationRow>, DbError> {
     let mut statement = connection.prepare(&format!(
-        "SELECT {ANNOTATION_COLUMNS}
+        "SELECT {ANNOTATION_JOINED_COLUMNS}, {anchor_columns}
            FROM annotations
-          WHERE source_id = :source_id
-            AND deleted_at IS NULL
-          ORDER BY page, created_at, id"
+           LEFT JOIN anchors ON anchors.id = annotations.anchor_id
+          WHERE annotations.source_id = :source_id
+            AND annotations.deleted_at IS NULL
+          ORDER BY annotations.page, annotations.created_at, annotations.id",
+        anchor_columns = anchors::columns_prefixed("anchors"),
     ))?;
     let rows = statement
         .query_map(
             named_params! { ":source_id": source_id },
-            annotation_from_row,
+            joined_annotation_from_row,
         )?
         .collect::<Result<Vec<_>, _>>()?;
 
-    rows.into_iter()
-        .map(|row| attach_anchor(connection, row))
-        .collect()
+    Ok(rows)
 }
 
 /// One live annotation by id.
