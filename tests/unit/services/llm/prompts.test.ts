@@ -44,6 +44,21 @@ describe('buildBriefPrompt', () => {
     expect(prompt).toContain('Year: 2024');
   });
 
+  it('inserts dollar replacement patterns and placeholders in paper text literally', () => {
+    // LLM-01: String.replace treats `$&`, `$$`, `$'` and `$` as replacement
+    // syntax, and a second pass re-expands a value that contains a placeholder.
+    const text = "Costs $5 and $$6; keep $&, $` and $' as text, plus {{SECTIONS}}.";
+    const { prompt } = buildBriefPrompt({
+      source: { ...source, title: "Cost $' analysis" },
+      sections: [{ id: 's1', charStart: 0, charEnd: text.length, text }],
+    });
+
+    expect(prompt).toContain("Title: Cost $' analysis");
+    expect(prompt).toContain(text);
+    expect(prompt.split(text)).toHaveLength(2);
+    expect(prompt).toContain('Abstract: Unknown');
+  });
+
   it('falls back to Unknown for missing metadata', () => {
     const { prompt } = buildBriefPrompt({ source: { title: '  ' }, sections });
 

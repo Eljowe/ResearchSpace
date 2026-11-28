@@ -235,13 +235,18 @@ function formatAbstract(abstract: string | null | undefined): string {
   return `${collapsed.slice(0, ABSTRACT_MAX_CHARS).trimEnd()}${ABSTRACT_TRUNCATION_MARKER}`;
 }
 
-/** Literal replacement only: placeholder values are never re-interpreted. */
+const PLACEHOLDER_PATTERN = /\{\{([A-Z0-9_]+)\}\}/g;
+
+/**
+ * One-pass literal substitution. A value is inserted as-is, so `$&`, `$$`,
+ * `$'` and `` $` `` in paper text are data rather than String.replace
+ * patterns, and a value that itself contains a placeholder is never expanded
+ * again. Unknown placeholders are left untouched for the caller to see.
+ */
 function fillTemplate(template: string, values: ReadonlyMap<string, string>): string {
-  let output = template;
-  for (const [key, value] of values) {
-    output = output.replaceAll(`{{${key}}}`, value);
-  }
-  return output;
+  return template.replace(PLACEHOLDER_PATTERN, (match: string, key: string) => {
+    return values.get(key) ?? match;
+  });
 }
 
 function budgetNote(charBudget: number): string {
