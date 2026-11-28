@@ -1736,14 +1736,20 @@ function ReaderArticle() {
       setAnnouncement('');
       pdfBytesRef.current = null;
 
+      // Owns the document between opening it and handing it to ready state;
+      // anything that throws in between must release it.
+      let openedDoc: PdfDocument | null = null;
+
       try {
         // pdf.js may transfer the buffer to its worker while opening; keep one
         // copy for extraction and another for the OCR action that may follow.
         const bytesForOcr = bytes.slice();
         const extractionBytes = bytesForOcr.slice();
         const doc = await openDocument(bytes);
+        openedDoc = doc;
         if (loadRun !== pdfLoadRunRef.current) {
           void releasePdfDocument(doc);
+          openedDoc = null;
           return;
         }
         pdfBytesRef.current = bytesForOcr;
@@ -1795,6 +1801,7 @@ function ReaderArticle() {
 
         if (loadRun !== pdfLoadRunRef.current) {
           void releasePdfDocument(doc);
+          openedDoc = null;
           return;
         }
 
@@ -1877,7 +1884,14 @@ function ReaderArticle() {
             // A store failure leaves the empty pane; generation still works.
           }
         }
+
+        // Ready state keeps the document; the release effect owns it from here.
+        openedDoc = null;
       } catch (error) {
+        if (openedDoc !== null) {
+          void releasePdfDocument(openedDoc);
+          openedDoc = null;
+        }
         if (loadRun !== pdfLoadRunRef.current) return;
         setPdfState({
           status: 'error',
