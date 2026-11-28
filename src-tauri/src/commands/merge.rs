@@ -199,7 +199,17 @@ pub(crate) fn link_source_file_into(
 
     let short_hash: String = file_hash.sha256.chars().take(16).collect();
     let relative = format!("linked-{short_hash}.pdf");
-    let rel_path = store.copy_from(source_id, &relative, path)?;
+    let (rel_path, stored) = store.copy_from_hashed(source_id, &relative, path)?;
+    if stored.sha256 != file_hash.sha256 {
+        // The file changed between the hash and the copy. The name embeds the
+        // pre-hash and the row records the digest of the bytes written, so a
+        // mismatch means neither describes the stored file: drop it and retry.
+        let copied = paths::source_file(store.root(), source_id, &relative)?;
+        let _ = std::fs::remove_file(copied);
+        return Err(CommandError::io(
+            "The PDF changed while it was being linked. Try again.",
+        ));
+    }
 
     let outcome = db
         .with_connection(|connection| {
@@ -207,8 +217,8 @@ pub(crate) fn link_source_file_into(
                 connection,
                 source_id,
                 &rel_path,
-                &file_hash.sha256,
-                i64::try_from(file_hash.bytes).unwrap_or(i64::MAX),
+                &stored.sha256,
+                i64::try_from(stored.bytes).unwrap_or(i64::MAX),
             ))
         })
         .map_err(database_error)?;

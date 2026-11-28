@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use crate::ingest::hash::{self, FileHash};
+
 /// Canonical name of a source's original PDF under `sources/<id>/`.
 pub const ORIGINAL_FILE: &str = "original.pdf";
 
@@ -72,6 +74,37 @@ impl Store {
         }
         atomic::copy_from(source, &target)?;
         Ok(format!("{}/{}/{}", paths::SOURCES_DIR, id, relative))
+    }
+
+    /// Copies `source` to `sources/<id>/<relative>` atomically, hashing the
+    /// bytes as they are written.
+    ///
+    /// Returns the stored path and the digest of exactly the bytes written, so
+    /// the recorded hash and size can never describe a different version of the
+    /// file than the one the store holds.
+    pub fn copy_from_hashed(
+        &self,
+        id: &str,
+        relative: &str,
+        source: &Path,
+    ) -> Result<(String, FileHash), StoreError> {
+        let target = paths::source_file(&self.root, id, relative)?;
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let mut digest = None;
+        atomic::write_with(&target, |temp| {
+            digest = Some(hash::copy_and_hash(source, temp)?);
+            Ok(())
+        })?;
+
+        let digest = digest.ok_or_else(|| {
+            StoreError::Io(std::io::Error::other(
+                "the copy finished without producing a digest",
+            ))
+        })?;
+        Ok((format!("{}/{}/{}", paths::SOURCES_DIR, id, relative), digest))
     }
 
     /// Reads `sources/<id>/<relative>`.
@@ -206,6 +239,36 @@ mod tests {
             0,
             "a missing directory uses no bytes"
         );
+    }
+
+    #[test]
+    fn copies_from_hashed_and_reports_the_stored_digest() {
+        let (temp, store) = store("store-copy-hashed");
+        let id = "0192f3a1-7c4b-7d2e-9f00-1a2b3c4d5e6f";
+        let source = temp.join("picked.pdf");
+        let bytes = b"%PDF-1.7 copied bytes";
+        std::fs::write(&source, bytes).expect("the source should be writable");
+
+        let (rel_path, digest) = store
+            .copy_from_hashed(id, "original.pdf", &source)
+            .expect("the copy should succeed");
+
+        assert_eq!(rel_path, format!("sources/{id}/original.pdf"));
+        let stored = std::fs::read(temp.join(&rel_path)).expect("the copy should exist");
+        assert_eq!(
+            digest.sha256,
+            crate::ingest::hash::hash_bytes(&stored),
+            "the digest must describe the bytes the store holds"
+        );
+        assert_eq!(digest.bytes, stored.len() as u64);
+
+        // The atomic write leaves no temp file next to the target.
+        let leftovers: Vec<_> = std::fs::read_dir(temp.join("sources").join(id))
+            .expect("the source directory should be readable")
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "the temp file should be removed");
     }
 
     #[test]

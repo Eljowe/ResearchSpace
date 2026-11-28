@@ -88,6 +88,8 @@ pub(crate) fn import_pdf_into(
         Err(_) => None,
     };
 
+    // The pre-copy hash only gates the duplicate lookup, so a duplicate costs
+    // no copy. The digest that gets recorded is the one the copy returns.
     let file_hash = hash::hash_file(path).map_err(|error| hash_error(path, error))?;
     if file_hash.bytes != declared_bytes {
         return Err(CommandError::io(
@@ -115,7 +117,16 @@ pub(crate) fn import_pdf_into(
     .to_string();
     let cite_key = default_cite_key(&source_id);
 
-    let rel_path = store.copy_from(&source_id, ORIGINAL_FILE, path)?;
+    let (rel_path, stored) = store.copy_from_hashed(&source_id, ORIGINAL_FILE, path)?;
+    if stored.sha256 != file_hash.sha256 {
+        // The source changed between the duplicate check and the copy. Neither
+        // digest describes both bytes, so drop the copy and ask for a retry;
+        // the next attempt re-runs the duplicate check against the new bytes.
+        let _ = store.delete_source(&source_id);
+        return Err(CommandError::io(
+            "The PDF changed while it was being imported. Try again.",
+        ));
+    }
 
     let record = ImportedSource {
         id: &source_id,
@@ -123,9 +134,9 @@ pub(crate) fn import_pdf_into(
         title: &title,
         csl_json: &csl_json,
         cite_key: &cite_key,
-        content_hash: &file_hash.sha256,
+        content_hash: &stored.sha256,
         rel_path: &rel_path,
-        bytes: i64::try_from(file_hash.bytes)
+        bytes: i64::try_from(stored.bytes)
             .map_err(|_| CommandError::validation("The PDF is too large to import."))?,
     };
 
@@ -374,6 +385,34 @@ trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n";
             fs::read(&stored).expect("the stored PDF should be readable"),
             source_bytes
         );
+    }
+
+    #[test]
+    fn records_the_digest_and_size_of_the_stored_copy() {
+        let env = Env::new("import-stored-hash");
+        let pdf = fixture_pdf(env.temp.path());
+        let source_id = imported_id(
+            import_pdf_into(&env.db, &env.store, &pdf).expect("the import should succeed"),
+        );
+
+        // The row must describe the bytes under `sources/<id>/`, which is what
+        // `copy_from_hashed` digests as it writes. A source edited between the
+        // duplicate-check hash and the copy must not be recorded under the
+        // stale digest.
+        let stored = fs::read(env.stored_path(&source_id)).expect("the copy should exist");
+        let (sha256, bytes) = env
+            .db
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT sha256, bytes FROM source_files WHERE source_id = ?1",
+                    [&source_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                )?)
+            })
+            .expect("the file row should be readable");
+
+        assert_eq!(sha256, hash_bytes(&stored));
+        assert_eq!(bytes, stored.len() as i64);
     }
 
     #[test]

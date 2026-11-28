@@ -5,7 +5,7 @@
 //! the 200 MB import limit never becomes a 200 MB allocation.
 
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -37,6 +37,38 @@ pub fn hash_file(path: &Path) -> io::Result<FileHash> {
         hasher.update(&buffer[..read]);
         bytes += read as u64;
     }
+
+    Ok(FileHash {
+        sha256: to_hex(&hasher.finalize()),
+        bytes,
+    })
+}
+
+/// Copies `source` to `target` while hashing the bytes as they are written.
+///
+/// Hashing and copying in one pass means the digest and byte count describe
+/// exactly the bytes that reached `target`; a file edited between a separate
+/// hash and copy could otherwise be recorded under the wrong hash.
+pub fn copy_and_hash(source: &Path, target: &Path) -> io::Result<FileHash> {
+    let mut input = File::open(source)?;
+    let mut output = File::create(target)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; CHUNK_BYTES];
+    let mut bytes = 0u64;
+
+    loop {
+        let read = input.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        let chunk = &buffer[..read];
+        output.write_all(chunk)?;
+        hasher.update(chunk);
+        bytes += read as u64;
+    }
+
+    output.flush()?;
+    output.sync_all()?;
 
     Ok(FileHash {
         sha256: to_hex(&hasher.finalize()),
@@ -77,6 +109,29 @@ mod tests {
         assert_eq!(
             hash_bytes(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+
+    #[test]
+    fn copies_and_hashes_the_written_bytes() {
+        let temp = TempDir::new("hash-copy");
+        let source = temp.join("source.bin");
+        let target = temp.join("target.bin");
+        let bytes: Vec<u8> = (0..(CHUNK_BYTES + 17)).map(|index| (index % 251) as u8).collect();
+        fs::write(&source, &bytes).expect("the source should be writable");
+
+        let hash = copy_and_hash(&source, &target).expect("the copy should hash");
+
+        assert_eq!(
+            fs::read(&target).expect("the copy should exist"),
+            bytes,
+            "the copy holds the source bytes"
+        );
+        assert_eq!(hash.bytes, bytes.len() as u64);
+        assert_eq!(
+            hash.sha256,
+            hash_bytes(&fs::read(&target).expect("the copy should be readable")),
+            "the digest describes the bytes on disk"
         );
     }
 
