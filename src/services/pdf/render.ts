@@ -150,13 +150,33 @@ function isAborted(signal: AbortSignal | undefined): boolean {
 }
 
 /**
+ * One render at a time per canvas.
+ *
+ * pdf.js refuses a second `render()` while the previous task on that canvas is
+ * still settling ("Cannot use the same canvas during multiple render()
+ * operations"), and a rapid zoom starts the next render before the cancelled
+ * one has finished tearing down. Calls queue in order; a rejected render must
+ * not poison the next one.
+ */
+const canvasQueues = new WeakMap<HTMLCanvasElement, Promise<unknown>>();
+
+function enqueueCanvasRender<T>(canvas: HTMLCanvasElement, work: () => Promise<T>): Promise<T> {
+  const previous = canvasQueues.get(canvas) ?? Promise.resolve();
+  const next = previous.then(work, work);
+  // Keep the stored chain settled so a failed render is neither an unhandled
+  // rejection nor a block for the next one.
+  canvasQueues.set(canvas, next.then(undefined, () => undefined));
+  return next;
+}
+
+/**
  * Render one page into a canvas.
  *
  * The canvas backing store is sized from `scale * pixelRatio`; CSS size is the
  * caller's responsibility (the page box is `widthPt * scale`). Resolves with the
  * page's CSS size, or `cancelled: true` when the signal aborted mid-render.
  */
-export async function renderPageToCanvas(
+export function renderPageToCanvas(
   doc: PdfDocument,
   pageNumber: number,
   canvas: HTMLCanvasElement,
@@ -164,21 +184,38 @@ export async function renderPageToCanvas(
   opts: RenderPageOptions = {},
 ): Promise<RenderPageResult> {
   if (!Number.isFinite(scale) || scale <= 0) {
-    throw new PdfRenderError('E_PDF_RENDER', `viewport scale ${scale} is not positive`);
+    return Promise.reject(
+      new PdfRenderError('E_PDF_RENDER', `viewport scale ${scale} is not positive`),
+    );
   }
 
+  return enqueueCanvasRender(canvas, () =>
+    renderPageOnCanvas(doc, pageNumber, canvas, scale, opts),
+  );
+}
+
+async function renderPageOnCanvas(
+  doc: PdfDocument,
+  pageNumber: number,
+  canvas: HTMLCanvasElement,
+  scale: number,
+  opts: RenderPageOptions,
+): Promise<RenderPageResult> {
   const page = await getPage(doc, pageNumber);
   const pixelRatio = clampPixelRatio(opts.pixelRatio ?? 1);
   const viewport = page.getViewport({ scale: scale * pixelRatio });
   const cssWidth = viewport.width / pixelRatio;
   const cssHeight = viewport.height / pixelRatio;
 
-  canvas.width = Math.max(1, Math.ceil(viewport.width));
-  canvas.height = Math.max(1, Math.ceil(viewport.height));
-
+  // Do not resize the canvas once this render is cancelled. Sizing the backing
+  // store clears it, and a cancelled render must leave the previous frame (or
+  // the next queued render) alone.
   if (isAborted(opts.signal)) {
     return { width: cssWidth, height: cssHeight, cancelled: true };
   }
+
+  canvas.width = Math.max(1, Math.ceil(viewport.width));
+  canvas.height = Math.max(1, Math.ceil(viewport.height));
 
   // pdf.js 6 defaults `canvas` to `canvasContext.canvas`, so a context is
   // required even when the canvas itself is passed (5 accepted the pair).

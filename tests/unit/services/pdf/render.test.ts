@@ -15,7 +15,12 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { PDFJS_WASM_URL } from '../../../../src/services/pdf/assets';
-import { isPdfJsHandle, openDocument } from '../../../../src/services/pdf/render';
+import {
+  isPdfJsHandle,
+  openDocument,
+  renderPageToCanvas,
+  type PdfDocument,
+} from '../../../../src/services/pdf/render';
 
 const pdfjsMock = vi.hoisted(() => ({
   getDocument: vi.fn(
@@ -82,6 +87,92 @@ describe('openDocument', () => {
     const params = firstDocumentParams();
     expect(params.enableScripting).toBe(false);
     expect(params.isEvalSupported).toBe(false);
+  });
+});
+
+describe('renderPageToCanvas', () => {
+  interface Deferred {
+    promise: Promise<void>;
+    resolve(): void;
+    reject(reason: unknown): void;
+  }
+
+  function deferred(): Deferred {
+    let resolve!: () => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  function flush(): Promise<void> {
+    return new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  }
+
+  function fakeCanvas(width = 3, height = 4): HTMLCanvasElement {
+    return {
+      width,
+      height,
+      getContext: () => ({}),
+    } as unknown as HTMLCanvasElement;
+  }
+
+  function fakeDocument(render: unknown): PdfDocument {
+    const page = { getViewport: () => ({ width: 100, height: 200 }), render };
+    // The render seam only touches getPage, getViewport and render.
+    return { numPages: 1, getPage: () => Promise.resolve(page) } as unknown as PdfDocument;
+  }
+
+  it('queues a render until the cancelled one on the same canvas settles', async () => {
+    const first = deferred();
+    const second = deferred();
+    const calls: number[] = [];
+    const render = (): unknown => {
+      calls.push(calls.length + 1);
+      const run = calls.length === 1 ? first : second;
+      return { promise: run.promise, cancel: () => undefined };
+    };
+    const canvas = fakeCanvas();
+    const doc = fakeDocument(render);
+
+    const controller = new AbortController();
+    const run1 = renderPageToCanvas(doc, 1, canvas, 1, { signal: controller.signal });
+    await flush();
+    expect(calls).toEqual([1]);
+
+    // A rapid zoom starts the next render before the first task settles.
+    const run2 = renderPageToCanvas(doc, 1, canvas, 2);
+    await flush();
+    expect(calls).toEqual([1]);
+
+    controller.abort();
+    first.reject(new Error('cancelled'));
+    await expect(run1).resolves.toEqual({ width: 100, height: 200, cancelled: true });
+
+    await flush();
+    expect(calls).toEqual([1, 2]);
+    second.resolve();
+    await expect(run2).resolves.toEqual({ width: 100, height: 200, cancelled: false });
+  });
+
+  it('does not resize the canvas when the signal is already aborted', async () => {
+    const render = vi.fn();
+    const canvas = fakeCanvas(7, 9);
+    const controller = new AbortController();
+    controller.abort();
+
+    const result = await renderPageToCanvas(fakeDocument(render), 1, canvas, 1, {
+      signal: controller.signal,
+    });
+
+    expect(result).toEqual({ width: 100, height: 200, cancelled: true });
+    expect(canvas.width).toBe(7);
+    expect(canvas.height).toBe(9);
+    expect(render).not.toHaveBeenCalled();
   });
 });
 
