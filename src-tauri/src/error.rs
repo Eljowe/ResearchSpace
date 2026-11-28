@@ -92,6 +92,12 @@ impl CommandError {
     }
 
     fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        // Internal and I/O failures are the ones a developer needs in the log;
+        // validation and not-found are ordinary user input, not diagnostics.
+        // The message may name a path or a file, so only the code is written.
+        if matches!(code, ErrorCode::Io | ErrorCode::Internal) {
+            crate::logging::error("command", code.as_str(), "command failed");
+        }
         Self {
             code,
             message: message.into(),

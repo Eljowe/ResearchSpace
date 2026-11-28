@@ -15,6 +15,7 @@ use tauri::Manager;
 use crate::backup::{self, BackupError, BackupInfo, RestoreResult};
 use crate::db::Db;
 use crate::error::CommandError;
+use crate::logging;
 
 /// Writes a backup folder into `destination` on this machine.
 #[tauri::command]
@@ -24,12 +25,29 @@ pub async fn backup_create(
 ) -> Result<BackupInfo, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let data_dir = data_dir(&app)?;
-        backup::create_backup(
+        match backup::create_backup(
             app.state::<Db>().inner(),
             &data_dir,
             std::path::Path::new(destination.trim()),
         )
         .map_err(CommandError::from)
+        {
+            Ok(info) => {
+                logging::info(
+                    "backup",
+                    &format!(
+                        "backup created: {} source(s), {} bytes",
+                        info.sources, info.bytes
+                    ),
+                );
+                Ok(info)
+            }
+            Err(error) => {
+                // The code only: the message may name the chosen folder.
+                logging::error("backup", error.code.as_str(), "backup create failed");
+                Err(error)
+            }
+        }
     })
     .await
     .map_err(|error| CommandError::internal(format!("The backup task failed: {error}")))?
@@ -46,12 +64,28 @@ pub async fn backup_restore(
 ) -> Result<RestoreResult, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let data_dir = data_dir(&app)?;
-        backup::restore_backup(
+        match backup::restore_backup(
             app.state::<Db>().inner(),
             &data_dir,
             std::path::Path::new(path.trim()),
         )
         .map_err(CommandError::from)
+        {
+            Ok(result) => {
+                logging::info(
+                    "backup",
+                    &format!(
+                        "restore completed: {} source(s), schema {}",
+                        result.sources, result.schema_version
+                    ),
+                );
+                Ok(result)
+            }
+            Err(error) => {
+                logging::error("backup", error.code.as_str(), "backup restore failed");
+                Err(error)
+            }
+        }
     })
     .await
     .map_err(|error| CommandError::internal(format!("The restore task failed: {error}")))?
@@ -97,13 +131,29 @@ pub async fn backup_restore_from(
 ) -> Result<RestoreResult, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         let data_dir = data_dir(&app)?;
-        backup::restore_backup_from(
+        match backup::restore_backup_from(
             app.state::<Db>().inner(),
             &data_dir,
             std::path::Path::new(folder.trim()),
             &name,
         )
         .map_err(CommandError::from)
+        {
+            Ok(result) => {
+                logging::info(
+                    "backup",
+                    &format!(
+                        "restore completed: {} source(s), schema {}",
+                        result.sources, result.schema_version
+                    ),
+                );
+                Ok(result)
+            }
+            Err(error) => {
+                logging::error("backup", error.code.as_str(), "backup restore failed");
+                Err(error)
+            }
+        }
     })
     .await
     .map_err(|error| CommandError::internal(format!("The restore task failed: {error}")))?

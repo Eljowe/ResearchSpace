@@ -6,12 +6,14 @@
 //! that validate input and map errors.
 
 pub mod backup;
+pub mod clock;
 pub mod commands;
 pub mod db;
 pub mod error;
 pub mod ingest;
 pub mod local_llm;
 pub mod local_runtime;
+pub mod logging;
 pub mod metadata;
 pub mod secrets;
 pub mod store;
@@ -41,7 +43,19 @@ pub fn run() {
         // The database is opened and migrated once, before any command can run.
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            let database = db::Db::open(data_dir.join(db::DB_FILE_NAME))?;
+            // The redacted local log is installed before anything can fail, so
+            // a startup or migration failure is recorded; a directory that
+            // cannot be written leaves every log call a no-op.
+            logging::init(data_dir.join(logging::LOG_DIR_NAME));
+            logging::install_panic_hook();
+
+            let database = match db::Db::open(data_dir.join(db::DB_FILE_NAME)) {
+                Ok(database) => database,
+                Err(error) => {
+                    logging::error("app", "E_DB", "the database could not be opened");
+                    return Err(error.into());
+                }
+            };
             let store = store::Store::open(&data_dir)?;
             // Downloads are staged under `<data_dir>/tmp`; a crash can leave one
             // behind. Clear old ones best effort: a file that cannot be removed
@@ -50,16 +64,28 @@ pub fn run() {
             // A merge used to leave the survivor's file under the absorbed
             // source; move those bytes back before anything can purge them.
             match commands::maintenance::repair_merged_file_paths(&database, &store) {
-                Ok(report) if report.repaired > 0 || report.missing > 0 => eprintln!(
-                    "startup: repaired {} stored file path(s), {} missing",
-                    report.repaired, report.missing
+                Ok(report) if report.repaired > 0 || report.missing > 0 => logging::info(
+                    "startup",
+                    &format!(
+                        "repaired {} stored file path(s), {} missing",
+                        report.repaired, report.missing
+                    ),
                 ),
                 Ok(_) => {}
-                Err(error) => eprintln!(
-                    "startup: stored file paths could not be repaired: {}",
-                    error.message
+                Err(_) => logging::error(
+                    "startup",
+                    "E_INTERNAL",
+                    "stored file paths could not be repaired",
                 ),
             }
+            let schema_version = database.schema_version().unwrap_or(-1);
+            logging::info(
+                "app",
+                &format!(
+                    "started version={} schema={schema_version}",
+                    env!("CARGO_PKG_VERSION")
+                ),
+            );
             app.manage(database);
 
             watch_startup(app.handle().clone());
@@ -159,6 +185,7 @@ pub fn run() {
     let app = match builder.build(tauri::generate_context!()) {
         Ok(app) => app,
         Err(error) => {
+            logging::error("app", "E_INTERNAL", "the app failed to start");
             eprintln!("researchSpace failed to start: {error}");
             std::process::exit(1);
         }

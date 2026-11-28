@@ -17,6 +17,9 @@
 //! it wrote so the user can move or copy it. It is unencrypted, like the data
 //! directory (`docs/ARCHITECTURE.md` section 12).
 //!
+//! `logs/` is deliberately not part of a backup: it holds only redacted
+//! developer events, and a restore must not resurrect a previous session's log.
+//!
 //! Backups written to a folder the user chose are outside the app data
 //! directory, so `list_backups_in` reads that folder and `restore_backup_from`
 //! restores one named entry from it through the same validated swap as
@@ -39,12 +42,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use thiserror::Error;
 
+use crate::clock::{iso_timestamp, now_seconds};
 use crate::db::{Db, DbError, DbRestore, DB_FILE_NAME, MIGRATIONS};
 
 /// Prefix of a backup folder, matching the Settings panel and this module.
@@ -658,26 +661,6 @@ fn unique_child(parent: &Path, base: &str) -> PathBuf {
     unreachable!("the suffix range is effectively unbounded")
 }
 
-fn now_seconds() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0)
-}
-
-/// `1970-01-01T00:00:00Z` style, from epoch seconds.
-fn iso_timestamp(seconds: u64) -> String {
-    let days = (seconds / 86_400) as i64;
-    let of_day = seconds % 86_400;
-    let (year, month, day) = civil_from_days(days);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        of_day / 3_600,
-        (of_day % 3_600) / 60,
-        of_day % 60
-    )
-}
-
 /// `YYYYMMDD-HHMMSS`, filesystem-safe and sortable.
 fn compact(seconds: u64) -> String {
     let iso = iso_timestamp(seconds);
@@ -710,21 +693,6 @@ fn folder_iso(folder_timestamp: &str) -> String {
         &digits[10..12],
         &digits[12..14]
     )
-}
-
-/// Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let year = if month <= 2 { year + 1 } else { year };
-    (year, month, day)
 }
 
 #[cfg(test)]
@@ -935,6 +903,12 @@ mod tests {
             .expect("tmp/ should exist");
         fs::write(&staged, b"%PDF-1.7 staged bytes").expect("the staged file should exist");
 
+        // The local log lives beside `sources/` and must not travel with a backup.
+        let log_dir = env.data.path().join(crate::logging::LOG_DIR_NAME);
+        fs::create_dir_all(&log_dir).expect("logs/ should exist");
+        fs::write(log_dir.join("app-2026-01-01.log"), b"INFO app started\n")
+            .expect("the log file should exist");
+
         let destination = TempDir::new("backup-ignores-tmp-destination");
         let info = create_backup(&env.db, env.data.path(), destination.path())
             .expect("the backup should be created");
@@ -944,6 +918,10 @@ mod tests {
         assert!(
             !archive.join(crate::store::TEMP_DIR).exists(),
             "staging files are not part of a backup"
+        );
+        assert!(
+            !archive.join(crate::logging::LOG_DIR_NAME).exists(),
+            "the local log is not part of a backup"
         );
         assert!(staged.is_file(), "the backup leaves the staging file alone");
     }

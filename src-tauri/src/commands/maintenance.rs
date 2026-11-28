@@ -23,6 +23,7 @@ use tauri::Manager;
 use crate::db::maintenance::{delete_source_row, list_deleted_source_ids, live_file_refs};
 use crate::db::{Db, DbError};
 use crate::error::CommandError;
+use crate::logging;
 use crate::store::{paths, Store, SOURCES_DIR};
 
 /// `maintenance_deleted_summary` result; mirrors
@@ -270,10 +271,13 @@ pub(crate) fn purge_into(db: &Db, store: &Store) -> Result<PurgeResult, CommandE
             .iter()
             .map(|failure| failure.source_id.as_str())
             .collect();
-        eprintln!(
-            "maintenance_purge: purged {purged} source(s), {bytes_freed} bytes freed, {} failed {:?}",
-            failed.len(),
-            failed_ids
+        logging::info(
+            "maintenance",
+            &format!(
+                "purge: {purged} purged, {bytes_freed} bytes freed, {} failed {:?}",
+                failed.len(),
+                failed_ids
+            ),
         );
     }
 

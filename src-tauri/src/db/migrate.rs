@@ -137,11 +137,23 @@ pub fn apply(
         .last()
         .map(|migration| migration.version)
         .unwrap_or(from_version);
-    Ok(MigrationReport {
+    let report = MigrationReport {
         from_version,
         to_version,
         applied: pending.iter().map(|migration| migration.version).collect(),
-    })
+    };
+    // Versions and counts only; migration names are static and could be added
+    // here if a future upgrade needs more context.
+    crate::logging::info(
+        "db",
+        &format!(
+            "applied {} migration(s), schema {} -> {}",
+            report.applied.len(),
+            report.from_version,
+            report.to_version
+        ),
+    );
+    Ok(report)
 }
 
 /// Applies one migration inside a single transaction and records it.
