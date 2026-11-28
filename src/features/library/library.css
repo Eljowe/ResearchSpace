@@ -257,6 +257,12 @@
   outline-offset: -2px;
 }
 
+/* The row itself is a tab stop (one row at a time), and `j`/`k` focus it. */
+.library-table tbody tr.library-row:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}
+
 /* The flexible column: takes the leftover width, truncates instead of pushing. */
 .library-table__col--title {
   width: auto;

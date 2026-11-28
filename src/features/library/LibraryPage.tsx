@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -177,6 +178,17 @@ function errorText(caught: unknown): string {
   return describeError(caught);
 }
 
+/**
+ * The mounted row element for one id. The virtual window can remount the rows
+ * around a selection, so the lookup goes through the DOM attribute rather than
+ * a captured element.
+ */
+function rowElement(container: HTMLElement | null, id: string): HTMLElement | null {
+  if (container === null) return null;
+  const rows = Array.from(container.querySelectorAll<HTMLElement>('tbody tr[data-row-id]'));
+  return rows.find((row) => row.dataset.rowId === id) ?? null;
+}
+
 /** Which inline state the Add-by-DOI form shows under the input. */
 type AddProblemKind = 'invalid' | 'not-found' | 'network' | 'desktop' | 'filing';
 
@@ -301,6 +313,10 @@ export default function Library() {
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(600);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // The row that `j`/`k` selected and still has to take focus. The destination
+  // row can be outside the mounted window until `revealRow`'s scroll settles,
+  // so the request survives until the row exists.
+  const pendingRowFocus = useRef<string | null>(null);
 
   // Bulk selection: the ids checked in the list plus the state of the last run.
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
@@ -525,6 +541,31 @@ export default function Library() {
   const windowRows = displayRows.slice(rowWindow.start, rowWindow.end);
   const topSpacer = rowWindow.offset;
   const bottomSpacer = rowWindow.totalHeight - rowWindow.end * LIBRARY_ROW_HEIGHT;
+  /**
+   * The one row in the tab order: the selected row while it is mounted, and the
+   * first mounted row otherwise, so an empty selection still has a tab stop.
+   */
+  const tabbableRowId =
+    selectedId !== null && windowRows.some((row) => row.id === selectedId)
+      ? selectedId
+      : (windowRows[0]?.id ?? null);
+
+  // `j`/`k` move the selection and the DOM focus together. The row may only be
+  // mounted after the scroll the reveal caused, so this runs again whenever the
+  // window changes and clears its request once the row has the focus.
+  useLayoutEffect(() => {
+    const pendingId = pendingRowFocus.current;
+    if (pendingId === null) return;
+    if (pendingId !== selectedId) {
+      pendingRowFocus.current = null;
+      return;
+    }
+    const element = rowElement(scrollRef.current, pendingId);
+    if (element === null) return;
+    pendingRowFocus.current = null;
+    // `revealRow` already scrolled the container; focusing must not scroll it again.
+    element.focus({ preventScroll: true });
+  }, [selectedId, rowWindow.start, rowWindow.end]);
 
   // Bulk selection works on the rows the list is showing; a checked id that a
   // filter hides stays checked but is not acted on until it is shown again.
@@ -1127,6 +1168,7 @@ export default function Library() {
       const nextIndex = nextRowIndex(current, event.key === 'j' ? 1 : -1, displayRows.length);
       const next = displayRows[nextIndex];
       if (next !== undefined) {
+        if (next.id !== selectedId) pendingRowFocus.current = next.id;
         setSelectedId(next.id);
         revealRow(nextIndex);
       }
@@ -1434,6 +1476,7 @@ export default function Library() {
                             key={row.id}
                             row={row}
                             selected={selectedId === row.id}
+                            tabbable={row.id === tabbableRowId}
                             checked={checked.has(row.id)}
                             onSelect={setSelectedId}
                             onToggleChecked={toggleChecked}

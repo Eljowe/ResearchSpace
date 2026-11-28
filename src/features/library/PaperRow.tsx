@@ -66,6 +66,12 @@ export function ReadingStatusControl({ status, onChange, disabled }: ReadingStat
 export interface PaperRowProps {
   row: LibraryRow;
   selected: boolean;
+  /**
+   * In the tab order. Exactly one mounted row carries it — the selected row, or
+   * the first mounted row while nothing is selected — so `Tab` lands in the
+   * list and `j`/`k` can hand focus to the row they select.
+   */
+  tabbable: boolean;
   /** Checked for a bulk action; independent of the inspector selection. */
   checked: boolean;
   onSelect: (id: string) => void;
@@ -86,6 +92,7 @@ export interface PaperRowProps {
 export default function PaperRow({
   row,
   selected,
+  tabbable,
   checked,
   onSelect,
   onToggleChecked,
@@ -97,6 +104,8 @@ export default function PaperRow({
   return (
     <tr
       className="library-row"
+      data-row-id={row.id}
+      tabIndex={tabbable ? 0 : -1}
       aria-current={selected ? 'true' : undefined}
       style={{
         height: LIBRARY_ROW_HEIGHT,
