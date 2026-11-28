@@ -230,7 +230,7 @@ Anchored passage (`?focus=<refId>`): when the ref carries an anchor, the same ru
 - Selection toolbar appears within 120 px of the selection, above it when space allows.
 - Highlight creates an `annotation` plus an `anchor` row; note annotations open a small composer with Markdown body.
 - Cite passage creates or appends to a note, writes the `note_refs` row and gives the ref one `anchor` at `quote_index = 0`; re-citing the same passage replaces that anchor instead of adding a second. A ref saved without a selection has no anchor and says "No anchor yet" in the note editor.
-- Annotation inspector: colour swatches, comment editor, "Cite in note", "Delete". Deleting is immediate with a 5 s undo toast.
+- Annotation inspector: colour swatches, comment editor, "Cite in note", "Delete". Deleting is immediate with a 5 s undo toast. The comment autosaves 800 ms after typing and flushes when another annotation is selected, the rail closes or the window closes; a draft is tied to the annotation id, so it is never written onto another row, and Delete cancels it so a deleted annotation never comes back.
 - Annotations are keyboard reachable from the rail; each is a button labelled `Highlight, page 4: "quote..."`.
 
 ## 9. Notes

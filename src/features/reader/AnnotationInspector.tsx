@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AnnotationColor, AnnotationRecord } from '../../services/contracts';
+import { registerPendingSave } from '../../services/pendingSaves';
 import { ReaderErrorNote } from './ReaderErrorNote';
 import type { ReaderErrorView } from './readerError';
 import {
@@ -37,6 +38,9 @@ export interface AnnotationInspectorProps {
 
 const FILTERS: readonly (AnnotationColor | 'all')[] = ['all', 'yellow', 'green', 'blue', 'pink'];
 
+/** Debounce before a comment draft is written; matches the other editors. */
+const ANNOTATION_AUTOSAVE_MS = 800;
+
 /**
  * Annotation list mounted under the section rail (UX section 5.1, TASKS M3-02).
  *
@@ -67,9 +71,98 @@ export function AnnotationInspector({
   /** The id whose row was already brought into view. */
   const scrolledTo = useRef<string | null>(null);
 
+  /** The annotation list as of this render, readable from timers and unmount. */
+  const annotationsRef = useRef(annotations);
+  annotationsRef.current = annotations;
+  const onUpdateRef = useRef(onUpdate);
+  onUpdateRef.current = onUpdate;
+  /** The latest local text and the annotation it belongs to. */
+  const latest = useRef<{ id: string; body: string } | null>(null);
+  const timerRef = useRef<number | null>(null);
+
+  const cancelTimer = (): void => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  /**
+   * Writes one draft against the id it was typed on. A row that has since been
+   * deleted (or is no longer in the list) is never written back: a pending
+   * comment must not resurrect a deleted annotation.
+   */
+  const saveDraft = (id: string, body: string): void => {
+    const current = annotationsRef.current.find((annotation) => annotation.id === id);
+    if (current === undefined) return;
+    if ((current.bodyMd ?? '') === body) return;
+    onUpdateRef.current(id, { body });
+  };
+
+  /** Writes the debounced draft now, if one is pending. */
+  const flushDraft = (): void => {
+    if (timerRef.current === null) return;
+    cancelTimer();
+    const pending = latest.current;
+    if (pending === null) return;
+    saveDraft(pending.id, pending.body);
+  };
+  const flushRef = useRef(flushDraft);
+  flushRef.current = flushDraft;
+
+  // Switching annotation flushes the text typed on the previous one before the
+  // new row replaces the box. The same body can arrive back from the server
+  // after a save; a newer local edit must not be overwritten by that echo.
   useEffect(() => {
-    setDraft(selected?.bodyMd ?? '');
+    flushRef.current();
+    const id = selected?.id ?? null;
+    const body = selected?.bodyMd ?? '';
+    if (id !== null && latest.current?.id === id && latest.current.body !== body) {
+      return;
+    }
+    latest.current = id === null ? null : { id, body };
+    setDraft(body);
   }, [selected?.id, selected?.bodyMd]);
+
+  // Closing the window and unmounting the inspector both flush a pending draft.
+  useEffect(
+    () => registerPendingSave({ label: 'annotation:comment', flush: () => flushRef.current() }),
+    [],
+  );
+  useEffect(
+    () => () => {
+      flushRef.current();
+    },
+    [],
+  );
+
+  const handleDraftChange = (value: string): void => {
+    setDraft(value);
+    const id = selected?.id ?? null;
+    if (id === null) return;
+    latest.current = { id, body: value };
+    cancelTimer();
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      flushRef.current();
+    }, ANNOTATION_AUTOSAVE_MS);
+  };
+
+  /** The explicit Save button; cancels the debounce and writes at once. */
+  const saveNow = (): void => {
+    if (selected === null) return;
+    cancelTimer();
+    latest.current = { id: selected.id, body: draft };
+    saveDraft(selected.id, draft);
+  };
+
+  const handleDelete = (annotation: AnnotationRecord): void => {
+    // The delete wins over an unsaved comment: drop the pending draft so it can
+    // never be written back onto a row that is being removed.
+    cancelTimer();
+    latest.current = null;
+    onDelete(annotation);
+  };
 
   // A highlight clicked on the page selects here; the row has to be visible or
   // the selection has nowhere to edit. Only a new id scrolls, so editing the
@@ -334,14 +427,17 @@ export function AnnotationInspector({
             className="field__input"
             rows={3}
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => handleDraftChange(event.target.value)}
             style={{ resize: 'vertical', minHeight: 56 }}
           />
+          <span className="field__hint" style={{ margin: 0 }}>
+            Changes save automatically after you pause.
+          </span>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
             <button
               type="button"
               className="btn btn--ghost btn--sm"
-              onClick={() => onDelete(selected)}
+              onClick={() => handleDelete(selected)}
               style={{ color: 'var(--danger)' }}
             >
               Delete
@@ -350,7 +446,7 @@ export function AnnotationInspector({
               type="button"
               className="btn btn--primary btn--sm"
               disabled={draft === (selected.bodyMd ?? '')}
-              onClick={() => onUpdate(selected.id, { body: draft })}
+              onClick={saveNow}
             >
               Save
             </button>
