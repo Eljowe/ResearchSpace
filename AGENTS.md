@@ -20,7 +20,7 @@ Windows 10/11 x64 is the primary target; WebView2 is assumed present, and the PD
 | LLM | Pluggable `LlmProvider`; Anthropic, OpenAI, Google first; mock always available |
 | Citations | `@citation-js/core` 0.7.x with `plugin-bibtex` and `plugin-csl` |
 | Board | `@xyflow/react` 12.x |
-| Tests | Vitest 3.x; Playwright for browser-mode e2e; `cargo test`; no DOM testing library |
+| Tests | Vitest 5.x; Playwright for browser-mode e2e; `cargo test`; no DOM testing library |
 | Node | 22 LTS, npm 10 |
 
 If a version must change, change it in one commit with the reason, and update this table.
