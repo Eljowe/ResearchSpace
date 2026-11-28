@@ -34,6 +34,7 @@ import {
   MAX_TAGS,
   MAX_TERMS,
   TLDR_MAX_WORDS,
+  MAX_BRIEF_WARNINGS,
   overviewSchema,
   tagSchema,
   type Brief,
@@ -41,6 +42,7 @@ import {
   type BriefSection,
   type BriefTerm,
 } from '../../lib/brief/schema';
+import { salvageBriefCandidate } from '../../lib/brief/salvage';
 import {
   validateBriefCandidate,
   type BriefValidationError,
@@ -204,8 +206,9 @@ function mergeCandidate(base: Brief, extras: LocalSynthesis): Brief {
  * Merge validation with drop-invalid-extras: both extras first, then without
  * tags, then the plain base. The base was validated section by section, so it
  * is always the safe answer; a tag outside the title and abstract costs the
- * tags, not the brief, and an odd overview costs only the overview. Any
- * failure of the plain base is still reported as the merge error.
+ * tags, not the brief, and an odd overview costs only the overview. If every
+ * candidate still fails, the salvage pass repairs the most complete one before
+ * the merge is reported as a failure.
  */
 function validateMergedBrief(
   base: Brief,
@@ -223,6 +226,10 @@ function validateMergedBrief(
     if (checked.ok) return checked;
     lastFailure = checked;
   }
+
+  const salvaged = salvageBriefCandidate(candidates[0], options);
+  if (salvaged.ok) return { ok: true, value: salvaged.value.brief };
+
   // `candidates` always ends with `base`, so a failure was recorded above.
   return lastFailure ?? validateBriefCandidate(base, options);
 }
@@ -254,6 +261,7 @@ export async function generateLocalBrief(
   const openQuestions: string[] = [];
   const questionKeys = new Set<string>();
   const truncation: TruncationEntry[] = [];
+  const warnings: string[] = [];
   let firstSectionTldr: string | undefined;
 
   for (const section of options.sections) {
@@ -293,6 +301,7 @@ export async function generateLocalBrief(
     collectTerms(terms, termKeys, result.value.brief.terms);
     collectQuestions(openQuestions, questionKeys, result.value.brief.openQuestions);
     truncation.push(...result.value.truncation);
+    warnings.push(...(result.value.brief.warnings ?? []));
   }
 
   if (mergedSections.length === 0) {
@@ -328,12 +337,14 @@ export async function generateLocalBrief(
   }
 
   const firstSummary = mergedSections[0]?.summary;
+  const keptWarnings = [...new Set(warnings)].slice(0, MAX_BRIEF_WARNINGS);
   const brief: Brief = {
     tldr: chooseTldr(synthesis.tldr, firstSectionTldr, firstSummary),
     sections: mergedSections,
     terms,
     openQuestions,
     truncation,
+    ...(keptWarnings.length === 0 ? {} : { warnings: keptWarnings }),
   };
 
   const validated = validateMergedBrief(brief, synthesis, { sectionIds, groundingText });

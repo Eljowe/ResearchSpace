@@ -145,6 +145,17 @@ function normaliseTag(text: string): string {
 const STUDY_TYPE_TAGS: ReadonlySet<string> = new Set(STUDY_TYPES);
 
 /**
+ * Whether a tag is a study type or occurs in the grounding text. Exported so
+ * the salvage pass can drop an ungrounded tag without re-implementing the rule.
+ */
+export function tagIsGrounded(tag: string, groundingText: string): boolean {
+  return (
+    STUDY_TYPE_TAGS.has(normaliseTag(tag)) ||
+    normaliseTag(groundingText).includes(normaliseTag(tag))
+  );
+}
+
+/**
  * The v4 rules for one claim: a result must report an outcome, and a stated
  * metric or value must be quoted. `base` is the claim's path.
  */
@@ -211,10 +222,8 @@ function semanticIssues(brief: Brief, groundingText: string | undefined): BriefV
   });
 
   if (brief.tags !== undefined) {
-    const grounding = normaliseTag(groundingText);
     brief.tags.forEach((tag, index) => {
-      const normalised = normaliseTag(tag);
-      if (STUDY_TYPE_TAGS.has(normalised) || grounding.includes(normalised)) return;
+      if (tagIsGrounded(tag, groundingText)) return;
       issues.push(
         makeError(
           'E_BRIEF_TAG',

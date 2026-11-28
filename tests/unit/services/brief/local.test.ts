@@ -415,7 +415,7 @@ describe('generateLocalBrief', () => {
     expect(result.value.attempts).toBe(2);
   });
 
-  it('skips a section whose copied value is not in the cited sentence', async () => {
+  it('keeps a section but drops a copied value that is not in the cited sentence', async () => {
     const text = 'Our router improves accuracy by 3.2 points compared to the dense baseline.';
     const metricSections = [{ id: 's1', charStart: 0, charEnd: text.length, text }, sections[1]!];
     const badNumber = sectionAnswer({
@@ -434,7 +434,6 @@ describe('generateLocalBrief', () => {
     });
     const { provider, requests } = scriptedProvider([
       completion(badNumber, 10, 5),
-      completion(badNumber, 20, 6),
       completion(
         sectionAnswer({
           sectionId: 's2',
@@ -453,14 +452,23 @@ describe('generateLocalBrief', () => {
       model: 'mock-model',
     });
 
+    // The unquoted number costs the metric and value, not the section: the
+    // salvage pass is accepted at once, so the run needs no retry call.
     expect(result.ok).toBe(true);
-    expect(requests).toHaveLength(4);
-    // The strict v4 number rule reached the local retry turn.
-    expect(requests[1]?.user).toContain('E_BRIEF_NUMBER');
-    expect(requests[1]?.user).toContain('Copy metric and value exactly');
+    expect(requests).toHaveLength(3);
+    expect(requests[1]?.user).toContain('## id: s2');
+    expect(requests[1]?.user).not.toContain('E_BRIEF_NUMBER');
     if (!result.ok) return;
-    expect(result.value.brief.sections.map((section) => section.sectionId)).toEqual(['s2']);
-    expect(result.value.attempts).toBe(4);
+    expect(result.value.brief.sections.map((section) => section.sectionId)).toEqual(['s1', 's2']);
+    const kept = result.value.brief.sections[0]?.claims[0];
+    expect(kept?.metric).toBeUndefined();
+    expect(kept?.value).toBeUndefined();
+    expect(kept?.quotes[0]?.text).toBe(text);
+    expect(result.value.brief.warnings).toContain(
+      '2 invalid tag, term, question or metric items were dropped.',
+    );
+    expect(result.value.attempts).toBe(3);
+    expect(briefSchema.safeParse(result.value.brief).success).toBe(true);
   });
 
   it('truncates an over-long tldr to sixty words and keeps the brief valid', async () => {

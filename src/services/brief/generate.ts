@@ -27,6 +27,7 @@ import { evaluateMonthlyBudget } from '../../lib/brief/budget';
 import type { ClaimAnchor, CoverageStats } from '../../lib/brief/coverage';
 import { computeCoverage } from '../../lib/brief/coverage';
 import type { Brief, BriefSection } from '../../lib/brief/schema';
+import { mergeSalvageWarnings } from '../../lib/brief/salvage';
 import type { TruncationEntry } from '../../lib/brief/truncation';
 import type { BriefValidationError, Result } from '../../lib/brief/validate';
 import type { BriefRecord, Repository } from '../../lib/db/types';
@@ -722,6 +723,13 @@ export async function regenerateBriefSection(
   // `mergeSection` keeps every paper-level field of the stored brief, including
   // its `paperFingerprint`: one section's answer cannot speak for the paper's
   // title, authors or year, so a section regeneration never rewrites that value.
+  // Its salvage note is replaced the same way its claims are; every other
+  // section's note still describes that section's own repair.
+  const mergedWarnings = mergeSalvageWarnings(
+    input.existing.brief.warnings,
+    generation.value.brief.warnings,
+    section.sectionId,
+  );
   const mergedBrief: Brief = {
     ...mergeSection(input.existing.brief, section),
     truncation: mergeTruncation(
@@ -729,6 +737,7 @@ export async function regenerateBriefSection(
       generation.value.truncation,
       section.sectionId,
     ),
+    ...(mergedWarnings.length === 0 ? {} : { warnings: mergedWarnings }),
   };
   const mergedAnchors = [
     ...input.existing.anchors.filter((anchor) => anchor.sectionId !== section.sectionId),

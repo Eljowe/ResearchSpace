@@ -69,8 +69,8 @@ interface CountingProvider {
 }
 
 /** The fixture brief always validates; the wrapper only counts provider calls. */
-function countingProvider(): CountingProvider {
-  const mock = createMockProvider({ brief: validBrief() });
+function countingProvider(brief: Brief = validBrief()): CountingProvider {
+  const mock = createMockProvider({ brief });
   let calls = 0;
 
   return {
@@ -163,6 +163,59 @@ function freshInput() {
       model: 'mock-model',
       repository,
     } as const,
+  };
+}
+
+/** The user report: 28 sections, four- to five-word quotes in the last two. */
+const USER_TEXTS = Array.from({ length: 28 }, (_, index) => {
+  const number = index + 1;
+  if (number === 26) {
+    return 'Section 26 uses sparse routing with a top two policy on every token.';
+  }
+  if (number === 27) {
+    return 'Section 27 reports that routing improves accuracy by three points on average.';
+  }
+  return `Section ${number} describes the method and the evaluation protocol in detail.`;
+});
+
+const USER_SECTIONS: BriefPromptSection[] = (() => {
+  let cursor = 0;
+  return USER_TEXTS.map((text, index) => {
+    const section = {
+      id: `s${index + 1}`,
+      charStart: cursor,
+      charEnd: cursor + text.length,
+      text,
+    };
+    cursor += text.length + 1;
+    return section;
+  });
+})();
+
+const USER_INDEX = buildDoc(USER_TEXTS);
+
+function userCaseBrief(): Brief {
+  return {
+    tldr: 'Sparse routing cuts compute while keeping accuracy across model sizes.',
+    sections: USER_TEXTS.map((text, index) => {
+      const number = index + 1;
+      const quote =
+        number === 26
+          ? 'with a top two policy'
+          : number === 27
+            ? 'routing improves accuracy by three'
+            : text;
+      return {
+        sectionId: `s${number}`,
+        summary: 'The section describes the routing method.',
+        claims: [
+          { id: `c${number}`, text: 'A method claim.', kind: 'method', quotes: [{ text: quote }] },
+        ],
+      };
+    }),
+    terms: [],
+    openQuestions: [],
+    truncation: [],
   };
 }
 
@@ -445,6 +498,33 @@ describe('brief generation mode', () => {
 
     expect(counter.calls()).toBe(1);
     expect(ready.promptVersion).toBe('brief@5');
+  });
+
+  it('keeps the 28-section user brief with one provider call when two quotes are short', async () => {
+    const repository = createMemoryRepository();
+    const counter = countingProvider(userCaseBrief());
+
+    const ready = requireReady(
+      await generateGroundedBrief({
+        sourceId: 'src-salvage-user',
+        docIndex: USER_INDEX,
+        sections: USER_SECTIONS,
+        provider: counter.provider,
+        source: { title: 'Routing at Scale' },
+        model: 'mock-model',
+        repository,
+      }),
+    );
+
+    // Sections 26 and 27 quoted four or five words; widening them costs no
+    // second paid call and loses no section.
+    expect(counter.calls()).toBe(1);
+    expect(ready.attempts).toBe(1);
+    expect(ready.brief.sections).toHaveLength(28);
+    expect(ready.brief.sections[25]?.claims[0]?.quotes[0]?.text).toBe(USER_TEXTS[25]);
+    expect(ready.brief.sections[26]?.claims[0]?.quotes[0]?.text).toBe(USER_TEXTS[26]);
+    expect(ready.brief.warnings).toContain('Section s26: 1 short quote widened.');
+    expect(ready.brief.warnings).toContain('Section s27: 1 short quote widened.');
   });
 
   it("mode: 'auto' falls back to the long path for the floor-shortfall document", async () => {

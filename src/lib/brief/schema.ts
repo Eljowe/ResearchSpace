@@ -39,6 +39,9 @@ export const MAX_TAGS = 8;
 export const MAX_OPEN_QUESTIONS = 5;
 export const MAX_QUOTES_PER_CLAIM = 3;
 
+/** App-written repair notes kept on a brief body; see `salvage.ts`. */
+export const MAX_BRIEF_WARNINGS = 16;
+
 /** Character caps for the optional numbers a `result` claim may carry. */
 export const METRIC_MAX_CHARS = 60;
 export const VALUE_MAX_CHARS = 40;
@@ -218,6 +221,13 @@ export const briefSchema = z
      * `sections`, so no cross-field check applies.
      */
     skipped: z.array(skippedSectionSchema).max(64).optional(),
+    /**
+     * App-written notes about items the salvage pass widened, trimmed or
+     * dropped (`salvage.ts`). Counts and section ids only, never paper text,
+     * so the reader can say what the brief lost without repeating it. Optional
+     * so every earlier brief and every hand-written fixture still parses.
+     */
+    warnings: z.array(z.string().min(1).max(300)).max(MAX_BRIEF_WARNINGS).optional(),
   })
   .superRefine((brief, ctx) => {
     const seen = new Set<string>();

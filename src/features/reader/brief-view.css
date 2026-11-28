@@ -181,6 +181,30 @@
   margin: 6px 8px 0;
 }
 
+/* -- salvage notes ------------------------------------------------------- */
+
+/*
+ * Repairs the salvage pass made so the brief could be kept (a widened short
+ * quote, a dropped claim). Collapsed by default and neutral: the brief is
+ * usable, and these lines describe what changed, not a failure.
+ */
+
+.brief-warnings {
+  margin: 6px 8px 0;
+  color: var(--muted-2);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.brief-warnings summary {
+  cursor: pointer;
+}
+
+.brief-warnings__list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
 /* -- mock provenance ----------------------------------------------------- */
 
 .brief-mock-note {

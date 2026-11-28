@@ -331,6 +331,8 @@ export function BriefPane({
   const truncationNotice =
     ready === null ? null : briefTruncationNotice(ready.brief, sectionTitles);
   const skippedNotice = ready === null ? null : briefSkippedNotice(ready.brief, sectionTitles);
+  /** App-written repair notes (`lib/brief/salvage.ts`); absent on older briefs. */
+  const briefWarnings = ready?.brief.warnings ?? [];
   /**
    * The section-by-section run is an offer, not a notice: it appears only when
    * a truncation or skipped notice has something to report, and it names the
@@ -660,6 +662,24 @@ export function BriefPane({
               <p className="brief-skipped" role="status">
                 {skippedNotice.line}
               </p>
+            ) : null}
+            {/*
+              App-written salvage notes. A brief that survived individual quote
+              failures keeps its repaired body and says so here, collapsed so a
+              long note never pushes the claims down.
+            */}
+            {briefWarnings.length > 0 ? (
+              <details className="brief-warnings">
+                <summary>
+                  Some details were adjusted while validating this brief ({briefWarnings.length}{' '}
+                  {briefWarnings.length === 1 ? 'note' : 'notes'}).
+                </summary>
+                <ul className="brief-warnings__list">
+                  {briefWarnings.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </details>
             ) : null}
             {/*
               The limitation area's action. It sits outside the two status

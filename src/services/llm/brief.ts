@@ -3,12 +3,16 @@
  *
  * 1. Build the prompt and ask the provider for raw text.
  * 2. Validate against `src/lib/brief/schema.ts`.
- * 3. On failure, retry once with every validation issue named in the user turn.
- * 4. A length stop that fails validation is `E_LLM_TRUNCATED` and is not
- *    retried: the same budget would truncate the answer again. A valid brief is
- *    accepted even when the provider reports `length`. Any other second
- *    failure is `E_LLM_SCHEMA`; token usage from every attempt is returned
- *    either way so cost accounting never loses a call.
+ * 3. A rejected answer is offered to `salvageBriefCandidate`, which repairs or
+ *    drops only the offending items. When little was lost (no section, at most
+ *    a tenth of the claims) the repaired brief is accepted without a second
+ *    paid call; otherwise the pipeline retries once as before and salvages the
+ *    retry result too, keeping the better of the two.
+ * 4. A length stop that cannot be rescued is `E_LLM_TRUNCATED` and is not
+ *    retried: the same budget would truncate the answer again. A valid or
+ *    salvaged brief is accepted even when the provider reports `length`. Any
+ *    other final failure is `E_LLM_SCHEMA`; token usage from every attempt is
+ *    returned either way so cost accounting never loses a call.
  *
  * Only the `LlmProvider` interface is used here, so any provider (mock today,
  * Anthropic/OpenAI/Google later) plugs in unchanged.
@@ -26,11 +30,13 @@ import {
   totalCharBudget,
 } from '../../lib/brief/promptBudget';
 import type { Brief } from '../../lib/brief/schema';
+import { isLittleLoss, salvageBriefCandidate, type SalvageReport } from '../../lib/brief/salvage';
 import type { TruncationEntry } from '../../lib/brief/truncation';
 import {
   validateBriefCandidate,
   type BriefValidationError,
   type Result,
+  type ValidateBriefOptions,
 } from '../../lib/brief/validate';
 import { contextBudgetError, withUsage } from './errors';
 import type { CompletionRequest, CompletionResult, LlmProvider, TokenUsage } from './provider';
@@ -183,6 +189,79 @@ function withCitedQuotes(text: string, index: readonly LocalSentenceIndex[]): st
   }
 }
 
+/**
+ * Strict validation, then the salvage pass. `brief` is non-null only when one
+ * of them produced an answer the strict validator accepts; `issues` stays the
+ * strict failure so a retry still names every broken rule.
+ */
+interface AttemptOutcome {
+  brief: Brief | null;
+  issues: BriefValidationError[];
+  report: SalvageReport | null;
+}
+
+function settleAttempt(text: string, options: ValidateBriefOptions): AttemptOutcome {
+  const strict = validateBriefCandidate(text, options);
+  if (strict.ok) return { brief: strict.value, issues: [], report: null };
+
+  const salvaged = salvageBriefCandidate(text, options);
+  return salvaged.ok
+    ? { brief: salvaged.value.brief, issues: strict.error, report: salvaged.value.report }
+    : { brief: null, issues: strict.error, report: null };
+}
+
+function retainedClaims(brief: Brief): number {
+  return brief.sections.reduce((total, section) => total + section.claims.length, 0);
+}
+
+function retainedQuotes(brief: Brief): number {
+  return brief.sections.reduce(
+    (total, section) =>
+      total + section.claims.reduce((quotes, claim) => quotes + claim.quotes.length, 0),
+    0,
+  );
+}
+
+/**
+ * The better of two salvageable attempts: more claims first, then more quotes.
+ * A tie keeps the later attempt, because it is the one that answered the retry.
+ */
+function preferOutcome(first: AttemptOutcome, second: AttemptOutcome): AttemptOutcome {
+  if (first.brief === null) return second;
+  if (second.brief === null) return first;
+
+  const claimDelta = retainedClaims(second.brief) - retainedClaims(first.brief);
+  if (claimDelta !== 0) return claimDelta > 0 ? second : first;
+
+  const quoteDelta = retainedQuotes(second.brief) - retainedQuotes(first.brief);
+  return quoteDelta >= 0 ? second : first;
+}
+
+function briefResult(
+  outcome: AttemptOutcome,
+  attempts: number,
+  usage: BriefUsage,
+  promptVersion: string,
+  truncation: TruncationEntry[],
+): Result<GenerateBriefResult, BriefGenerationError> {
+  if (outcome.brief === null) {
+    return {
+      ok: false,
+      error: {
+        code: 'E_LLM_SCHEMA',
+        message: SCHEMA_MESSAGE,
+        issues: outcome.issues,
+        usage,
+        attempts,
+      },
+    };
+  }
+  return {
+    ok: true,
+    value: { brief: outcome.brief, usage, attempts, promptVersion, truncation },
+  };
+}
+
 export async function generateBrief(
   provider: LlmProvider,
   options: GenerateBriefOptions,
@@ -266,17 +345,19 @@ export async function generateBrief(
   const first = await provider.complete(request);
   const firstUsage = addUsage(undefined, first.usage);
   const firstText = isLocal ? withCitedQuotes(first.text, localIndex) : first.text;
-  const validationOptions = {
+  const validationOptions: ValidateBriefOptions = {
     sectionIds,
     ...(options.groundingText === undefined ? {} : { groundingText: options.groundingText }),
   };
-  const firstCheck = validateBriefCandidate(firstText, validationOptions);
+  const firstOutcome = settleAttempt(firstText, validationOptions);
 
-  if (firstCheck.ok) {
-    return {
-      ok: true,
-      value: { brief: firstCheck.value, usage: firstUsage, attempts: 1, promptVersion, truncation },
-    };
+  // A repair that lost almost nothing is accepted at once: the user paid for
+  // this answer, and a second call to re-word one short quote is not worth it.
+  if (firstOutcome.brief !== null) {
+    const littleLoss = firstOutcome.report === null || isLittleLoss(firstOutcome.report);
+    if (littleLoss || first.finishReason === 'length') {
+      return briefResult(firstOutcome, 1, firstUsage, promptVersion, truncation);
+    }
   }
 
   // A length stop means the model ran out of budget mid-answer. Retrying with
@@ -288,7 +369,7 @@ export async function generateBrief(
       error: {
         code: 'E_LLM_TRUNCATED',
         message: TRUNCATED_MESSAGE,
-        issues: firstCheck.error,
+        issues: firstOutcome.issues,
         usage: firstUsage,
         attempts: 1,
       },
@@ -296,8 +377,8 @@ export async function generateBrief(
   }
 
   const retryTurn = isLocal
-    ? buildLocalBriefRetryTurn(firstCheck.error)
-    : buildBriefRetryTurn(firstCheck.error);
+    ? buildLocalBriefRetryTurn(firstOutcome.issues)
+    : buildBriefRetryTurn(firstOutcome.issues);
   const retry = await completeCarryingUsage(
     provider,
     {
@@ -308,14 +389,13 @@ export async function generateBrief(
   );
   const usage = addUsage(firstUsage, retry.usage);
   const retryText = isLocal ? withCitedQuotes(retry.text, localIndex) : retry.text;
-  const retryCheck = validateBriefCandidate(retryText, validationOptions);
+  const retryOutcome = settleAttempt(retryText, validationOptions);
 
-  if (retryCheck.ok) {
-    return {
-      ok: true,
-      value: { brief: retryCheck.value, usage, attempts: 2, promptVersion, truncation },
-    };
-  }
+  // Both attempts get the same treatment: a successful retry wins unless it
+  // kept less than the first salvage, and a failed retry still leaves the first
+  // salvage rather than losing a paid answer.
+  const chosen = preferOutcome(firstOutcome, retryOutcome);
+  if (chosen.brief !== null) return briefResult(chosen, 2, usage, promptVersion, truncation);
 
   return {
     ok: false,
@@ -324,14 +404,14 @@ export async function generateBrief(
         ? {
             code: 'E_LLM_TRUNCATED',
             message: TRUNCATED_MESSAGE,
-            issues: retryCheck.error,
+            issues: retryOutcome.issues,
             usage,
             attempts: 2,
           }
         : {
             code: 'E_LLM_SCHEMA',
             message: SCHEMA_MESSAGE,
-            issues: retryCheck.error,
+            issues: retryOutcome.issues,
             usage,
             attempts: 2,
           },

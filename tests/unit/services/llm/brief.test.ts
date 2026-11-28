@@ -118,9 +118,12 @@ describe('generateBrief', () => {
     }
   });
 
-  it('names the exact quote rule that failed', async () => {
+  it('names the exact quote rule that failed when the loss forces a retry', async () => {
+    // One short quote is salvaged; losing two of the three claims is not, so the
+    // retry still has to name the rule verbatim for the model.
     const bad = validBrief();
     bad.sections[0]!.claims[0]!.quotes[0]!.text = 'one two three four five';
+    bad.sections[1]!.claims[0]!.quotes[0]!.text = 'three model sizes studied here';
 
     const { provider, requests } = scriptedProvider([
       { text: briefText(bad) },
@@ -129,6 +132,7 @@ describe('generateBrief', () => {
 
     const result = await generateBrief(provider, { source, sections });
 
+    expect(requests).toHaveLength(2);
     expect(requests[1]?.user).toContain(
       'E_BRIEF_QUOTE sections.0.claims.0.quotes.0.text: quote must be 6-60 words (got 5)',
     );
@@ -248,7 +252,7 @@ describe('generateBrief', () => {
     expect(result.ok).toBe(true);
   });
 
-  it('rejects a brief whose section ids were never supplied', async () => {
+  it('drops a section whose id was never supplied instead of failing the brief', async () => {
     const unknown = validBrief();
     unknown.sections[0]!.sectionId = 's9';
 
@@ -259,10 +263,37 @@ describe('generateBrief', () => {
 
     const result = await generateBrief(provider, { source, sections });
 
+    // A lost section is not "little loss", so the retry still runs and names
+    // the id; both attempts salvage to the one known section.
+    expect(requests).toHaveLength(2);
     expect(requests[1]?.user).toContain(
       'E_BRIEF_SECTION sections.0.sectionId: unknown section id "s9"',
     );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.brief.sections.map((section) => section.sectionId)).toEqual(['s2']);
+  });
+
+  it('returns E_LLM_SCHEMA when every section id was never supplied', async () => {
+    const unknown = validBrief();
+    unknown.sections[0]!.sectionId = 's8';
+    unknown.sections[1]!.sectionId = 's9';
+
+    const { provider, requests } = scriptedProvider([
+      { text: briefText(unknown) },
+      { text: briefText(unknown) },
+    ]);
+
+    const result = await generateBrief(provider, { source, sections });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.user).toContain(
+      'E_BRIEF_SECTION sections.0.sectionId: unknown section id "s8"',
+    );
     expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('E_LLM_SCHEMA');
+    expect(result.error.issues.length).toBeGreaterThan(0);
   });
 
   it('returns E_LLM_TRUNCATED without retrying when the first answer is cut off', async () => {

@@ -16,6 +16,13 @@
  */
 
 import type { Brief, BriefSection } from '../../lib/brief/schema';
+import { MAX_BRIEF_WARNINGS } from '../../lib/brief/schema';
+import {
+  isLittleLoss,
+  salvageBriefCandidate,
+  salvageSectionCandidate,
+  type SalvageReport,
+} from '../../lib/brief/salvage';
 import type { TruncationEntry } from '../../lib/brief/truncation';
 import {
   validateBriefCandidate,
@@ -119,6 +126,47 @@ function condensedText(section: BriefSection): string {
   return [section.summary, ...section.claims.map((claim) => claim.text)].join('\n');
 }
 
+interface SectionOutcome {
+  section: BriefSection | null;
+  issues: BriefValidationError[];
+  report: SalvageReport | null;
+}
+
+/**
+ * Strict validation, then the salvage pass, for one section answer. A valid
+ * salvage may be accepted without the retry when it lost little; `issues` is
+ * the strict failure, so a retry still names every broken rule.
+ */
+function settleSection(text: string, section: BriefPromptSection): SectionOutcome {
+  const options = { sectionId: section.id, groundingText: section.text };
+  const strict = validateLongSection(text, options);
+  if (strict.ok) return { section: strict.value, issues: [], report: null };
+
+  const salvaged = salvageSectionCandidate(text, options);
+  return salvaged.ok
+    ? { section: salvaged.value.section, issues: strict.error, report: salvaged.value.report }
+    : { section: null, issues: strict.error, report: null };
+}
+
+function sectionClaimCount(section: BriefSection): number {
+  return section.claims.length;
+}
+
+function sectionQuoteCount(section: BriefSection): number {
+  return section.claims.reduce((total, claim) => total + claim.quotes.length, 0);
+}
+
+/** More claims first, then more quotes; a tie keeps the retry's answer. */
+function preferSection(first: SectionOutcome, second: SectionOutcome): SectionOutcome {
+  if (first.section === null) return second;
+  if (second.section === null) return first;
+
+  const claimDelta = sectionClaimCount(second.section) - sectionClaimCount(first.section);
+  if (claimDelta !== 0) return claimDelta > 0 ? second : first;
+  const quoteDelta = sectionQuoteCount(second.section) - sectionQuoteCount(first.section);
+  return quoteDelta >= 0 ? second : first;
+}
+
 /**
  * Generate a per-section brief. Calls are sequential: this path exists for
  * documents that do not fit one prompt, not for throughput.
@@ -133,6 +181,7 @@ export async function generateLongBrief(
   const sections: BriefSection[] = [];
   const truncation: TruncationEntry[] = [];
   const skipped: SkippedSection[] = [];
+  const warnings: string[] = [];
 
   for (const section of promptableSections(options.sections)) {
     const build = buildLongSectionPrompt({ source: options.source, section });
@@ -148,15 +197,17 @@ export async function generateLongBrief(
     const first = await completeCarryingUsage(provider, request, usage);
     attempts += 1;
     usage = addUsage(usage, first.usage);
-    const firstCheck = validateLongSection(first.text, {
-      sectionId: section.id,
-      groundingText: section.text,
-    });
+    const firstOutcome = settleSection(first.text, section);
 
-    if (firstCheck.ok) {
-      sections.push(firstCheck.value);
-      truncation.push(...build.truncation);
-      continue;
+    // A section repair that lost little is accepted without the paid retry.
+    if (firstOutcome.section !== null) {
+      const littleLoss = firstOutcome.report === null || isLittleLoss(firstOutcome.report);
+      if (littleLoss || first.finishReason === 'length') {
+        sections.push(firstOutcome.section);
+        warnings.push(...(firstOutcome.report?.warnings ?? []));
+        truncation.push(...build.truncation);
+        continue;
+      }
     }
 
     // A length stop means the model ran out of budget mid-answer; the same
@@ -171,24 +222,25 @@ export async function generateLongBrief(
       provider,
       {
         ...request,
-        user: `${request.user}\n\n${buildBriefRetryTurn(firstCheck.error)}`,
+        user: `${request.user}\n\n${buildBriefRetryTurn(firstOutcome.issues)}`,
       },
       usage,
     );
     attempts += 1;
     usage = addUsage(usage, retry.usage);
-    const retryCheck = validateLongSection(retry.text, {
-      sectionId: section.id,
-      groundingText: section.text,
-    });
+    const retryOutcome = settleSection(retry.text, section);
 
-    if (retryCheck.ok) {
-      sections.push(retryCheck.value);
+    // A failed retry still leaves the first salvage rather than dropping a
+    // section whose evidence could be repaired.
+    const chosen = preferSection(firstOutcome, retryOutcome);
+    if (chosen.section !== null) {
+      sections.push(chosen.section);
+      warnings.push(...(chosen.report?.warnings ?? []));
       truncation.push(...build.truncation);
       continue;
     }
 
-    skipped.push({ sectionId: section.id, code: retryCheck.error[0]?.code ?? 'E_LLM_SCHEMA' });
+    skipped.push({ sectionId: section.id, code: retryOutcome.issues[0]?.code ?? 'E_LLM_SCHEMA' });
   }
 
   if (sections.length === 0) {
@@ -248,7 +300,8 @@ export async function generateLongBrief(
   usage = addUsage(usage, synthesis.value.usage);
 
   const paper = synthesis.value.brief;
-  const brief: Brief = {
+  const keptWarnings = [...new Set(warnings)].slice(0, MAX_BRIEF_WARNINGS);
+  let brief: Brief = {
     tldr: paper.tldr,
     ...(paper.overview === undefined ? {} : { overview: paper.overview }),
     sections,
@@ -256,29 +309,38 @@ export async function generateLongBrief(
     terms: paper.terms,
     openQuestions: paper.openQuestions,
     truncation,
+    ...(keptWarnings.length === 0 ? {} : { warnings: keptWarnings }),
   };
 
-  const validated = validateBriefCandidate(brief, {
+  const mergeOptions = {
     sectionIds: sections.map((section) => section.sectionId),
     groundingText: synthesisGrounding,
-  });
+  };
+  const validated = validateBriefCandidate(brief, mergeOptions);
   if (!validated.ok) {
-    return {
-      ok: false,
-      error: {
-        code: 'E_LLM_SCHEMA',
-        message: MERGE_MESSAGE,
-        issues: validated.error,
-        usage,
-        attempts,
-      },
-    };
+    // The assembled brief can still fail on a paper-level item the synthesis
+    // added (an ungrounded tag, an over-long tldr). Repair what can be repaired
+    // instead of discarding every section call that already succeeded.
+    const salvaged = salvageBriefCandidate(brief, mergeOptions);
+    if (!salvaged.ok) {
+      return {
+        ok: false,
+        error: {
+          code: 'E_LLM_SCHEMA',
+          message: MERGE_MESSAGE,
+          issues: validated.error,
+          usage,
+          attempts,
+        },
+      };
+    }
+    brief = salvaged.value.brief;
   }
 
   return {
     ok: true,
     value: {
-      brief: validated.value,
+      brief,
       usage,
       attempts,
       promptVersion: LONG_PROMPT_VERSION,
