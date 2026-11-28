@@ -207,14 +207,19 @@ fn validate_source_id(source_id: &str) -> Result<&str, CommandError> {
     Ok(source_id)
 }
 
+/// The renderer owns the version format. It composes an OCR-merged extraction's
+/// version as `<base>+ocr:<engine>/<pipeline>` (`src/lib/ocr/merge.ts`), so `:`
+/// and `/` are part of the contract; the value is hashed into the cache key and
+/// never used in a path.
 fn validate_extractor_version(value: &str) -> Result<&str, CommandError> {
     let length = value.chars().count();
     let allowed = value.chars().all(|character| {
-        character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '+' | '@' | '-')
+        character.is_ascii_alphanumeric()
+            || matches!(character, '.' | '_' | '+' | '@' | '-' | ':' | '/')
     });
     if !(1..=EXTRACTOR_VERSION_MAX_CHARS).contains(&length) || !allowed {
         return Err(CommandError::validation(format!(
-            "The extractor version must be 1-{EXTRACTOR_VERSION_MAX_CHARS} characters of letters, digits, or \"._+@-\"."
+            "The extractor version must be 1-{EXTRACTOR_VERSION_MAX_CHARS} characters of letters, digits, or \"._+@-:/\"."
         ))
         .with_details(json!({ "field": "extractorVersion" })));
     }
@@ -332,6 +337,37 @@ trailer\n<< /Root 1 0 R >>\n%%EOF\n";
 
         let read =
             read_into(&env.db, &env.store, &source_id, VERSION).expect("the read should succeed");
+        assert_eq!(
+            read,
+            ExtractionCacheRead::Hit {
+                extract_hash: written.extract_hash,
+                text: text_payload(),
+                layout: layout_payload(),
+            }
+        );
+    }
+
+    #[test]
+    fn an_ocr_composed_extractor_version_is_cached_and_read_back() {
+        // BL-OCR: the renderer composes `pdfjs-dist@6.v1+ocr:tesseract/v1` for a
+        // merged extraction; rejecting `:` or `/` made every post-OCR cache
+        // write fail, so reopening re-ran the OCR.
+        let env = CacheEnv::new("extraction-cache-ocr-version");
+        let source_id = env.import();
+        let version = "pdfjs-dist@6.v1+ocr:tesseract/v1";
+
+        let written = write_into(
+            &env.db,
+            &env.store,
+            &source_id,
+            version,
+            text_payload(),
+            layout_payload(),
+        )
+        .expect("the OCR-composed version must be writable");
+
+        let read =
+            read_into(&env.db, &env.store, &source_id, version).expect("the read should succeed");
         assert_eq!(
             read,
             ExtractionCacheRead::Hit {
@@ -510,8 +546,8 @@ trailer\n<< /Root 1 0 R >>\n%%EOF\n";
             "",
             "has space",
             "quote\"d",
-            "slash/es",
-            "colon:",
+            "back\\slash",
+            "control\nnewline",
             "unicode-é",
         ] {
             let error = read_into(&env.db, &env.store, &source_id, version)
