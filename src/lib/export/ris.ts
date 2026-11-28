@@ -1,6 +1,6 @@
 import { yearOf } from '../csl/citeKey';
 import type { CslName } from '../csl/types';
-import { exportKey, type ExportItem } from './bibtex';
+import { exportKey, singleLine, type ExportItem } from './bibtex';
 
 /**
  * CSL type -> RIS `TY`. A report is `RPRT` (`docs/EXPORT.md` section 3 and the
@@ -20,12 +20,12 @@ const RIS_TYPES: Record<string, string> = {
 
 /** RIS tags are two letters, two spaces, a hyphen, a space, then the value. */
 function tag(name: string, value: string): string {
-  return `${name}  - ${value}`;
+  return `${name}  - ${singleLine(value)}`;
 }
 
 function clean(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
-  const trimmed = value.trim();
+  const trimmed = singleLine(value);
   return trimmed.length > 0 ? trimmed : undefined;
 }
 

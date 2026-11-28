@@ -247,6 +247,27 @@ describe('BibTeX round trip', () => {
     expect(decoded).toBe(renderBibTeX(fixture));
     expect(decoded).toContain('García, Ana');
   });
+
+  it('collapses line breaks and control characters in field values', () => {
+    const output = renderBibTeX([
+      {
+        id: 'broken',
+        'citation-key': 'doe2020broken',
+        type: 'article-journal',
+        title: 'A title\nthat spans\r\n two lines',
+        author: [{ family: 'Doe\nJane', given: 'A.\tB.' }],
+        'container-title': 'Journal\u0000of\u2028Tests',
+      },
+    ]);
+
+    expect(output).toContain('title = {{A title that spans two lines}}');
+    expect(output).toContain('author = {Doe Jane, A. B.}');
+    expect(output).toContain('journal = {Journal of Tests}');
+    // One field declaration per line, so the entry parses without a stray brace.
+    for (const line of output.split('\n')) {
+      expect(line).toMatch(/^(?:@|}| {2}[a-z]+ = \{.*\},?$|$)/);
+    }
+  });
 });
 
 describe('citeKey', () => {

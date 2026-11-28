@@ -217,4 +217,31 @@ describe('renderRIS', () => {
     expect(output).toContain('AU  - García, Ana');
     expect(output).not.toContain('Garc\\');
   });
+
+  it('collapses line breaks and control characters so a record keeps one line per tag', () => {
+    const output = renderRIS([
+      {
+        id: 'broken',
+        type: 'article-journal',
+        title: 'A title\nthat spans\r\ntwo lines',
+        author: [{ family: 'Doe\nJane', given: 'A.\tB.' }],
+        'container-title': 'Journal\u0000of\u2028Tests',
+        page: '12-\n18',
+        DOI: '10.1000/line\nbreak',
+        URL: 'https://example.org/a\nb',
+      },
+    ]);
+
+    expect(output).toMatch(/^TI {2}- A title that spans two lines$/m);
+    expect(output).toContain('AU  - Doe Jane, A. B.');
+    expect(output).toContain('JO  - Journal of Tests');
+    expect(output).toContain('SP  - 12');
+    expect(output).toContain('EP  - 18');
+    expect(output).toContain('DO  - 10.1000/line break');
+    expect(output).toContain('UR  - https://example.org/a b');
+    for (const line of output.split('\n')) {
+      expect(line).toMatch(/^(?:[A-Z][A-Z0-9]  - .*|)$/);
+    }
+    expect(output.match(/^TY {2}- /gm)).toHaveLength(1);
+  });
 });

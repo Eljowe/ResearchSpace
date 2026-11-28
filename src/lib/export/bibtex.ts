@@ -52,9 +52,17 @@ const ARXIV_CONTAINER = /^arxiv(?:[\s.:]|$)/i;
 const ARXIV_URL_ID = /arxiv\.org\/(?:abs|pdf)\/([^/?#\s]+)/i;
 const ARXIV_DOI_ID = /^10\.48550\/arxiv\.(.+)$/i;
 
+/** Line breaks and control characters would end an RIS line or split a BibTeX field. */
+const CONTROL_RUN = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]+/g;
+
+/** Collapse line breaks and control characters to one space, then trim. */
+export function singleLine(value: string): string {
+  return value.replace(CONTROL_RUN, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function clean(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
-  const trimmed = value.trim();
+  const trimmed = singleLine(value);
   return trimmed.length > 0 ? trimmed : undefined;
 }
 

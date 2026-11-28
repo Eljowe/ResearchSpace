@@ -27,7 +27,7 @@
 
 import type { CslName, CslType } from '../csl/types';
 import { loadBibliographyRenderer } from './bibliographyLoader';
-import { renderBibTeX, type ExportItem } from './bibtex';
+import { renderBibTeX, singleLine, type ExportItem } from './bibtex';
 
 /** The part of a stored note an export needs. */
 export interface NoteExportNote {
@@ -108,10 +108,11 @@ function toExportItem(source: NoteExportSource): ExportItem {
     'citation-key': source.citeKey,
   };
 
-  const title = source.title.trim();
+  const title = singleLine(source.title);
   if (title.length > 0) item.title = title;
 
   const authors = source.authors
+    .map((name) => singleLine(name))
     .map(displayNameToCsl)
     .filter(
       (name) => (name.family?.trim() ?? '').length > 0 || (name.literal?.trim() ?? '').length > 0,
