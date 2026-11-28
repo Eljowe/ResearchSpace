@@ -47,6 +47,22 @@
         });
       })();
     </script>
+    <!--
+      Pre-paint theme (TASKS M6-10, UX 12.1): the splash and the first frame use
+      the stored theme before any module loads. The key must stay in step with
+      THEME_KEY in src/app/App.tsx, whose effect sets the same data-theme after
+      mount, so the two agree rather than flipping the choice.
+    -->
+    <script>
+      (function () {
+        try {
+          document.documentElement.dataset.theme =
+            window.localStorage.getItem('researchSpace.theme') === 'dark' ? 'dark' : 'light';
+        } catch {
+          // Storage is optional; keep the data-theme="light" default on <html>.
+        }
+      })();
+    </script>
     <style>
       /*
        * Static boot splash (TASKS M6-10, UX 12.1).
@@ -58,7 +74,8 @@
        *
        * Values are hardcoded from the Studio palette in src/styles/tokens.css
        * (the inline style cannot import the token file); the splash paints the
-       * light proof-paper Studio, matching the default theme.
+       * light proof-paper Studio by default and the after-hours ink Studio under
+       * html[data-theme='dark'].
        */
       *,
       *::before,
@@ -329,6 +346,80 @@
 
       .boot-splash__exit:active:not(:disabled) {
         transform: translateY(1px);
+      }
+
+      /*
+       * Dark splash: the after-hours Studio values from [data-theme='dark'] in
+       * src/styles/tokens.css. The inline block cannot import the token file, so
+       * the static paint has its own overrides beside the light rules. The
+       * accent orange is the same in both themes, so only the track changes.
+       */
+      html[data-theme='dark'],
+      html[data-theme='dark'] body {
+        background: oklch(18% 0.02 250);
+      }
+
+      html[data-theme='dark'] #boot-splash {
+        background: oklch(18% 0.02 250);
+        color: oklch(94% 0.006 215);
+      }
+
+      html[data-theme='dark'] .boot-splash__name {
+        color: oklch(94% 0.006 215);
+      }
+
+      html[data-theme='dark'] .boot-splash__version,
+      html[data-theme='dark'] .boot-splash__status,
+      html[data-theme='dark'] .boot-splash__tagline {
+        color: oklch(73% 0.012 230);
+      }
+
+      html[data-theme='dark'] .boot-splash__hint {
+        color: oklch(66% 0.014 235);
+      }
+
+      html[data-theme='dark'] .boot-splash__status--error {
+        color: oklch(72% 0.16 25);
+      }
+
+      html[data-theme='dark'] .boot-splash__card {
+        stroke: oklch(33% 0.018 245);
+      }
+
+      html[data-theme='dark'] .boot-splash__sheet--back .boot-splash__card {
+        fill: oklch(24% 0.02 250);
+      }
+
+      html[data-theme='dark'] .boot-splash__sheet--mid .boot-splash__card {
+        fill: oklch(28% 0.02 250);
+      }
+
+      html[data-theme='dark'] .boot-splash__card--front {
+        fill: oklch(68% 0.172 50);
+        stroke: none;
+      }
+
+      html[data-theme='dark'] .boot-splash__ink {
+        fill: oklch(16% 0.032 250);
+      }
+
+      html[data-theme='dark'] .boot-splash__track {
+        background: oklch(33% 0.018 245);
+      }
+
+      html[data-theme='dark'] .boot-splash__exit {
+        border-color: oklch(50% 0.02 245);
+        background: oklch(21.5% 0.02 250);
+        color: oklch(94% 0.006 215);
+      }
+
+      html[data-theme='dark'] .boot-splash__exit:hover:not(:disabled) {
+        border-color: oklch(70% 0.14 25);
+        background: oklch(24% 0.02 250);
+      }
+
+      html[data-theme='dark'] .boot-splash__exit:focus-visible {
+        outline-color: oklch(68% 0.15 50);
       }
 
       @keyframes boot-splash-in {
