@@ -46,6 +46,7 @@ import * as canvasModule from '@napi-rs/canvas';
 import { registerTsResolveHook } from './lib/ts-hook.ts';
 import type { LayoutItem } from '../src/lib/anchor/types.ts';
 import type { OcrExtractionLike } from '../src/lib/ocr/merge.ts';
+import { pdfDocumentOptions } from '../src/services/pdf/documentOptions.ts';
 
 // Before the first import of `src/`, so extensionless relative imports resolve.
 registerTsResolveHook();
@@ -107,6 +108,8 @@ interface PdfJsModule {
     data: Uint8Array;
     verbosity?: number;
     isEvalSupported?: boolean;
+    /** Never run the PDF's embedded JavaScript (GHSA-hq66-cqwq-w95j). */
+    enableScripting?: boolean;
     CanvasFactory?: unknown;
     /** Directory the decoder modules are fetched from, with a trailing slash. */
     wasmUrl?: string;
@@ -550,14 +553,12 @@ async function main(): Promise<number> {
   const engine = createOcrEngine({ langs: ['eng'], assetBase });
 
   const task = pdfjs.getDocument({
-    data: renderBytes,
-    verbosity: 0,
-    isEvalSupported: false,
+    // The shared hardened options: no eval, and never the PDF's own JavaScript.
+    ...pdfDocumentOptions(renderBytes, { wasmUrl: PDFJS_WASM_DIR.href }),
     CanvasFactory: NapiCanvasFactory,
     // The decoders are fetched while a page renders. `useWorkerFetch` keeps that
     // read on `fetch` (where the file: shim answers); the Node default would
     // take pdf.js's non-fetch binary factory and the shim would never run.
-    wasmUrl: PDFJS_WASM_DIR.href,
     useWorkerFetch: true,
   });
   const document = await task.promise;

@@ -19,6 +19,7 @@
 
 import type { LayoutItem, PageLayout, PaperLayout } from '../../lib/anchor/types';
 import { pdfPageCountVerdict } from '../../lib/pdf/limits';
+import { pdfDocumentOptions, type PdfDocumentOptions } from './documentOptions';
 import {
   EXTRACTOR_VERSION,
   extractionResultSchema,
@@ -35,19 +36,12 @@ export interface PdfJsHandle {
   getDocument(params: PdfDocumentParams): PdfLoadingTask;
 }
 
-export interface PdfDocumentParams {
-  data: Uint8Array;
-  /** pdf.js verbosity: 0 keeps warnings out of the app's log; errors still throw. */
-  verbosity?: number;
-  /** Disable eval-based font/CMap compilation so a CSP without `unsafe-eval` works. */
-  isEvalSupported?: boolean;
-  /**
-   * Directory pdf.js fetches its decoder modules from. Only image and colour
-   * decoding uses it, so extraction reads text without it; a caller that also
-   * renders (the reader) must point it at the served copy.
-   */
-  wasmUrl?: string;
-}
+/**
+ * The parameter object `getDocument` receives. Alias of the shared options so
+ * every environment (Node, worker, reader) opens a PDF with the same hardened
+ * switches; see `documentOptions.ts` for why they exist.
+ */
+export type PdfDocumentParams = PdfDocumentOptions;
 
 export interface PdfLoadingTask {
   readonly promise: Promise<PdfTextDocument>;
@@ -343,11 +337,7 @@ async function quietly(release: Promise<unknown> | undefined): Promise<void> {
 /** Open a document with the injected handle, or the lazily loaded Node build. */
 async function openDocument(bytes: Uint8Array, opts: ExtractOptions): Promise<PdfTextDocument> {
   const pdfjs = opts.pdfjs ?? (await loadDefaultPdfJs());
-  const task = pdfjs.getDocument({
-    data: bytes,
-    verbosity: 0,
-    isEvalSupported: false,
-  });
+  const task = pdfjs.getDocument(pdfDocumentOptions(bytes));
 
   try {
     return await task.promise;

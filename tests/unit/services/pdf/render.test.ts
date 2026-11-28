@@ -18,9 +18,16 @@ import { PDFJS_WASM_URL } from '../../../../src/services/pdf/assets';
 import { isPdfJsHandle, openDocument } from '../../../../src/services/pdf/render';
 
 const pdfjsMock = vi.hoisted(() => ({
-  getDocument: vi.fn((_params: { data: Uint8Array; wasmUrl?: string }) => ({
-    promise: Promise.resolve({ numPages: 1, getPage: vi.fn(), destroy: vi.fn() }),
-  })),
+  getDocument: vi.fn(
+    (_params: {
+      data: Uint8Array;
+      wasmUrl?: string;
+      isEvalSupported?: boolean;
+      enableScripting?: boolean;
+    }) => ({
+      promise: Promise.resolve({ numPages: 1, getPage: vi.fn(), destroy: vi.fn() }),
+    }),
+  ),
 }));
 
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
@@ -45,7 +52,12 @@ describe('isPdfJsHandle', () => {
   });
 });
 
-function firstDocumentParams(): { data: Uint8Array; wasmUrl?: string } {
+function firstDocumentParams(): {
+  data: Uint8Array;
+  wasmUrl?: string;
+  isEvalSupported?: boolean;
+  enableScripting?: boolean;
+} {
   const params = pdfjsMock.getDocument.mock.calls[0]?.[0];
   if (params === undefined) throw new Error('pdf.js getDocument was never called');
   return params;
@@ -62,6 +74,14 @@ describe('openDocument', () => {
     expect(params.wasmUrl).toBe(PDFJS_WASM_URL);
     // Identity, not a copy: pdf.js may transfer the buffer it is handed.
     expect(params.data).toBe(bytes);
+  });
+
+  it('opens the reader path with PDF scripting and eval off (GHSA-hq66-cqwq-w95j)', async () => {
+    await openDocument(new Uint8Array([0x25, 0x50, 0x44, 0x46]));
+
+    const params = firstDocumentParams();
+    expect(params.enableScripting).toBe(false);
+    expect(params.isEvalSupported).toBe(false);
   });
 });
 

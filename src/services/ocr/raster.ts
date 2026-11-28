@@ -18,6 +18,7 @@
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { scaleForDpi } from '../../lib/ocr/coords';
 import type { OcrBitmap } from '../../lib/ocr/types';
+import { pdfDocumentOptions } from '../pdf/documentOptions';
 import type { PdfJsHandle } from '../pdf/extract';
 import { OcrError } from './errors';
 
@@ -179,11 +180,7 @@ async function quietly(release: Promise<unknown> | undefined): Promise<void> {
  * releases the pdf.js document; call it in a `finally`.
  */
 export async function createPdfRasteriser(source: RasterSource): Promise<PageRasteriser> {
-  const task = source.pdfjs.getDocument({
-    data: source.bytes,
-    verbosity: 0,
-    isEvalSupported: false,
-  });
+  const task = source.pdfjs.getDocument(pdfDocumentOptions(source.bytes));
 
   let documentProxy: PDFDocumentProxy;
   try {
