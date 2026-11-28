@@ -14,6 +14,12 @@
 //! resolver repeats the size and magic-byte checks so a scripted fetcher cannot
 //! slip past them either.
 //!
+//! Every URL is also held to [`HostPolicy`]: https only, no credentials, and a
+//! host whose every resolved address is public. The policy is re-applied to the
+//! effective URL of a redirect and to `citation_pdf_url`; the production
+//! fetcher follows redirects by hand so each hop is checked and the connection
+//! is pinned to the addresses that were checked.
+//!
 //! Magic bytes decide what a response is. A response declared
 //! `application/pdf` whose body does not start with `%PDF-` is reported as
 //! corrupt rather than parsed, and a body that starts with `%PDF-` is accepted
@@ -22,6 +28,8 @@
 //! `application/pdf;charset=UTF-8` is still recognised as a PDF.
 
 use std::io::Read;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::sync::Arc;
 use std::time::Duration;
 
 use thiserror::Error;
@@ -82,6 +90,179 @@ pub trait UrlFetcher: Send + Sync {
     fn head(&self, url: &str) -> Result<FetchedResponse, UrlError>;
     /// Reads the body, failing when it is larger than `max_bytes`.
     fn get(&self, url: &str, max_bytes: u64) -> Result<FetchedResponse, UrlError>;
+    /// Rejects a URL that must not be fetched: not https, carrying credentials,
+    /// or naming a host that resolves to a private or local address.
+    ///
+    /// [`resolve_url`] calls this for the requested URL, for the effective URL
+    /// of a redirect, and for a page's `citation_pdf_url`; the production
+    /// fetcher calls it for every redirect hop.
+    fn check_target(&self, url: &str) -> Result<(), UrlError>;
+}
+
+/// Resolves host names to their addresses. Tests inject a table so no test
+/// touches DNS; production uses [`SystemResolver`].
+pub trait HostResolver: Send + Sync {
+    fn resolve(&self, host: &str, port: u16) -> Result<Vec<IpAddr>, UrlError>;
+}
+
+/// The production resolver: the system's `getaddrinfo`, through
+/// [`ToSocketAddrs`].
+pub struct SystemResolver;
+
+impl HostResolver for SystemResolver {
+    fn resolve(&self, host: &str, port: u16) -> Result<Vec<IpAddr>, UrlError> {
+        let mut addresses: Vec<IpAddr> = (host, port)
+            .to_socket_addrs()
+            .map_err(|error| UrlError::Transport(format!("Could not resolve {host}: {error}")))?
+            .map(|address| address.ip())
+            .collect();
+        addresses.sort();
+        addresses.dedup();
+        if addresses.is_empty() {
+            return Err(UrlError::Transport(format!(
+                "Could not resolve {host} to an address."
+            )));
+        }
+        Ok(addresses)
+    }
+}
+
+/// The address policy for one import: only public https hosts are fetched.
+///
+/// Every URL the resolver builds passes through [`HostPolicy::check`], and the
+/// production fetcher passes every redirect hop through it too, pinning the
+/// request to the addresses it just checked so a second DNS answer cannot point
+/// the connection somewhere else (rebinding).
+#[derive(Clone)]
+pub struct HostPolicy {
+    resolver: Arc<dyn HostResolver>,
+}
+
+impl HostPolicy {
+    /// The policy production imports use.
+    pub fn system() -> Self {
+        Self::with_resolver(Arc::new(SystemResolver))
+    }
+
+    /// The policy with an injected resolver, for tests.
+    pub fn with_resolver(resolver: Arc<dyn HostResolver>) -> Self {
+        Self { resolver }
+    }
+
+    /// Accepts `url` when it is https, carries no credentials, and every address
+    /// its host resolves to is public.
+    pub fn check(&self, url: &str) -> Result<(), UrlError> {
+        self.target(url).map(|_| ())
+    }
+
+    /// The host and checked addresses to pin one request to.
+    fn target(&self, url: &str) -> Result<PinnedTarget, UrlError> {
+        let parsed = reqwest::Url::parse(url)
+            .map_err(|_| UrlError::Validation(format!("{url} is not a valid URL.")))?;
+        if !parsed.scheme().eq_ignore_ascii_case("https") {
+            return Err(UrlError::Validation(format!(
+                "Only https:// URLs can be imported, and {url} is not one."
+            )));
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err(UrlError::Validation(
+                "The URL must not contain a user name or password.".to_string(),
+            ));
+        }
+
+        let host = parsed
+            .host_str()
+            .ok_or_else(|| UrlError::Validation(format!("{url} has no host name.")))?;
+        let port = parsed.port_or_known_default().unwrap_or(443);
+        let bare_host = host.trim_start_matches('[').trim_end_matches(']');
+
+        if let Ok(address) = bare_host.parse::<IpAddr>() {
+            ensure_public_address(address, host)?;
+            return Ok(PinnedTarget {
+                host: None,
+                addresses: Vec::new(),
+            });
+        }
+
+        let addresses = self.resolver.resolve(bare_host, port)?;
+        for address in &addresses {
+            ensure_public_address(*address, bare_host)?;
+        }
+        Ok(PinnedTarget {
+            host: Some(bare_host.to_string()),
+            addresses: addresses
+                .iter()
+                .map(|address| SocketAddr::new(*address, port))
+                .collect(),
+        })
+    }
+}
+
+/// One checked request target: the host name to pin, and the addresses to pin it
+/// to. A literal IP host needs no pin; its address was checked directly.
+struct PinnedTarget {
+    host: Option<String>,
+    addresses: Vec<SocketAddr>,
+}
+
+fn ensure_public_address(address: IpAddr, host: &str) -> Result<(), UrlError> {
+    if is_public_address(address) {
+        return Ok(());
+    }
+    Err(UrlError::Validation(format!(
+        "{host} resolves to {address}, a private or local address; URL import only fetches public https sites."
+    )))
+}
+
+/// True for globally routable unicast addresses.
+fn is_public_address(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(ipv4) => is_public_ipv4(ipv4),
+        IpAddr::V6(ipv6) => is_public_ipv6(ipv6),
+    }
+}
+
+fn is_public_ipv4(address: Ipv4Addr) -> bool {
+    let octets = address.octets();
+    let reserved = octets[0] == 0
+        // 240/4 reserved, 192.0.0.0/24 IETF assignments, 198.18/15 benchmarking,
+        // 192.88.99.0/24 6to4 relay, and 100.64/10 carrier-grade NAT.
+        || octets[0] >= 240
+        || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0)
+        || (octets[0] == 198 && (octets[1] == 18 || octets[1] == 19))
+        || (octets[0] == 192 && octets[1] == 88 && octets[2] == 99)
+        || (octets[0] == 100 && (64..=127).contains(&octets[1]));
+
+    !reserved
+        && !address.is_unspecified()
+        && !address.is_loopback()
+        && !address.is_private()
+        && !address.is_link_local()
+        && !address.is_broadcast()
+        && !address.is_multicast()
+        && !address.is_documentation()
+}
+
+fn is_public_ipv6(address: Ipv6Addr) -> bool {
+    // `to_ipv4` also covers IPv4-mapped (`::ffff:a.b.c.d`) and the deprecated
+    // IPv4-compatible form, so a mapped loopback or LAN address is refused.
+    if let Some(ipv4) = address.to_ipv4() {
+        return is_public_ipv4(ipv4);
+    }
+
+    let octets = address.octets();
+    let unique_local = octets[0] & 0xfe == 0xfc;
+    let link_local = octets[0] == 0xfe && octets[1] & 0xc0 == 0x80;
+    let site_local = octets[0] == 0xfe && octets[1] & 0xc0 == 0xc0;
+    let documentation = octets[..4] == [0x20, 0x01, 0x0d, 0xb8];
+
+    !address.is_unspecified()
+        && !address.is_loopback()
+        && !address.is_multicast()
+        && !unique_local
+        && !link_local
+        && !site_local
+        && !documentation
 }
 
 /// What one URL turned out to be.
@@ -115,81 +296,132 @@ pub struct CitationMeta {
 
 /// Production fetcher: blocking `reqwest` with rustls.
 ///
-/// Construction is cheap; the command builds one per import.
+/// Construction is cheap; the command builds one per import. Redirects are
+/// followed here rather than by `reqwest`, so every hop passes [`HostPolicy`]
+/// and the connection is pinned to the addresses that were checked.
 pub struct ReqwestUrlFetcher {
-    client: reqwest::blocking::Client,
+    policy: HostPolicy,
 }
 
 impl ReqwestUrlFetcher {
     pub fn new() -> Result<Self, UrlError> {
-        let client = reqwest::blocking::Client::builder()
+        Ok(Self {
+            policy: HostPolicy::system(),
+        })
+    }
+
+    /// Runs one request, following at most [`MAX_REDIRECTS`] redirect hops.
+    ///
+    /// `max_bytes` is `None` for a HEAD: the body is not read at all.
+    fn send(
+        &self,
+        url: &str,
+        method: reqwest::Method,
+        max_bytes: Option<u64>,
+    ) -> Result<FetchedResponse, UrlError> {
+        let mut current = url.to_string();
+
+        for _ in 0..=MAX_REDIRECTS {
+            let target = self.policy.target(&current)?;
+            let response = self
+                .client_for(&target)?
+                .request(method.clone(), &current)
+                .header(
+                    reqwest::header::ACCEPT,
+                    "application/pdf,text/html;q=0.9,*/*;q=0.5",
+                )
+                .send()
+                .map_err(|error| transport_error(&current, &error))?;
+
+            let status = response.status().as_u16();
+            if is_redirect(status) {
+                let location = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|value| value.to_str().ok());
+                if let Some(location) = location {
+                    current = redirect_target(&current, location)?;
+                    continue;
+                }
+            }
+
+            let content_type = content_type_of(response.headers());
+            let effective_url = response.url().as_str().to_string();
+
+            // Read one byte past the cap so an oversized body is detectable
+            // without ever holding more than the cap plus one byte.
+            let body = match max_bytes {
+                Some(cap) => {
+                    let mut body = Vec::new();
+                    response
+                        .take(cap.saturating_add(1))
+                        .read_to_end(&mut body)
+                        .map_err(|error| {
+                            UrlError::Transport(format!(
+                                "the download from {current} failed: {error}"
+                            ))
+                        })?;
+                    if body.len() as u64 > cap {
+                        return Err(too_large(&current, cap));
+                    }
+                    body
+                }
+                None => Vec::new(),
+            };
+
+            return Ok(FetchedResponse {
+                status,
+                content_type,
+                url: effective_url,
+                body,
+            });
+        }
+
+        Err(UrlError::Transport(format!(
+            "{url} redirected more than {MAX_REDIRECTS} times."
+        )))
+    }
+
+    fn client_for(&self, target: &PinnedTarget) -> Result<reqwest::blocking::Client, UrlError> {
+        let mut builder = reqwest::blocking::Client::builder()
             .timeout(REQUEST_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
-            .user_agent(USER_AGENT)
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(USER_AGENT);
+        if let (Some(host), false) = (target.host.as_deref(), target.addresses.is_empty()) {
+            builder = builder.resolve_to_addrs(host, &target.addresses);
+        }
+        builder
             .build()
-            .map_err(|error| {
-                UrlError::Transport(format!("cannot create the HTTP client: {error}"))
-            })?;
-        Ok(Self { client })
+            .map_err(|error| UrlError::Transport(format!("cannot create the HTTP client: {error}")))
     }
 }
 
 impl UrlFetcher for ReqwestUrlFetcher {
     fn head(&self, url: &str) -> Result<FetchedResponse, UrlError> {
-        let response = self
-            .client
-            .head(url)
-            .header(
-                reqwest::header::ACCEPT,
-                "application/pdf,text/html;q=0.9,*/*;q=0.5",
-            )
-            .send()
-            .map_err(|error| transport_error(url, &error))?;
-
-        Ok(FetchedResponse {
-            status: response.status().as_u16(),
-            content_type: content_type_of(response.headers()),
-            url: response.url().as_str().to_string(),
-            body: Vec::new(),
-        })
+        self.send(url, reqwest::Method::HEAD, None)
     }
 
     fn get(&self, url: &str, max_bytes: u64) -> Result<FetchedResponse, UrlError> {
-        let response = self
-            .client
-            .get(url)
-            .header(
-                reqwest::header::ACCEPT,
-                "application/pdf,text/html;q=0.9,*/*;q=0.5",
-            )
-            .send()
-            .map_err(|error| transport_error(url, &error))?;
-
-        let status = response.status().as_u16();
-        let content_type = content_type_of(response.headers());
-        let effective_url = response.url().as_str().to_string();
-
-        // Read one byte past the cap so an oversized body is detectable without
-        // ever holding more than the cap plus one byte.
-        let mut body = Vec::new();
-        response
-            .take(max_bytes.saturating_add(1))
-            .read_to_end(&mut body)
-            .map_err(|error| {
-                UrlError::Transport(format!("the download from {url} failed: {error}"))
-            })?;
-
-        if body.len() as u64 > max_bytes {
-            return Err(too_large(url, max_bytes));
-        }
-
-        Ok(FetchedResponse {
-            status,
-            content_type,
-            url: effective_url,
-            body,
-        })
+        self.send(url, reqwest::Method::GET, Some(max_bytes))
     }
+
+    fn check_target(&self, url: &str) -> Result<(), UrlError> {
+        self.policy.check(url)
+    }
+}
+
+/// The redirect statuses worth following; 304 is not a redirect for our purpose.
+fn is_redirect(status: u16) -> bool {
+    matches!(status, 301 | 302 | 303 | 307 | 308)
+}
+
+/// The next hop's absolute URL, refusing anything that would leave https.
+fn redirect_target(base: &str, location: &str) -> Result<String, UrlError> {
+    absolute_url(base, location).map_err(|_| {
+        UrlError::Transport(format!(
+            "{base} redirected to a link that is not an https:// URL."
+        ))
+    })
 }
 
 fn transport_error(url: &str, error: &reqwest::Error) -> UrlError {
@@ -198,8 +430,6 @@ fn transport_error(url: &str, error: &reqwest::Error) -> UrlError {
             "{url} took longer than {} seconds to answer.",
             REQUEST_TIMEOUT.as_secs()
         ))
-    } else if error.is_redirect() {
-        UrlError::Transport(format!("{url} redirected more than {MAX_REDIRECTS} times."))
     } else {
         UrlError::Transport(format!("Could not download {url}: {error}"))
     }
@@ -230,6 +460,8 @@ fn too_large(url: &str, max_bytes: u64) -> UrlError {
 /// Resolves one URL into PDF bytes, citation metadata, or a typed failure.
 pub fn resolve_url(input: &str, fetcher: &dyn UrlFetcher) -> Result<UrlResolution, UrlError> {
     let url = validate_url(input)?;
+    // Refuse a host that resolves to a local address before any request is made.
+    fetcher.check_target(&url)?;
 
     let hint = match fetcher.head(&url) {
         Ok(response) if is_success(response.status) => response.content_type,
@@ -248,6 +480,7 @@ pub fn resolve_url(input: &str, fetcher: &dyn UrlFetcher) -> Result<UrlResolutio
     // No usable content type: fetch once and sniff the bytes.
     let fetched = fetcher.get(&url, MAX_PDF_BYTES)?;
     require_success(&fetched)?;
+    ensure_effective_target(fetcher, &url, &fetched)?;
     ensure_cap(&fetched.body, MAX_PDF_BYTES, &fetched.url)?;
 
     if has_pdf_magic(&fetched.body) {
@@ -268,7 +501,8 @@ pub fn resolve_url(input: &str, fetcher: &dyn UrlFetcher) -> Result<UrlResolutio
     )))
 }
 
-/// Accepts only absolute `https://` URLs with a host.
+/// Accepts only absolute `https://` URLs with a host, no credentials, and a
+/// public address when the host is a literal IP.
 pub fn validate_url(input: &str) -> Result<String, UrlError> {
     let url = input.trim();
     if url.is_empty() {
@@ -296,6 +530,22 @@ pub fn validate_url(input: &str) -> Result<String, UrlError> {
         return Err(UrlError::Validation(
             "Enter an https:// URL with a host name.".to_string(),
         ));
+    }
+
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|_| UrlError::Validation("That is not a valid URL.".to_string()))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(UrlError::Validation(
+            "The URL must not contain a user name or password.".to_string(),
+        ));
+    }
+
+    // A name is resolved by `HostPolicy`; a literal address can be judged here.
+    if let Some(host) = parsed.host_str() {
+        let bare_host = host.trim_start_matches('[').trim_end_matches(']');
+        if let Ok(address) = bare_host.parse::<IpAddr>() {
+            ensure_public_address(address, bare_host)?;
+        }
     }
 
     Ok(url.to_string())
@@ -401,6 +651,7 @@ fn pdf_resolution(url: &str, fetcher: &dyn UrlFetcher) -> Result<UrlResolution, 
 fn fetch_pdf(url: &str, fetcher: &dyn UrlFetcher) -> Result<FetchedResponse, UrlError> {
     let fetched = fetcher.get(url, MAX_PDF_BYTES)?;
     require_success(&fetched)?;
+    ensure_effective_target(fetcher, url, &fetched)?;
     ensure_cap(&fetched.body, MAX_PDF_BYTES, &fetched.url)?;
 
     if fetched.body.is_empty() {
@@ -424,8 +675,22 @@ fn fetch_pdf(url: &str, fetcher: &dyn UrlFetcher) -> Result<FetchedResponse, Url
 fn fetch_html(url: &str, fetcher: &dyn UrlFetcher) -> Result<FetchedResponse, UrlError> {
     let fetched = fetcher.get(url, MAX_HTML_BYTES)?;
     require_success(&fetched)?;
+    ensure_effective_target(fetcher, url, &fetched)?;
     ensure_cap(&fetched.body, MAX_HTML_BYTES, &fetched.url)?;
     Ok(fetched)
+}
+
+/// Re-applies the host policy when a fetch ended somewhere other than the URL it
+/// was asked for, so a redirect cannot land on a private address unnoticed.
+fn ensure_effective_target(
+    fetcher: &dyn UrlFetcher,
+    requested: &str,
+    fetched: &FetchedResponse,
+) -> Result<(), UrlError> {
+    if fetched.url != requested {
+        fetcher.check_target(&fetched.url)?;
+    }
+    Ok(())
 }
 
 fn landing_page(
@@ -437,6 +702,9 @@ fn landing_page(
 
     if let Some(pdf_url) = meta.pdf_url.clone() {
         let absolute = absolute_url(&fetched.url, &pdf_url)?;
+        // `absolute_url` enforces https; this enforces the address policy too,
+        // before the page's link is ever fetched.
+        fetcher.check_target(&absolute)?;
         let pdf = fetch_pdf(&absolute, fetcher)?;
         return Ok(UrlResolution {
             resolved_url: pdf.url,
@@ -720,11 +988,68 @@ mod tests {
     /// The body Aalto's bitstream endpoint serves behind a `charset` parameter.
     const PDF_14_BYTES: &[u8] = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
 
+    /// A public (documentation-free) address used by the test resolver.
+    const PUBLIC_ADDRESS: [u8; 4] = [93, 184, 216, 34];
+
+    /// A resolver with a fixed table: a name it does not know does not resolve,
+    /// and no test touches the network.
+    struct TableResolver {
+        entries: Vec<(&'static str, Vec<IpAddr>)>,
+    }
+
+    impl TableResolver {
+        fn new(entries: Vec<(&'static str, Vec<IpAddr>)>) -> Self {
+            Self { entries }
+        }
+    }
+
+    impl HostResolver for TableResolver {
+        fn resolve(&self, host: &str, _port: u16) -> Result<Vec<IpAddr>, UrlError> {
+            self.entries
+                .iter()
+                .find(|(name, _)| *name == host)
+                .map(|(_, addresses)| addresses.clone())
+                .ok_or_else(|| UrlError::Transport(format!("{host} is not in the test table")))
+        }
+    }
+
+    fn public_address() -> IpAddr {
+        IpAddr::from(PUBLIC_ADDRESS)
+    }
+
+    /// The policy the scripted fetcher applies: every host a test uses resolves
+    /// to a public address, except `localhost`, which resolves to loopback so a
+    /// test can prove the check fires before any request.
+    fn test_policy() -> HostPolicy {
+        HostPolicy::with_resolver(Arc::new(TableResolver::new(vec![
+            ("example.test", vec![public_address()]),
+            ("cdn.test", vec![public_address()]),
+            ("aaltodoc.aalto.fi", vec![public_address()]),
+            ("dl.acm.org", vec![public_address()]),
+            ("localhost", vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]),
+        ])))
+    }
+
     fn response(status: u16, content_type: Option<&str>, body: &[u8]) -> FetchedResponse {
         FetchedResponse {
             status,
             content_type: content_type.map(str::to_string),
-            url: "https://example.test/".to_string(),
+            // Empty means "the URL that was requested"; a redirect test sets it.
+            url: String::new(),
+            body: body.to_vec(),
+        }
+    }
+
+    fn response_at(
+        status: u16,
+        content_type: Option<&str>,
+        url: &str,
+        body: &[u8],
+    ) -> FetchedResponse {
+        FetchedResponse {
+            status,
+            content_type: content_type.map(str::to_string),
+            url: url.to_string(),
             body: body.to_vec(),
         }
     }
@@ -733,6 +1058,7 @@ mod tests {
         heads: Mutex<VecDeque<Result<FetchedResponse, UrlError>>>,
         gets: Mutex<VecDeque<Result<FetchedResponse, UrlError>>>,
         requested: Mutex<Vec<(String, u64)>>,
+        policy: HostPolicy,
     }
 
     impl ScriptedFetcher {
@@ -744,6 +1070,7 @@ mod tests {
                 heads: Mutex::new(heads.into()),
                 gets: Mutex::new(gets.into()),
                 requested: Mutex::new(Vec::new()),
+                policy: test_policy(),
             }
         }
 
@@ -767,7 +1094,9 @@ mod tests {
                 .pop_front()
                 .map(|response| {
                     response.map(|mut fetched| {
-                        fetched.url = url.to_string();
+                        if fetched.url.is_empty() {
+                            fetched.url = url.to_string();
+                        }
                         fetched
                     })
                 })
@@ -785,12 +1114,18 @@ mod tests {
                 .pop_front()
                 .map(|response| {
                     response.map(|mut fetched| {
-                        // Fakes behave like a server with no redirects.
-                        fetched.url = url.to_string();
+                        // An empty URL means the fake served no redirect.
+                        if fetched.url.is_empty() {
+                            fetched.url = url.to_string();
+                        }
                         fetched
                     })
                 })
                 .unwrap_or(Err(UrlError::Transport("no scripted GET".to_string())))
+        }
+
+        fn check_target(&self, url: &str) -> Result<(), UrlError> {
+            self.policy.check(url)
         }
     }
 
@@ -1132,6 +1467,7 @@ mod tests {
             "https://example.test/paper.pdf",
             "  https://example.test/a?b=1#c  ",
             "HTTPS://EXAMPLE.TEST/paper",
+            "https://93.184.216.34/paper.pdf",
         ];
         for url in accepted {
             assert!(validate_url(url).is_ok(), "accepted {url}");
@@ -1145,10 +1481,167 @@ mod tests {
             "https://",
             "https:///path",
             "https://example.test/a b",
+            "https://user:secret@example.test/paper.pdf",
+            "https://user@example.test/paper.pdf",
         ];
         for url in rejected {
             assert!(validate_url(url).is_err(), "accepted {url}");
         }
+    }
+
+    #[test]
+    fn refuses_a_literal_host_that_is_not_public() {
+        let cases = [
+            "https://127.0.0.1/paper.pdf",
+            "https://10.1.2.3/paper.pdf",
+            "https://172.16.5.4/paper.pdf",
+            "https://192.168.0.10/paper.pdf",
+            "https://169.254.169.254/latest/meta-data",
+            "https://0.0.0.0/paper.pdf",
+            "https://100.64.0.1/paper.pdf",
+            "https://[::1]/paper.pdf",
+            "https://[::]/paper.pdf",
+            "https://[fe80::1]/paper.pdf",
+            "https://[fc00::1]/paper.pdf",
+            "https://[::ffff:127.0.0.1]/paper.pdf",
+        ];
+        for url in cases {
+            assert!(
+                matches!(
+                    validate_url(url),
+                    Err(UrlError::Validation(ref message)) if message.contains("private")
+                ),
+                "accepted {url}"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_a_host_resolving_to_a_public_address() {
+        let policy = HostPolicy::with_resolver(Arc::new(TableResolver::new(vec![(
+            "public.test",
+            vec![public_address()],
+        )])));
+
+        assert!(policy.check("https://public.test/paper.pdf").is_ok());
+    }
+
+    #[test]
+    fn refuses_a_host_resolving_to_a_private_or_local_address() {
+        let cases = [
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::from([10, 0, 0, 5]),
+            IpAddr::from([192, 168, 1, 20]),
+            IpAddr::from([169, 254, 1, 1]),
+            IpAddr::from([100, 64, 0, 1]),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+            IpAddr::from([0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
+            IpAddr::from([0xfc, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
+        ];
+        for address in cases {
+            let policy = HostPolicy::with_resolver(Arc::new(TableResolver::new(vec![(
+                "rebind.test",
+                vec![address],
+            )])));
+            assert!(
+                matches!(
+                    policy.check("https://rebind.test/paper.pdf"),
+                    Err(UrlError::Validation(ref message)) if message.contains("private")
+                ),
+                "accepted {address}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_host_when_any_answer_is_private() {
+        let policy = HostPolicy::with_resolver(Arc::new(TableResolver::new(vec![(
+            "mixed.test",
+            vec![public_address(), IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        )])));
+
+        assert!(matches!(
+            policy.check("https://mixed.test/paper.pdf"),
+            Err(UrlError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn a_local_host_never_reaches_the_fetcher() {
+        let fetcher = ScriptedFetcher::new(vec![], vec![]);
+
+        let error = resolve_url("https://localhost/paper.pdf", &fetcher)
+            .expect_err("a name resolving to loopback must be refused");
+
+        assert!(matches!(error, UrlError::Validation(_)));
+        assert!(fetcher.requested().is_empty());
+    }
+
+    #[test]
+    fn a_redirect_that_lands_on_a_private_address_is_refused() {
+        let fetcher = ScriptedFetcher::new(
+            vec![Err(UrlError::Transport("405".to_string()))],
+            vec![Ok(response_at(
+                200,
+                Some("application/pdf"),
+                "https://127.0.0.1/secret.pdf",
+                PDF_BYTES,
+            ))],
+        );
+
+        let error = resolve_url("https://example.test/paper.pdf", &fetcher)
+            .expect_err("a redirect to loopback must not be imported");
+
+        assert!(
+            matches!(error, UrlError::Validation(ref message) if message.contains("private")),
+            "unexpected error: {error:?}"
+        );
+    }
+
+    #[test]
+    fn a_redirect_that_leaves_https_is_refused() {
+        let fetcher = ScriptedFetcher::new(
+            vec![Err(UrlError::Transport("405".to_string()))],
+            vec![Ok(response_at(
+                200,
+                Some("application/pdf"),
+                "http://example.test/paper.pdf",
+                PDF_BYTES,
+            ))],
+        );
+
+        let error = resolve_url("https://example.test/paper.pdf", &fetcher)
+            .expect_err("a redirect to http must not be imported");
+
+        assert!(matches!(error, UrlError::Validation(_)));
+    }
+
+    #[test]
+    fn a_private_citation_pdf_url_is_refused_before_it_is_fetched() {
+        const PRIVATE_PDF_LANDING: &str = r#"<html><head>
+  <meta name="citation_title" content="A paper with a private PDF">
+  <meta name="citation_pdf_url" content="https://192.168.1.10/paper.pdf">
+</head><body></body></html>"#;
+
+        let fetcher = ScriptedFetcher::new(
+            vec![Ok(response(200, Some("text/html"), b""))],
+            vec![Ok(response(
+                200,
+                Some("text/html"),
+                PRIVATE_PDF_LANDING.as_bytes(),
+            ))],
+        );
+
+        let error = resolve_url("https://example.test/article", &fetcher)
+            .expect_err("a private PDF link must be refused");
+
+        assert!(matches!(error, UrlError::Validation(_)));
+        assert_eq!(
+            fetcher.requested().len(),
+            2,
+            "the private PDF link must not be fetched"
+        );
     }
 
     #[test]

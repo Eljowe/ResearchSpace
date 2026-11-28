@@ -376,10 +376,10 @@ mod tests {
     use crate::db::projects;
     use crate::db::sources_list::{self, SortOrder, SourceSort};
     use crate::error::ErrorCode;
-    use crate::metadata::url::{FetchedResponse, UrlFetcher};
+    use crate::metadata::url::{FetchedResponse, HostPolicy, UrlFetcher};
     use crate::testing::TempDir;
     use std::collections::VecDeque;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     const PDF_BYTES: &[u8] = b"%PDF-1.4\n\
 1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
@@ -444,6 +444,21 @@ trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n";
                     })
                 })
                 .unwrap_or(Err(UrlError::Transport("no scripted GET".to_string())))
+        }
+
+        fn check_target(&self, url: &str) -> Result<(), UrlError> {
+            // These tests are about staging, not the address policy: every host
+            // they name resolves to one public address, never to the network.
+            HostPolicy::with_resolver(Arc::new(PublicResolver)).check(url)
+        }
+    }
+
+    /// Resolves every name to one public address, so no test touches DNS.
+    struct PublicResolver;
+
+    impl crate::metadata::url::HostResolver for PublicResolver {
+        fn resolve(&self, _host: &str, _port: u16) -> Result<Vec<std::net::IpAddr>, UrlError> {
+            Ok(vec![std::net::IpAddr::from([93, 184, 216, 34])])
         }
     }
 
