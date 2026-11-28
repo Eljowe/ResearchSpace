@@ -10,12 +10,13 @@
 //! migration should move the wrapper into a dedicated `brief_json` column.
 //!
 //! Anchors are real `anchors` rows with `owner_kind = 'brief_claim'` and
-//! `owner_id = <claim id>`, matching the DDL CHECK and the contracts in
-//! `src/services/contracts.ts`. The DDL has no brief-id column on `anchors`, so
-//! a save replaces every brief-owned anchor of the source in the same
-//! transaction; anchors owned by annotations or note refs are never touched.
-//! A claim's section id is not stored on the anchor (it would have to point at
-//! a persisted `sections` row); it is derived from the stored brief body on read.
+//! `owner_id = <brief id>:<claim id>`, matching the DDL CHECK and the contracts
+//! in `src/services/contracts.ts`. The DDL has no brief-id column on `anchors`,
+//! so a save replaces exactly the anchors whose `owner_id` carries the id of the
+//! brief row it upserts; another brief of the same source keeps its own, and
+//! anchors owned by annotations or note refs are never touched. A claim's
+//! section id is not stored on the anchor (it would have to point at a persisted
+//! `sections` row); it is derived from the stored brief body on read.
 
 use rusqlite::{named_params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -543,8 +544,8 @@ pub fn list_briefs(
     Ok(records)
 }
 
-/// One transaction: replace the source's brief-owned anchors, upsert the row,
-/// insert the new anchors. A failure after the brief write rolls both back.
+/// One transaction: upsert the row, replace only its own anchors, insert the
+/// new ones. A failure after the brief write rolls both back.
 pub fn save_brief(
     connection: &Connection,
     input: &NewBrief<'_>,
@@ -552,8 +553,12 @@ pub fn save_brief(
 ) -> Result<BriefRecord, DbError> {
     let transaction = connection.unchecked_transaction()?;
 
-    anchors::delete_brief_anchors(&transaction, input.source_id)?;
     let stored = upsert_brief(&transaction, input)?;
+
+    // The upsert keeps the existing row's id on a cache-key conflict, so this
+    // removes exactly the anchors of the brief this save replaces. A different
+    // model or content hash is another brief and keeps its anchors.
+    anchors::delete_brief_anchors(&transaction, &stored.id)?;
 
     for anchor in anchors {
         anchors::insert_anchor(
@@ -597,7 +602,7 @@ pub fn delete_briefs_for_source(
     source_id: &str,
 ) -> Result<usize, DbError> {
     let transaction = connection.unchecked_transaction()?;
-    anchors::delete_brief_anchors(&transaction, source_id)?;
+    anchors::delete_brief_anchors_for_source(&transaction, source_id)?;
     let removed = transaction.execute(
         "DELETE FROM briefs WHERE source_id = :source_id",
         named_params! { ":source_id": source_id },
@@ -896,7 +901,7 @@ mod tests {
     }
 
     #[test]
-    fn a_save_replaces_stale_brief_anchors_but_keeps_annotation_anchors() {
+    fn a_resave_replaces_its_own_brief_anchors_but_keeps_annotation_anchors() {
         let (_temp, db) = open("briefs-stale");
         insert_source(&db, "src-1");
         let rects = rects();
@@ -928,7 +933,8 @@ mod tests {
         let anchors = [brief_anchor(&rects)];
         db.with_connection(|connection| {
             save_brief(connection, &new_brief("hash-a", None), &anchors)?;
-            save_brief(connection, &new_brief("hash-b", None), &anchors)?;
+            // The same cache key replaces the same brief row and its anchors.
+            save_brief(connection, &new_brief("hash-a", None), &anchors)?;
 
             let brief_owned: i64 = connection.query_row(
                 "SELECT COUNT(*) FROM anchors WHERE owner_kind = 'brief_claim'",
@@ -942,6 +948,55 @@ mod tests {
             Ok(())
         })
         .expect("the saves should run");
+    }
+
+    #[test]
+    fn saving_a_second_brief_keeps_the_first_briefs_anchors() {
+        let (_temp, db) = open("briefs-second-model");
+        insert_source(&db, "src-1");
+        let rects = rects();
+        let anchors = [brief_anchor(&rects)];
+
+        let (first, second) = db
+            .with_connection(|connection| {
+                let first = save_brief(connection, &new_brief("hash-a", None), &anchors)?;
+                let mut other_model = new_brief("hash-a", None);
+                other_model.model = "other-model";
+                let second = save_brief(connection, &other_model, &anchors)?;
+                Ok((first, second))
+            })
+            .expect("both briefs should save");
+
+        assert_ne!(first.id, second.id, "a different model is another brief");
+
+        let (first_anchors, second_anchors) = db
+            .with_connection(|connection| {
+                let first = get_brief(
+                    connection,
+                    "src-1",
+                    Some(BriefCacheKey {
+                        content_hash: "hash-a",
+                        prompt_version: "brief@1",
+                        model: "mock-document",
+                    }),
+                )?
+                .expect("the first brief should still exist");
+                let second = get_brief(
+                    connection,
+                    "src-1",
+                    Some(BriefCacheKey {
+                        content_hash: "hash-a",
+                        prompt_version: "brief@1",
+                        model: "other-model",
+                    }),
+                )?
+                .expect("the second brief should exist");
+                Ok((first.anchors.len(), second.anchors.len()))
+            })
+            .expect("the briefs should be readable");
+
+        assert_eq!(first_anchors, 1, "the first brief keeps its anchor");
+        assert_eq!(second_anchors, 1, "the second brief has its own anchor");
     }
 
     #[test]

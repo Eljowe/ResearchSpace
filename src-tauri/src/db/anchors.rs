@@ -181,12 +181,28 @@ pub fn get_anchor(connection: &Connection, id: &str) -> Result<Option<AnchorRow>
     Ok(row)
 }
 
-/// Deletes every brief-claim anchor of one source.
+/// Deletes every brief-claim anchor belonging to one stored brief.
 ///
-/// A brief save replaces the source's brief-owned anchors in its own
-/// transaction, so a stale quote can never survive a regeneration. Anchors
-/// owned by annotations or note references are untouched.
-pub fn delete_brief_anchors(connection: &Connection, source_id: &str) -> Result<usize, DbError> {
+/// `owner_id` is `<brief id>:<claim id>`, so the brief id plus its colon select
+/// exactly the anchors that save is about to replace. Another brief of the same
+/// source (a different model or cache key) keeps its anchors, and anchors owned
+/// by annotations or note references are never touched.
+pub fn delete_brief_anchors(connection: &Connection, brief_id: &str) -> Result<usize, DbError> {
+    let prefix = format!("{brief_id}:");
+    let removed = connection.execute(
+        "DELETE FROM anchors
+          WHERE owner_kind = 'brief_claim'
+            AND substr(owner_id, 1, length(:prefix)) = :prefix",
+        named_params! { ":prefix": prefix },
+    )?;
+    Ok(removed)
+}
+
+/// Deletes every brief-claim anchor of one source, for when all its briefs go.
+pub fn delete_brief_anchors_for_source(
+    connection: &Connection,
+    source_id: &str,
+) -> Result<usize, DbError> {
     let removed = connection.execute(
         "DELETE FROM anchors WHERE source_id = :source_id AND owner_kind = 'brief_claim'",
         named_params! { ":source_id": source_id },
