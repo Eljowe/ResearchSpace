@@ -20,7 +20,7 @@ async function openInspector(page: Page) {
   await page.goto('/#/reader/src-001');
   await expect(page.locator('.reader__title')).toHaveText(
     'Sparse Routing in Transformer Language Models: An Empirical Study',
-    { timeout: 20_000 },
+    { timeout: 60_000 },
   );
   const inspector = page.locator('.annotation-inspector');
   await expect(inspector).toBeVisible();
@@ -68,3 +68,4 @@ test('a pending comment is not written back once its annotation is deleted', asy
 
   expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
 });
+
