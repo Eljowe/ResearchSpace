@@ -19,7 +19,7 @@
  * `anchors` table stays the renderer's responsibility.
  */
 
-import { citeKey } from '../csl/citeKey';
+import { uniqueCiteKey } from '../csl/citeKey';
 import type { CslItem } from '../csl/types';
 import type { Source } from '../db/types';
 import type { StoredAnchor } from './reanchor';
@@ -211,8 +211,15 @@ export function backlinkRowsForSource(
  * The library fields a note source exposes. Mirrors `citationKeyFor` in
  * `features/notes/NotesPage.tsx`, which now delegates here so the notes screen
  * and the browser reference store cannot drift.
+ *
+ * `taken` holds keys already used by the other sources in the same library, so
+ * a derived collision gets the same `a`/`b` suffix as an export. A stored
+ * desktop key is never passed here, so it is never rewritten.
  */
-export function noteRefSourceFor(source: Source): NoteRefSource {
+export function noteRefSourceFor(
+  source: Source,
+  taken: Iterable<string> = [],
+): NoteRefSource {
   const author = source.authors[0] ?? 'Unknown';
   const parts = author.split(' ').filter((part) => part.length > 0);
   const family = parts[parts.length - 1] ?? author;
@@ -226,5 +233,19 @@ export function noteRefSourceFor(source: Source): NoteRefSource {
   };
   if (source.year !== null) entry.issued = { year: source.year };
 
-  return { id: source.id, citeKey: citeKey(entry) };
+  return { id: source.id, citeKey: uniqueCiteKey(entry, taken) };
+}
+
+/**
+ * Every browser source as a note-ref source, in repository order, with
+ * deterministic keys: the second of two otherwise identical papers gets the
+ * suffixed key its export uses.
+ */
+export function noteRefSourcesFor(sources: readonly Source[]): NoteRefSource[] {
+  const used = new Set<string>();
+  return sources.map((source) => {
+    const ref = noteRefSourceFor(source, used);
+    used.add(ref.citeKey);
+    return ref;
+  });
 }

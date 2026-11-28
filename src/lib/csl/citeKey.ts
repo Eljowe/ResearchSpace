@@ -47,8 +47,13 @@ const STOPWORDS = new Set([
   'as',
 ]);
 
-/** Stable `firstAuthorYearFirstWord` key, e.g. `vaswani2017attention`. */
-export function citeKey(item: CslItem): string {
+interface CiteKeyParts {
+  family: string;
+  year: string;
+  keyword: string;
+}
+
+function citeKeyParts(item: CslItem): CiteKeyParts {
   const firstAuthor = families(item)[0] ?? '';
   const family = asciiWord(firstAuthor) || 'anon';
 
@@ -65,5 +70,61 @@ export function citeKey(item: CslItem): string {
     break;
   }
 
-  return `${family}${yearPart}${keyword || 'untitled'}`;
+  return { family, year: yearPart, keyword: keyword || 'untitled' };
+}
+
+function partsKey(parts: CiteKeyParts, suffix = ''): string {
+  return `${parts.family}${parts.year}${suffix}${parts.keyword}`;
+}
+
+/** Stable `firstAuthorYearFirstWord` key, e.g. `vaswani2017attention`. */
+export function citeKey(item: CslItem): string {
+  return partsKey(citeKeyParts(item));
+}
+
+/** 0 -> `a`, 25 -> `z`, 26 -> `aa`, 27 -> `ab`; mirrors the Rust generator. */
+function suffixLetters(index: number): string {
+  let remaining = index;
+  let letters = '';
+  for (;;) {
+    letters = String.fromCharCode(97 + (remaining % 26)) + letters;
+    if (remaining < 26) return letters;
+    remaining = Math.floor(remaining / 26) - 1;
+  }
+}
+
+/**
+ * The first cartesian key not in `taken`, with the collision suffix inserted
+ * after the year and before the keyword (`vaswani2017aattention`), matching
+ * `generate_cite_key` in `src-tauri/src/db/sources.rs`.
+ */
+export function uniqueCiteKey(item: CslItem, taken: Iterable<string>): string {
+  const parts = citeKeyParts(item);
+  const used = taken instanceof Set ? taken : new Set(taken);
+  const base = partsKey(parts);
+  if (!used.has(base)) return base;
+
+  for (let index = 0; ; index += 1) {
+    const candidate = partsKey(parts, suffixLetters(index));
+    if (!used.has(candidate)) return candidate;
+  }
+}
+
+/**
+ * Deterministic keys for a collection, in input order. Later colliding items
+ * get `a`, `b`, ... after the year, so a library whose stored keys are missing
+ * (the browser seam) still exports one unique key per paper.
+ */
+export function uniqueCiteKeys(
+  items: readonly CslItem[],
+  taken: Iterable<string> = [],
+): string[] {
+  const used = new Set(taken);
+  const keys: string[] = [];
+  for (const item of items) {
+    const key = uniqueCiteKey(item, used);
+    used.add(key);
+    keys.push(key);
+  }
+  return keys;
 }

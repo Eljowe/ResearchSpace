@@ -9,7 +9,7 @@
  */
 
 import { repository } from '../../db/memory';
-import { noteRefSourceFor } from '../../lib/anchor/noteRef';
+import { noteRefSourceFor, noteRefSourcesFor } from '../../lib/anchor/noteRef';
 import type { Source } from '../../lib/db/types';
 import type { SourceListRow } from '../../services/contracts';
 import { isTauriRuntime } from '../../services/ipc';
@@ -41,12 +41,16 @@ export function citationSourceFromRow(row: SourceListRow): CitationSource {
 
 /**
  * Browser source -> picker source. The repository stores no cite key, so the
- * canonical derivation used by `services/noteRefs` supplies it.
+ * canonical derivation used by `services/noteRefs` supplies it; `citeKey` lets
+ * a caller pass the collection-aware key from `noteRefSourcesFor`.
  */
-export function citationSourceFromSource(source: Source): CitationSource {
+export function citationSourceFromSource(
+  source: Source,
+  citeKey: string = noteRefSourceFor(source).citeKey,
+): CitationSource {
   return {
     id: source.id,
-    citeKey: noteRefSourceFor(source).citeKey,
+    citeKey,
     title: source.title,
     authors: [...source.authors],
     year: source.year,
@@ -61,7 +65,9 @@ export function citationSourceFromSource(source: Source): CitationSource {
  */
 export async function loadCitationSources(): Promise<CitationSource[]> {
   if (!isTauriRuntime()) {
-    return repository.listSources().map(citationSourceFromSource);
+    const sources = repository.listSources();
+    const keys = noteRefSourcesFor(sources);
+    return sources.map((source, index) => citationSourceFromSource(source, keys[index]?.citeKey));
   }
 
   const rows = await listSources();

@@ -24,6 +24,7 @@ import {
   backlinkRowsForSource,
   noteRefId,
   noteRefSourceFor,
+  noteRefSourcesFor,
   refsFromNoteBody,
   type BacklinkRow,
   type NoteRef,
@@ -64,7 +65,7 @@ export function resetBrowserNoteRefs(): void {
 }
 
 function browserSources(): NoteRefSource[] {
-  return repository.listSources().map(noteRefSourceFor);
+  return noteRefSourcesFor(repository.listSources());
 }
 
 function toRecord(ref: NoteRef): NoteRefRecord {

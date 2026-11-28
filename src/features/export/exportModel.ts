@@ -19,7 +19,7 @@
  * carry the full stored record; `cslRowToExportItem` is that path.
  */
 
-import { citeKey } from '../../lib/csl/citeKey';
+import { citeKey, uniqueCiteKeys } from '../../lib/csl/citeKey';
 import { cslItemSchema } from '../../lib/csl/schema';
 import type { CslItem, CslName, CslType } from '../../lib/csl/types';
 import type { Note, Source } from '../../lib/db/types';
@@ -226,13 +226,28 @@ function scopeItems(
   }
 }
 
+/**
+ * The browser seam has no stored cite keys, so one is derived per source. A
+ * derived key is suffixed deterministically (`okafor2024asparse`) when two
+ * papers would otherwise collide, in repository order, so the exported `.bib`
+ * and `.ris` keep one distinct key per paper.
+ */
+function derivedItems(sources: readonly Source[]): ExportItem[] {
+  const items = sources.map(sourceToExportItem);
+  const keys = uniqueCiteKeys(items);
+  return items.map((item, index) => ({
+    ...item,
+    'citation-key': keys[index] ?? item['citation-key'],
+  }));
+}
+
 /** The CSL items an export scope covers, in repository order. */
 export function resolveItems(
   scope: ExportScope,
   sources: readonly Source[],
   notes: readonly Note[],
 ): ExportItem[] {
-  return scopeItems(sources.map(sourceToExportItem), scope, notes);
+  return scopeItems(derivedItems(sources), scope, notes);
 }
 
 /** The same scope over full stored CSL rows from `sources_csl_list`. */

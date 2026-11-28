@@ -4,6 +4,7 @@ import {
   noteRefForInsert,
   noteRefId,
   noteRefSourceFor,
+  noteRefSourcesFor,
   normalizeNoteRefLocator,
   parseNoteRefMarker,
   refsFromNoteBody,
@@ -187,5 +188,27 @@ describe('noteRefSourceFor', () => {
       id: 'src-001',
       citeKey: 'okafor2024sparse',
     });
+  });
+});
+
+describe('noteRefSourcesFor', () => {
+  it('gives two colliding sources distinct keys in repository order', () => {
+    const first: Source = {
+      id: 'src-001',
+      title: 'Sparse Routing in Transformer Language Models',
+      authors: ['Mira Okafor'],
+      year: 2024,
+      venue: 'TMLR',
+      status: 'read',
+      tags: [],
+      kind: 'pdf',
+      addedAt: '2026-10-02T09:14:00.000Z',
+    };
+    const second: Source = { ...first, id: 'src-002' };
+
+    expect(noteRefSourcesFor([first, second])).toEqual([
+      { id: 'src-001', citeKey: 'okafor2024sparse' },
+      { id: 'src-002', citeKey: 'okafor2024asparse' },
+    ]);
   });
 });

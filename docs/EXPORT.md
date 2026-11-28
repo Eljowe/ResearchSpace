@@ -151,11 +151,19 @@ non-latin  -> transliterate via a small mapping; fallback "ref" + short id
 Collision handling:
 
 1. If the key is free among non-deleted sources, use it.
-2. Otherwise append `a`, `b`, ... to the year (`smith2020a`), then to the whole key (`smith2020aa`).
+2. Otherwise insert `a`, `b`, ... after the year and before the keyword
+   (`vaswani2017aattention`; after `z` comes `aa`). This is the order
+   `generate_cite_key` in `src-tauri/src/db/sources.rs` uses.
 3. Regeneration is explicit (metadata edit shows the key with a "regenerate" button). Changing a key rewrites `note_refs.cite_key` and the note body's `[@old]` markers in one transaction after confirmation, because a broken citation is worse than an ugly key.
 4. Duplicate keys in imported `.bib` are suffixed on import; the import report lists both.
 
-`citeKey(item)` is pure in `src/lib/csl/citeKey.ts` and takes the set of existing keys, so exports of a library with pre-existing collisions are deterministic.
+`citeKey(item)` is pure in `src/lib/csl/citeKey.ts`; `uniqueCiteKey(item, taken)`
+and `uniqueCiteKeys(items, taken)` apply the same suffix against a set of used
+keys. Paths that derive keys without a stored `sources.cite_key` (the browser
+library export, note refs and citation picker) use the collection helpers in
+repository order, so two papers that would share a base key export as
+`okafor2024sparse` and `okafor2024asparse`. Stored keys are authoritative: an
+export writes `citation-key` verbatim and never re-derives a desktop key.
 
 ## 6. Export scopes
 
@@ -270,7 +278,7 @@ The export dialog shows "N items have incomplete metadata" with a link to filter
 
 - Round trip: `BibTeX fixture -> CSL -> BibTeX` preserves author family/given, title case, year, DOI, pages.
 - Style snapshots: one 6-item fixture library rendered in all five CSL styles; snapshots reviewed on change.
-- Key collisions: three `smith2020` papers produce `smith2020`, `smith2020a`, `smith2020b` in insertion order.
+- Key collisions: three papers with the same first author, year and title word produce `smith2020alpha`, `smith2020aalpha`, `smith2020balpha` in insertion order; stored keys are never re-derived by an export.
 - Cited-only: notes citing 2 of 10 papers export 2 entries plus a report of unknown markers.
 - Unicode: names with diacritics survive BibTeX (UTF-8, no LaTeX escaping beyond citation-js defaults).
 - Empty library: export buttons disabled with a reason; direct call returns `E_EXPORT` with a clear message.

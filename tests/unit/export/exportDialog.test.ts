@@ -158,12 +158,14 @@ describe('scope resolution', () => {
     });
   });
 
-  it('keeps duplicate derived keys instead of deduping them (M5-02 owns policy)', async () => {
+  it('suffixes a duplicate derived key so BibTeX keys stay unique', async () => {
     const twin = source('s5', 'Mira Okafor', 'Sparse Routing in Transformer Language Models', 2024);
     const built = await buildExport(library, [...sources, twin], notes, 'bibtex');
 
     expect(built.count).toBe(5);
-    expect(built.text.match(/\{okafor2024sparse,/g)).toHaveLength(2);
+    expect(built.text).toContain('{okafor2024sparse,');
+    expect(built.text).toContain('{okafor2024asparse,');
+    expect(built.text.match(/\{okafor2024sparse,/g)).toHaveLength(1);
   });
 });
 
