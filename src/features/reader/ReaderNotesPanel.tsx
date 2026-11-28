@@ -34,6 +34,11 @@ import {
   withSourceMarker,
   type ReaderNoteRow,
 } from './readerNotesModel';
+import {
+  clearReaderComposerDraft,
+  readReaderComposerDraft,
+  writeReaderComposerDraft,
+} from './readerComposerDraft';
 import './reader-notes.css';
 
 const SAVED_FLASH_MS = 1600;
@@ -80,8 +85,12 @@ export function ReaderNotesPanel({
   const [reloadToken, setReloadToken] = useState(0);
 
   const [composerOpen, setComposerOpen] = useState(true);
-  const [composerTitle, setComposerTitle] = useState('');
-  const [composerBody, setComposerBody] = useState('');
+  const [composerTitle, setComposerTitle] = useState(
+    () => readReaderComposerDraft(sourceId)?.title ?? '',
+  );
+  const [composerBody, setComposerBody] = useState(
+    () => readReaderComposerDraft(sourceId)?.body ?? '',
+  );
   const [composerHint, setComposerHint] = useState<string | null>(null);
   const [composerError, setComposerError] = useState<string | null>(null);
   const [composerSaving, setComposerSaving] = useState(false);
@@ -117,15 +126,30 @@ export function ReaderNotesPanel({
     };
   }, [reloadToken, sourceId]);
 
-  // A draft belongs to the paper it was written on. Switching papers while the
-  // panel stays mounted clears it instead of saving it against the new source.
+  // A draft belongs to the paper it was written on. Switching papers loads that
+  // paper's own draft instead of clearing the composer, so nothing typed is lost
+  // and nothing leaks onto the new source.
+  const skipDraftWrite = useRef(false);
   useEffect(() => {
+    // This commit still renders the previous paper's text; do not write it under
+    // the new source's key. The next commit carries the loaded draft.
+    skipDraftWrite.current = true;
+    const draft = readReaderComposerDraft(sourceId);
     setExpandedId(null);
-    setComposerTitle('');
-    setComposerBody('');
+    setComposerTitle(draft?.title ?? '');
+    setComposerBody(draft?.body ?? '');
     setComposerHint(null);
     setComposerError(null);
   }, [sourceId]);
+
+  // Every keystroke updates this paper's draft; an empty composer removes it.
+  useEffect(() => {
+    if (skipDraftWrite.current) {
+      skipDraftWrite.current = false;
+      return;
+    }
+    writeReaderComposerDraft(sourceId, composerTitle, composerBody);
+  }, [composerBody, composerTitle, sourceId]);
 
   useEffect(() => {
     if (!composerOpen || !focusComposerOnOpen.current) return;
@@ -220,6 +244,16 @@ export function ReaderNotesPanel({
     setComposerOpen(true);
   };
 
+  /** Throw the kept draft away; the composer starts empty again. */
+  const discardComposer = (): void => {
+    setComposerTitle('');
+    setComposerBody('');
+    setComposerHint(null);
+    setComposerError(null);
+    clearReaderComposerDraft(sourceId);
+    titleRef.current?.focus();
+  };
+
   const handleSaved = useCallback(
     (saved: NoteRecord): void => {
       setNotes((current) =>
@@ -291,8 +325,22 @@ export function ReaderNotesPanel({
               <button type="submit" className="btn btn--primary btn--sm" disabled={composerSaving}>
                 {composerSaving ? 'Saving…' : 'Save note'}
               </button>
+              <button
+                type="button"
+                className="btn btn--sm btn--ghost"
+                onClick={discardComposer}
+                disabled={
+                  composerSaving || (composerTitle.length === 0 && composerBody.length === 0)
+                }
+              >
+                Discard
+              </button>
               <span className="field__hint">Ctrl+Enter saves</span>
             </div>
+
+            <p className="field__hint">
+              A draft is kept for this paper until you save or discard it.
+            </p>
 
             {source === null ? (
               <p className="field__hint">
