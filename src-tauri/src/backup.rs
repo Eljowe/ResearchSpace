@@ -28,12 +28,14 @@
 //!   failure leaves no half-written `researchspace-backup-*` folder.
 //! - Restore validates the folder (database present and readable, `sources/`
 //!   present, schema version known to this build) **before it touches live data**.
-//!   It then copies the archive into a staging directory, closes the database
-//!   connection, moves the live database and `sources/` into
-//!   `pre-restore-<timestamp>/`, moves the staged files in, and reopens (migrating
-//!   an older schema forward). The pre-restore folder is kept.
-//! - A failure during the swap rolls the live files back out of the pre-restore
-//!   folder and reopens the database.
+//!   It then copies the archive into a staging directory and runs `quick_check`
+//!   on the staged database, closes the database connection, moves the live
+//!   database and `sources/` into `pre-restore-<timestamp>/`, moves the staged
+//!   files in, and reopens (migrating an older schema forward).
+//! - A failure during the swap, or a reopened database that cannot be opened or
+//!   migrated, rolls the live files back out of the pre-restore folder and
+//!   reopens the previous database, so the app is never left without a library.
+//!   The pre-restore folder is kept.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -228,6 +230,13 @@ pub fn restore_backup(
         let _ = fs::remove_dir_all(&stage);
         return Err(error);
     }
+    // `user_version` proves only that the header is readable. Check the staged
+    // b-trees before live data is moved aside, so a damaged database is refused
+    // while the previous library is still in place.
+    if let Err(error) = verify_database(&stage.join(DB_FILE_NAME)) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(error);
+    }
 
     let safety = unique_child(
         data_dir,
@@ -244,7 +253,13 @@ pub fn restore_backup(
     }
     let _ = fs::remove_dir_all(&stage);
 
-    let report = db.reopen()?;
+    let report = match db.reopen() {
+        Ok(report) => report,
+        // The swapped-in database was accepted by `quick_check` but cannot be
+        // opened or migrated. The previous library is untouched in `safety`;
+        // putting it back is the only state that keeps the app usable.
+        Err(error) => return Err(roll_back_after_failed_reopen(db, data_dir, &safety, error)),
+    };
 
     Ok(RestoreResult {
         restored_from: backup_dir.to_string_lossy().into_owned(),
@@ -388,6 +403,30 @@ fn read_schema_version(db_file: &Path) -> Result<i64, BackupError> {
     Ok(version)
 }
 
+/// Runs `PRAGMA quick_check` on a database file and refuses a damaged one.
+///
+/// A readable header and `user_version` are not proof that the b-trees are
+/// sound; detecting damage after the swap would leave the live library gone.
+fn verify_database(db_file: &Path) -> Result<(), BackupError> {
+    let connection = Connection::open_with_flags(db_file, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| {
+            BackupError::Corrupt(format!("The backup database cannot be opened: {error}"))
+        })?;
+    let result: String = connection
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .map_err(|error| {
+            BackupError::Corrupt(format!(
+                "The backup database failed its consistency check: {error}"
+            ))
+        })?;
+    if result != "ok" {
+        return Err(BackupError::Corrupt(format!(
+            "The backup database failed its consistency check: {result}"
+        )));
+    }
+    Ok(())
+}
+
 fn fill_stage(backup_dir: &Path, stage: &Path) -> Result<(), BackupError> {
     fs::create_dir_all(stage)?;
     fs::copy(backup_dir.join(DB_FILE_NAME), stage.join(DB_FILE_NAME))?;
@@ -440,6 +479,50 @@ fn swap_in(db: &Db, data_dir: &Path, stage: &Path, safety: &Path) -> Result<(), 
 fn roll_back(data_dir: &Path, safety: &Path, moved: &[String]) {
     for name in moved.iter().rev() {
         let _ = fs::rename(safety.join(name), data_dir.join(name));
+    }
+}
+
+/// Puts the pre-restore copy back after the restored database failed to open.
+///
+/// The swapped-in files are the only thing in `data_dir`, so they are removed
+/// first; the previous database and `sources/` tree then move back out of
+/// `safety` and the previous database is reopened.
+fn roll_back_after_failed_reopen(
+    db: &Db,
+    data_dir: &Path,
+    safety: &Path,
+    error: DbError,
+) -> BackupError {
+    let put_back = || -> Result<(), BackupError> {
+        for name in [
+            DB_FILE_NAME.to_string(),
+            format!("{DB_FILE_NAME}-wal"),
+            format!("{DB_FILE_NAME}-shm"),
+            SOURCES_DIR.to_string(),
+        ] {
+            let path = data_dir.join(&name);
+            if path.is_dir() {
+                fs::remove_dir_all(&path)?;
+            } else if path.exists() {
+                fs::remove_file(&path)?;
+            }
+        }
+        for entry in fs::read_dir(safety)? {
+            let entry = entry?;
+            fs::rename(entry.path(), data_dir.join(entry.file_name()))?;
+        }
+        db.reopen()?;
+        Ok(())
+    };
+
+    match put_back() {
+        Ok(()) => BackupError::Corrupt(format!(
+            "The restored database could not be opened ({error}); the previous library was put back."
+        )),
+        Err(rollback) => BackupError::Corrupt(format!(
+            "The restored database could not be opened ({error}), and the previous library could not be put back ({rollback}). Its files remain in {}.",
+            safety.display()
+        )),
     }
 }
 
@@ -726,6 +809,35 @@ mod tests {
         PathBuf::from(&info.path)
     }
 
+    /// Overwrites the header of the page that roots `table`, damaging a b-tree
+    /// while leaving page 1 and `user_version` readable.
+    fn corrupt_btree_page(path: &Path, table: &str) {
+        let (root, page_size) = {
+            let connection = Connection::open(path).expect("open the snapshot for reading");
+            let root: i64 = connection
+                .query_row(
+                    "SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .expect("the table root page should be known");
+            let page_size: i64 = connection
+                .query_row("PRAGMA page_size", [], |row| row.get(0))
+                .expect("the page size should be readable");
+            (root, page_size)
+        };
+
+        use std::io::{Seek, SeekFrom, Write};
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .expect("the snapshot should be writable");
+        file.seek(SeekFrom::Start(((root - 1) * page_size) as u64))
+            .expect("seek to the table root");
+        file.write_all(&[0xFF; 64])
+            .expect("damage the page header");
+    }
+
     #[test]
     fn round_trips_the_database_and_a_source_file() {
         let env = Env::new("backup-round-trip");
@@ -851,6 +963,87 @@ mod tests {
             .expect_err("a newer schema must be refused");
         assert!(matches!(error, BackupError::SchemaTooNew(_)));
         assert_eq!(env.title(), "Original title");
+    }
+
+    #[test]
+    fn refuses_a_snapshot_that_fails_quick_check_before_touching_live_data() {
+        let env = Env::new("backup-quick-check");
+        env.seed("Original title", b"%PDF-1.7 original bytes");
+
+        let destination = TempDir::new("backup-quick-check-destination");
+        let info = create_backup(&env.db, env.data.path(), destination.path())
+            .expect("the backup should be created");
+        let archive = path_of(&info);
+
+        corrupt_btree_page(&archive.join(DB_FILE_NAME), "sources");
+
+        let error = restore_backup(&env.db, env.data.path(), &archive)
+            .expect_err("a snapshot that fails quick_check must be refused");
+        match &error {
+            BackupError::Corrupt(message) => assert!(
+                message.contains("consistency check"),
+                "the refusal should name the failed check: {message}"
+            ),
+            other => panic!("unexpected error: {other}"),
+        }
+
+        assert_eq!(env.title(), "Original title");
+        assert_eq!(env.pdf(), b"%PDF-1.7 original bytes");
+        assert!(
+            fs::read_dir(env.data.path())
+                .expect("the data directory should be readable")
+                .all(|entry| !entry
+                    .expect("an entry should be readable")
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(PRE_RESTORE_PREFIX)),
+            "a snapshot refused before the swap writes no safety copy"
+        );
+    }
+
+    #[test]
+    fn puts_the_previous_library_back_when_the_restored_database_cannot_open() {
+        let env = Env::new("backup-reopen-failure");
+        env.seed("Original title", b"%PDF-1.7 original bytes");
+
+        let destination = TempDir::new("backup-reopen-failure-destination");
+        let info = create_backup(&env.db, env.data.path(), destination.path())
+            .expect("the backup should be created");
+        let archive = path_of(&info);
+
+        // Valid enough for `user_version` and `quick_check`, but migration 6
+        // reads `anchors`, which this snapshot no longer has.
+        {
+            let connection = Connection::open(archive.join(DB_FILE_NAME))
+                .expect("open the snapshot for rewriting");
+            connection
+                .execute_batch(
+                    "DROP TABLE anchors;
+                     DELETE FROM schema_migrations WHERE version = 6;
+                     PRAGMA user_version = 5;",
+                )
+                .expect("the snapshot should be damaged behind a known version");
+        }
+
+        let error = restore_backup(&env.db, env.data.path(), &archive)
+            .expect_err("a failed reopen must fail the restore");
+        match &error {
+            BackupError::Corrupt(message) => assert!(
+                message.contains("previous library was put back"),
+                "the refusal should say the previous library was restored: {message}"
+            ),
+            other => panic!("unexpected error: {other}"),
+        }
+
+        // The previous library, not the half-restored snapshot, is what is open.
+        assert_eq!(env.title(), "Original title");
+        assert_eq!(env.pdf(), b"%PDF-1.7 original bytes");
+        assert_eq!(
+            env.db
+                .schema_version()
+                .expect("the previous database should be open"),
+            6
+        );
     }
 
     #[test]
