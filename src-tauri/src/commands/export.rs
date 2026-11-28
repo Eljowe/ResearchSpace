@@ -19,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::json;
-use tauri::{Manager, State};
+use tauri::Manager;
 
 use crate::db::sources_list::{self, CslSourceRow};
 use crate::db::Db;
@@ -57,11 +57,16 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// that meant one project must not silently export the entire library. An
 /// unknown id is `E_NOT_FOUND` (see `db::sources_list::list_csl_sources`).
 #[tauri::command]
-pub fn sources_csl_list(
-    db: State<'_, Db>,
+pub async fn sources_csl_list(
+    app: tauri::AppHandle,
     project_id: Option<String>,
 ) -> Result<Vec<CslSourceRow>, CommandError> {
-    sources_csl_list_into(db.inner(), project_id.as_deref())
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Db>();
+        sources_csl_list_into(db.inner(), project_id.as_deref())
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The export list task failed: {error}")))?
 }
 
 pub(crate) fn sources_csl_list_into(
@@ -93,15 +98,19 @@ pub(crate) fn sources_csl_list_into(
 /// Writes one rendered export to an absolute path, replacing the target only
 /// once the new bytes are safely on disk.
 #[tauri::command]
-pub fn export_save(
+pub async fn export_save(
     app: tauri::AppHandle,
     path: String,
     contents: String,
 ) -> Result<ExportSaveResult, CommandError> {
-    let app_data_dir = app.path().app_data_dir().map_err(|error| {
-        CommandError::internal(format!("Cannot resolve the app data directory: {error}"))
-    })?;
-    export_save_into(&path, &contents, Some(&app_data_dir))
+    tauri::async_runtime::spawn_blocking(move || {
+        let app_data_dir = app.path().app_data_dir().map_err(|error| {
+            CommandError::internal(format!("Cannot resolve the app data directory: {error}"))
+        })?;
+        export_save_into(&path, &contents, Some(&app_data_dir))
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The export write task failed: {error}")))?
 }
 
 /// Validates the target and body, then performs the atomic write.

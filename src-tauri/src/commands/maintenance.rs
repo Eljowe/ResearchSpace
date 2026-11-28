@@ -18,7 +18,7 @@
 
 use serde::Serialize;
 use serde_json::json;
-use tauri::{Manager, State};
+use tauri::Manager;
 
 use crate::db::maintenance::{delete_source_row, list_deleted_source_ids, live_file_refs};
 use crate::db::{Db, DbError};
@@ -59,22 +59,26 @@ fn database_error(error: DbError) -> CommandError {
 
 /// Sums the files of every soft-deleted source.
 #[tauri::command]
-pub fn maintenance_deleted_summary(
+pub async fn maintenance_deleted_summary(
     app: tauri::AppHandle,
-    db: State<'_, Db>,
 ) -> Result<DeletedSummary, CommandError> {
-    let store = open_store(&app)?;
-    summary_into(db.inner(), &store)
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = open_store(&app)?;
+        summary_into(app.state::<Db>().inner(), &store)
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The maintenance task failed: {error}")))?
 }
 
 /// Removes every soft-deleted source's files and row, one id at a time.
 #[tauri::command]
-pub fn maintenance_purge(
-    app: tauri::AppHandle,
-    db: State<'_, Db>,
-) -> Result<PurgeResult, CommandError> {
-    let store = open_store(&app)?;
-    purge_into(db.inner(), &store)
+pub async fn maintenance_purge(app: tauri::AppHandle) -> Result<PurgeResult, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = open_store(&app)?;
+        purge_into(app.state::<Db>().inner(), &store)
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The purge task failed: {error}")))?
 }
 
 fn open_store(app: &tauri::AppHandle) -> Result<Store, CommandError> {

@@ -26,13 +26,13 @@ use serde_json::Value;
 use tauri::Manager;
 use uuid::Uuid;
 
-use crate::commands::import::{import_pdf_into, ImportResult};
+use crate::commands::import::{import_pdf_into, lock_imports, ImportResult};
 use crate::db::merge::{self, DuplicateCandidate};
 use crate::db::sources;
 use crate::db::{Db, DbError};
 use crate::error::CommandError;
 use crate::metadata::convert::CslItem;
-use crate::metadata::url::{self, ReqwestUrlFetcher, UrlError, UrlFetcher};
+use crate::metadata::url::{self, ReqwestUrlFetcher, UrlError};
 use crate::store::Store;
 
 /// Whether the URL's PDF was new or already known.
@@ -75,32 +75,52 @@ pub async fn import_url(
     app: tauri::AppHandle,
     url: String,
 ) -> Result<UrlImportResult, CommandError> {
+    // The download runs outside the import lock, so a slow server never blocks
+    // a local import; only the database and store writes below are serialised.
+    let resolved = tauri::async_runtime::spawn_blocking(move || {
+        let fetcher = ReqwestUrlFetcher::new().map_err(CommandError::from)?;
+        url::resolve_url(&url, &fetcher).map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The URL import task failed: {error}")))??;
+
     tauri::async_runtime::spawn_blocking(move || {
         let data_dir = app.path().app_data_dir().map_err(|error| {
             CommandError::internal(format!("Cannot resolve the app data directory: {error}"))
         })?;
         let store = Store::open(data_dir)?;
-        let fetcher = ReqwestUrlFetcher::new().map_err(CommandError::from)?;
         let database = app.state::<Db>();
-        import_url_into(database.inner(), &store, &url, &fetcher)
+        let _guard = lock_imports();
+        import_resolved_into(database.inner(), &store, resolved)
     })
     .await
     .map_err(|error| CommandError::internal(format!("The URL import task failed: {error}")))?
 }
 
 /// The command body, testable with a scripted fetcher and a temp store.
+#[cfg(test)]
 pub(crate) fn import_url_into(
     db: &Db,
     store: &Store,
     url: &str,
-    fetcher: &dyn UrlFetcher,
+    fetcher: &dyn url::UrlFetcher,
 ) -> Result<UrlImportResult, CommandError> {
-    let url::UrlResolution {
+    let resolved = url::resolve_url(url, fetcher).map_err(CommandError::from)?;
+    let _guard = lock_imports();
+    import_resolved_into(db, store, resolved)
+}
+
+/// Records an already fetched URL result: PDF bytes through the local import
+/// path, or a metadata-only source when the page carried no PDF.
+pub(crate) fn import_resolved_into(
+    db: &Db,
+    store: &Store,
+    url::UrlResolution {
         resolved_url,
         pdf,
         metadata,
-    } = url::resolve_url(url, fetcher).map_err(CommandError::from)?;
-
+    }: url::UrlResolution,
+) -> Result<UrlImportResult, CommandError> {
     if let Some(bytes) = pdf {
         let imported = import_pdf_bytes(db, store, &bytes)?;
         let (source_id, status) = match imported {
@@ -356,7 +376,7 @@ mod tests {
     use crate::db::projects;
     use crate::db::sources_list::{self, SortOrder, SourceSort};
     use crate::error::ErrorCode;
-    use crate::metadata::url::FetchedResponse;
+    use crate::metadata::url::{FetchedResponse, UrlFetcher};
     use crate::testing::TempDir;
     use std::collections::VecDeque;
     use std::sync::Mutex;

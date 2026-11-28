@@ -119,12 +119,15 @@ pub fn source_fts_body_set(
 /// decoded is `failed`, and neither stops the sweep. A missing database row is
 /// not an error here: the sweep simply has nothing to update.
 #[tauri::command]
-pub fn sources_fts_backfill(
+pub async fn sources_fts_backfill(
     app: tauri::AppHandle,
-    db: State<'_, Db>,
 ) -> Result<SourcesBackfillResult, CommandError> {
-    let store = open_store(&app)?;
-    backfill_source_bodies(db.inner(), &store)
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = open_store(&app)?;
+        backfill_source_bodies(app.state::<Db>().inner(), &store)
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The backfill task failed: {error}")))?
 }
 
 /// Validates the id and cap, checks that the FTS row exists, stores the text,

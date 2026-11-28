@@ -45,7 +45,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use thiserror::Error;
 
-use crate::db::{Db, DbError, DB_FILE_NAME, MIGRATIONS};
+use crate::db::{Db, DbError, DbRestore, DB_FILE_NAME, MIGRATIONS};
 
 /// Prefix of a backup folder, matching the Settings panel and this module.
 pub const BACKUP_PREFIX: &str = "researchspace-backup-";
@@ -247,18 +247,25 @@ pub fn restore_backup(
         return Err(BackupError::Io(error));
     }
 
-    if let Err(error) = swap_in(db, data_dir, &stage, &safety) {
+    // One write gate spans the close, the file swap, and the reopen, so no
+    // command can read a half-swapped library.
+    let restore = db.restore_guard()?;
+    if let Err(error) = swap_in(&restore, data_dir, &stage, &safety) {
         let _ = fs::remove_dir_all(&stage);
         return Err(error);
     }
     let _ = fs::remove_dir_all(&stage);
 
-    let report = match db.reopen() {
+    let report = match restore.reopen() {
         Ok(report) => report,
         // The swapped-in database was accepted by `quick_check` but cannot be
         // opened or migrated. The previous library is untouched in `safety`;
         // putting it back is the only state that keeps the app usable.
-        Err(error) => return Err(roll_back_after_failed_reopen(db, data_dir, &safety, error)),
+        Err(error) => {
+            return Err(roll_back_after_failed_reopen(
+                &restore, data_dir, &safety, error,
+            ))
+        }
     };
 
     Ok(RestoreResult {
@@ -438,7 +445,12 @@ fn fill_stage(backup_dir: &Path, stage: &Path) -> Result<(), BackupError> {
 ///
 /// On any failure the moved files are restored and the database reopened, so an
 /// interrupted restore leaves the previous library in place.
-fn swap_in(db: &Db, data_dir: &Path, stage: &Path, safety: &Path) -> Result<(), BackupError> {
+fn swap_in(
+    db: &DbRestore<'_>,
+    data_dir: &Path,
+    stage: &Path,
+    safety: &Path,
+) -> Result<(), BackupError> {
     // Only the database, its WAL sidecars, and the sources tree are live state.
     let live_names = [
         DB_FILE_NAME.to_string(),
@@ -488,7 +500,7 @@ fn roll_back(data_dir: &Path, safety: &Path, moved: &[String]) {
 /// first; the previous database and `sources/` tree then move back out of
 /// `safety` and the previous database is reopened.
 fn roll_back_after_failed_reopen(
-    db: &Db,
+    db: &DbRestore<'_>,
     data_dir: &Path,
     safety: &Path,
     error: DbError,

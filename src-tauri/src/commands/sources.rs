@@ -275,16 +275,19 @@ pub struct SourcePdfResult {
 
 /// Reads one source's active stored PDF back for the reader.
 #[tauri::command]
-pub fn source_pdf_read(
+pub async fn source_pdf_read(
     app: tauri::AppHandle,
-    db: State<'_, Db>,
     source_id: String,
 ) -> Result<SourcePdfResult, CommandError> {
-    let data_dir = app.path().app_data_dir().map_err(|error| {
-        CommandError::internal(format!("Cannot resolve the app data directory: {error}"))
-    })?;
-    let store = Store::open(data_dir)?;
-    read_source_pdf_into(db.inner(), &store, &source_id)
+    tauri::async_runtime::spawn_blocking(move || {
+        let data_dir = app.path().app_data_dir().map_err(|error| {
+            CommandError::internal(format!("Cannot resolve the app data directory: {error}"))
+        })?;
+        let store = Store::open(data_dir)?;
+        read_source_pdf_into(app.state::<Db>().inner(), &store, &source_id)
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The PDF read task failed: {error}")))?
 }
 
 /// One `source_files` row as the read path needs it.

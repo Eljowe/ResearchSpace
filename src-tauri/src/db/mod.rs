@@ -23,7 +23,7 @@ pub mod sources_list;
 pub mod tags;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock, RwLockWriteGuard};
 
 use rusqlite::Connection;
 use thiserror::Error;
@@ -61,6 +61,10 @@ pub enum DbError {
 /// restored file. Every other command keeps using [`Db::with_connection`].
 pub struct Db {
     connection: Mutex<Option<Connection>>,
+    /// Held for reading by every [`Db::with_connection`] and for writing across
+    /// a restore swap, so no command observes a library whose files are being
+    /// moved between [`Db::restore_guard`] and its reopen.
+    restore: RwLock<()>,
     path: PathBuf,
 }
 
@@ -86,6 +90,7 @@ impl Db {
 
         Ok(Self {
             connection: Mutex::new(Some(connection)),
+            restore: RwLock::new(()),
             path,
         })
     }
@@ -102,6 +107,9 @@ impl Db {
         &self,
         query: impl FnOnce(&Connection) -> Result<T, DbError>,
     ) -> Result<T, DbError> {
+        // Read side of the restore gate: a restore holds the write side from
+        // closing the connection until the swapped files are open again.
+        let _gate = self.restore.read().map_err(|_| DbError::Lock)?;
         let guard = self.connection.lock().map_err(|_| DbError::Lock)?;
         let Some(connection) = guard.as_ref() else {
             return Err(DbError::Lock);
@@ -109,11 +117,26 @@ impl Db {
         query(connection)
     }
 
+    /// Locks the database for a restore swap.
+    ///
+    /// The returned guard holds the write gate, excluding every
+    /// [`Db::with_connection`] reader, until it is dropped. The caller can
+    /// [`DbRestore::close`], move files, and [`DbRestore::reopen`] without
+    /// re-acquiring the gate (a recursive write lock would deadlock).
+    pub fn restore_guard(&self) -> Result<DbRestore<'_>, DbError> {
+        let gate = self.restore.write().map_err(|_| DbError::Lock)?;
+        Ok(DbRestore {
+            db: self,
+            _gate: gate,
+        })
+    }
+
     /// Closes the connection, releasing its file handles.
     ///
-    /// Used only by restore, which cannot rename an open database on Windows.
-    /// Other commands fail with [`DbError::Lock`] until [`Db::reopen`] runs.
-    pub fn close(&self) -> Result<(), DbError> {
+    /// Runs under a restore guard, which cannot rename an open database on
+    /// Windows. Other commands fail with [`DbError::Lock`] until
+    /// [`DbRestore::reopen`] runs.
+    fn close_connection(&self) -> Result<(), DbError> {
         let mut guard = self.connection.lock().map_err(|_| DbError::Lock)?;
         // Dropping the connection checkpoints and closes the file.
         guard.take();
@@ -124,7 +147,7 @@ impl Db {
     ///
     /// A restored backup may be older than this build, so the normal forward
     /// migrations run here; a backup from a newer build is refused.
-    pub fn reopen(&self) -> Result<MigrationReport, DbError> {
+    fn reopen_connection(&self) -> Result<MigrationReport, DbError> {
         let mut guard = self.connection.lock().map_err(|_| DbError::Lock)?;
         if guard.is_some() {
             return Err(DbError::Config(
@@ -163,6 +186,28 @@ impl Db {
             let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
             Ok(version)
         })
+    }
+}
+
+/// Exclusive access to a closed database during a restore swap.
+///
+/// Holds the write side of [`Db`]'s restore gate, so every command using
+/// [`Db::with_connection`] waits or receives [`DbError::Lock`] until this guard
+/// is dropped. The close/swap/reopen sequence runs without re-taking the gate.
+pub struct DbRestore<'a> {
+    db: &'a Db,
+    _gate: RwLockWriteGuard<'a, ()>,
+}
+
+impl DbRestore<'_> {
+    /// Closes the connection and releases its file handles.
+    pub fn close(&self) -> Result<(), DbError> {
+        self.db.close_connection()
+    }
+
+    /// Reopens the swapped-in database and applies forward migrations.
+    pub fn reopen(&self) -> Result<MigrationReport, DbError> {
+        self.db.reopen_connection()
     }
 }
 

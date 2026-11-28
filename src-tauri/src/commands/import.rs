@@ -13,6 +13,7 @@
 
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 
 use serde::Serialize;
 use tauri::Manager;
@@ -59,16 +60,35 @@ pub enum ImportResult {
 }
 
 #[tauri::command]
-pub fn import_pdf(
-    app: tauri::AppHandle,
-    db: tauri::State<'_, Db>,
-    path: String,
-) -> Result<ImportResult, CommandError> {
-    let data_dir = app.path().app_data_dir().map_err(|error| {
-        CommandError::internal(format!("Cannot resolve the app data directory: {error}"))
-    })?;
-    let store = Store::open(data_dir)?;
-    import_pdf_into(db.inner(), &store, Path::new(&path))
+pub async fn import_pdf(app: tauri::AppHandle, path: String) -> Result<ImportResult, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let data_dir = app.path().app_data_dir().map_err(|error| {
+            CommandError::internal(format!("Cannot resolve the app data directory: {error}"))
+        })?;
+        let store = Store::open(data_dir)?;
+        let database = app.state::<Db>();
+        // One import at a time across the process: two files imported at once
+        // would race the duplicate check and the store copy for the same bytes.
+        let _guard = lock_imports();
+        import_pdf_into(database.inner(), &store, Path::new(&path))
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The import task failed: {error}")))?
+}
+
+/// Serialises the write half of every import (local file or URL).
+///
+/// The duplicate check and the store copy are two steps that assume no other
+/// import inserts the same bytes between them. The guard is held only around
+/// the work that touches the database and the store, never across a download.
+static IMPORT_LOCK: Mutex<()> = Mutex::new(());
+
+/// Blocks until any running import finishes. A poisoned lock is recovered: the
+/// next import still needs to run, and the database itself rejects bad state.
+pub(crate) fn lock_imports() -> MutexGuard<'static, ()> {
+    IMPORT_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Validates, hashes, deduplicates, copies, and records one PDF.

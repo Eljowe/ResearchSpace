@@ -18,14 +18,21 @@ use crate::error::CommandError;
 
 /// Writes a backup folder into `destination` on this machine.
 #[tauri::command]
-pub fn backup_create(
+pub async fn backup_create(
     app: tauri::AppHandle,
-    db: tauri::State<'_, Db>,
     destination: String,
 ) -> Result<BackupInfo, CommandError> {
-    let data_dir = data_dir(&app)?;
-    backup::create_backup(&db, &data_dir, std::path::Path::new(destination.trim()))
+    tauri::async_runtime::spawn_blocking(move || {
+        let data_dir = data_dir(&app)?;
+        backup::create_backup(
+            app.state::<Db>().inner(),
+            &data_dir,
+            std::path::Path::new(destination.trim()),
+        )
         .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The backup task failed: {error}")))?
 }
 
 /// Restores the backup folder at `path` over the live library.
@@ -33,22 +40,33 @@ pub fn backup_create(
 /// The previous database and `sources/` tree are kept in a `pre-restore-*`
 /// folder; its path is part of the result so Settings can show it.
 #[tauri::command]
-pub fn backup_restore(
+pub async fn backup_restore(
     app: tauri::AppHandle,
-    db: tauri::State<'_, Db>,
     path: String,
 ) -> Result<RestoreResult, CommandError> {
-    let data_dir = data_dir(&app)?;
-    backup::restore_backup(&db, &data_dir, std::path::Path::new(path.trim()))
+    tauri::async_runtime::spawn_blocking(move || {
+        let data_dir = data_dir(&app)?;
+        backup::restore_backup(
+            app.state::<Db>().inner(),
+            &data_dir,
+            std::path::Path::new(path.trim()),
+        )
         .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The restore task failed: {error}")))?
 }
 
 /// Lists `researchspace-backup-*` folders inside the app data directory,
 /// newest first.
 #[tauri::command]
-pub fn backup_list(app: tauri::AppHandle) -> Result<Vec<BackupInfo>, CommandError> {
-    let data_dir = data_dir(&app)?;
-    backup::list_backups(&data_dir).map_err(CommandError::from)
+pub async fn backup_list(app: tauri::AppHandle) -> Result<Vec<BackupInfo>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let data_dir = data_dir(&app)?;
+        backup::list_backups(&data_dir).map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The backup list task failed: {error}")))?
 }
 
 /// Lists the backup folders inside a folder the user chose, newest first.
@@ -56,8 +74,12 @@ pub fn backup_list(app: tauri::AppHandle) -> Result<Vec<BackupInfo>, CommandErro
 /// The folder must be absolute, exist, and be a directory; at most 200 entries
 /// are returned. The same validation as `backup_create`'s destination.
 #[tauri::command]
-pub fn backup_list_in(folder: String) -> Result<Vec<BackupInfo>, CommandError> {
-    backup::list_backups_in(std::path::Path::new(folder.trim())).map_err(CommandError::from)
+pub async fn backup_list_in(folder: String) -> Result<Vec<BackupInfo>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        backup::list_backups_in(std::path::Path::new(folder.trim())).map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The backup list task failed: {error}")))?
 }
 
 /// Restores the backup folder `name` directly inside `folder`, a location the
@@ -68,15 +90,23 @@ pub fn backup_list_in(folder: String) -> Result<Vec<BackupInfo>, CommandError> {
 /// itself passes the same validation as [`backup_restore`], and the swap is
 /// that same implementation.
 #[tauri::command]
-pub fn backup_restore_from(
+pub async fn backup_restore_from(
     app: tauri::AppHandle,
-    db: tauri::State<'_, Db>,
     folder: String,
     name: String,
 ) -> Result<RestoreResult, CommandError> {
-    let data_dir = data_dir(&app)?;
-    backup::restore_backup_from(&db, &data_dir, std::path::Path::new(folder.trim()), &name)
+    tauri::async_runtime::spawn_blocking(move || {
+        let data_dir = data_dir(&app)?;
+        backup::restore_backup_from(
+            app.state::<Db>().inner(),
+            &data_dir,
+            std::path::Path::new(folder.trim()),
+            &name,
+        )
         .map_err(CommandError::from)
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The restore task failed: {error}")))?
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, CommandError> {

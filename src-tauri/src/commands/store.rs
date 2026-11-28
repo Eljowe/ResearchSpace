@@ -21,13 +21,17 @@ pub struct StoredFile {
 }
 
 #[tauri::command]
-pub fn store_write(
+pub async fn store_write(
     app: tauri::AppHandle,
     id: String,
     bytes: Vec<u8>,
 ) -> Result<StoredFile, CommandError> {
-    let store = open_store(&app)?;
-    store_write_into(&store, &id, &bytes)
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = open_store(&app)?;
+        store_write_into(&store, &id, &bytes)
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The store write task failed: {error}")))?
 }
 
 /// Applies the renderer store's write policy: a PDF inside the import cap, into
@@ -59,16 +63,24 @@ fn check_pdf_size(bytes: u64) -> Result<(), CommandError> {
 }
 
 #[tauri::command]
-pub fn store_read(app: tauri::AppHandle, id: String) -> Result<Vec<u8>, CommandError> {
-    let store = open_store(&app)?;
-    Ok(store.read(&id, ORIGINAL_FILE)?)
+pub async fn store_read(app: tauri::AppHandle, id: String) -> Result<Vec<u8>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = open_store(&app)?;
+        Ok(store.read(&id, ORIGINAL_FILE)?)
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The store read task failed: {error}")))?
 }
 
 #[tauri::command]
-pub fn store_delete(app: tauri::AppHandle, id: String) -> Result<(), CommandError> {
-    let store = open_store(&app)?;
-    store.delete_source(&id)?;
-    Ok(())
+pub async fn store_delete(app: tauri::AppHandle, id: String) -> Result<(), CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = open_store(&app)?;
+        store.delete_source(&id)?;
+        Ok(())
+    })
+    .await
+    .map_err(|error| CommandError::internal(format!("The store delete task failed: {error}")))?
 }
 
 pub(crate) fn open_store(app: &tauri::AppHandle) -> Result<Store, CommandError> {
