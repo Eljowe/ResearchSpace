@@ -76,7 +76,12 @@ export type BriefPaneState =
   /** The click resolved the provider and its key; nothing has been sent yet. */
   | { status: 'loading' }
   | { status: 'generating'; phase: BriefGenerationPhase }
-  | { status: 'ready'; result: GroundedBriefReady }
+  | {
+      status: 'ready';
+      result: GroundedBriefReady;
+      /** A restored brief from older text or a former prompt family. */
+      outdated?: boolean;
+    }
   | {
       status: 'failed';
       error: BriefPipelineError;
@@ -143,6 +148,13 @@ export interface BriefPaneProps {
    * own: the provenance row's Regenerate already rewrites the brief.
    */
   paperDetailsChanged?: boolean;
+  /**
+   * True when the shown brief was restored from older text or a former prompt
+   * family. It stays readable; section regeneration is disabled so a current
+   * section is never merged into the old record, and a whole regenerate is the
+   * offered update.
+   */
+  briefOutdated?: boolean;
   /**
    * True when the brief prompt left references or an appendix out. Neutral
    * copy, like the truncation notice: a deliberate limit, not a failure.
@@ -230,6 +242,7 @@ export function BriefPane({
   sourceId,
   regenerateFailure,
   paperDetailsChanged = false,
+  briefOutdated = false,
   backMatterExcluded = false,
   onGenerate,
   onGeneratePerSection,
@@ -526,13 +539,26 @@ export function BriefPane({
         ) : null}
 
         {/*
+          The restored brief predates the current text or prompt family. It is
+          still the record the reader has; the line says so and the provenance
+          row's Regenerate is the update. Only one staleness notice is shown: an
+          older brief says nothing about the paper's details having changed.
+        */}
+        {ready !== null && briefOutdated ? (
+          <p className="brief-truncation" role="status">
+            This brief was written by an older version or from earlier text. Regenerate to update
+            it.
+          </p>
+        ) : null}
+
+        {/*
           The paper's title, authors or year changed in the library after this
           brief was written. `contentHash` does not cover them, so the stored
           brief is still served; this line is the only signal that it no longer
           describes the record. Same neutral treatment as the truncation notice,
           and the provenance row's Regenerate is the fix, so it adds no action.
         */}
-        {ready !== null && paperDetailsChanged ? (
+        {ready !== null && paperDetailsChanged && !briefOutdated ? (
           <p className="brief-truncation" role="status">
             Paper details changed since this brief was written. Regenerate to update it.
           </p>
@@ -658,6 +684,11 @@ export function BriefPane({
               coverage={ready.coverage}
               sections={coverageSections}
               regeneratingSectionId={regeneratingSectionId}
+              regenerateDisabledReason={
+                briefOutdated
+                  ? 'This brief was written by an older version or from earlier text. Regenerate the whole brief to update it.'
+                  : null
+              }
               onRegenerateSection={onRegenerateSection}
             />
             {/*

@@ -21,6 +21,7 @@ import { rectsForRange } from '../../lib/anchor/rects';
 import { resolveQuote } from '../../lib/anchor/resolve';
 import type { AnchorMatch, DocIndex } from '../../lib/anchor/types';
 import { anchorsForClaim } from '../../lib/brief/coverage';
+import { selectStoredBriefForRestore } from '../../lib/brief/restore';
 import type { BriefValidationError } from '../../lib/brief/validate';
 import { READER_BREAKPOINTS, shellModeFor } from '../../lib/layout/breakpoints';
 import { detectSections, isBackMatterSection, type SectionNode } from '../../lib/text/sections';
@@ -42,7 +43,7 @@ import {
 import { createBriefStore } from '../../services/brief/persistence';
 import { buildMockBrief, createMockProvider } from '../../services/llm/mock';
 import type { Claim, LlmProvider } from '../../services/llm/provider';
-import type { BriefPromptSection } from '../../services/llm/prompts';
+import { CURRENT_PROMPT_VERSIONS, type BriefPromptSection } from '../../services/llm/prompts';
 import {
   resolveBriefProvider,
   resolvedModel,
@@ -223,7 +224,17 @@ type BriefState =
   /** The click resolved the provider and key; generation has not started. */
   | { status: 'loading' }
   | { status: 'generating'; phase: BriefGenerationPhase }
-  | { status: 'ready'; result: GroundedBriefReady }
+  | {
+      status: 'ready';
+      result: GroundedBriefReady;
+      /**
+       * Set when the restored brief is the source's newest but does not match
+       * the current text or prompt family. It stays readable; section
+       * regeneration is disabled so an old record is never mixed with current
+       * output.
+       */
+      outdated?: boolean;
+    }
   | {
       status: 'failed';
       error: BriefPipelineError;
@@ -1893,7 +1904,10 @@ function ReaderArticle() {
 
         // Restore a previously stored brief for this source. The content hash
         // keeps a brief from another version of the same file off the pane, and
-        // a locally picked file has no library identity to load against.
+        // a locally picked file has no library identity to load against. When
+        // the newest record no longer matches the current text or prompt
+        // family it is still shown, marked outdated: an empty pane would throw
+        // away a brief the reader already paid for.
         if (!local && extraction !== null && docIndex !== null && briefSections.length > 0) {
           try {
             const stored = await briefStore.load(sourceId ?? fileName);
@@ -1910,27 +1924,33 @@ function ReaderArticle() {
                 briefSections,
                 promptAbstractFor(paperAbstract, briefSections),
               );
-              if (
-                briefRunRef.current === briefRun &&
-                loadRun === pdfLoadRunRef.current &&
-                stored.contentHash === contentHash
-              ) {
-                const restored: GroundedBriefReady = {
-                  status: 'ready',
-                  contentHash: stored.contentHash,
-                  promptVersion: stored.promptVersion,
-                  model: stored.model,
-                  brief: stored.brief,
-                  anchors: stored.anchors,
-                  coverage: stored.coverage,
-                  usage: stored.usage,
-                  attempts: stored.attempts,
-                  createdAt: stored.createdAt,
-                  cached: true,
-                  regeneratedSectionId: null,
-                };
-                setBriefState({ status: 'ready', result: restored });
-                setActiveClaimId(restored.brief.sections[0]?.claims[0]?.id ?? null);
+              if (briefRunRef.current === briefRun && loadRun === pdfLoadRunRef.current) {
+                const selection = selectStoredBriefForRestore(stored, {
+                  contentHash,
+                  promptVersions: CURRENT_PROMPT_VERSIONS,
+                });
+                if (selection.status !== 'none') {
+                  const restored: GroundedBriefReady = {
+                    status: 'ready',
+                    contentHash: selection.record.contentHash,
+                    promptVersion: selection.record.promptVersion,
+                    model: selection.record.model,
+                    brief: selection.record.brief,
+                    anchors: selection.record.anchors,
+                    coverage: selection.record.coverage,
+                    usage: selection.record.usage,
+                    attempts: selection.record.attempts,
+                    createdAt: selection.record.createdAt,
+                    cached: true,
+                    regeneratedSectionId: null,
+                  };
+                  setBriefState({
+                    status: 'ready',
+                    result: restored,
+                    ...(selection.status === 'outdated' ? { outdated: true } : {}),
+                  });
+                  setActiveClaimId(restored.brief.sections[0]?.claims[0]?.id ?? null);
+                }
               }
             }
           } catch {
@@ -2231,12 +2251,20 @@ function ReaderArticle() {
   }, [pdfState]);
 
   /**
+   * True when the restored brief is older than the current text or prompt
+   * family. Its claims stay readable and its stored anchors are never rewritten
+   * on view; the pane says so and disables section regeneration.
+   */
+  const briefOutdated = briefState.status === 'ready' && briefState.outdated === true;
+
+  /**
    * True when the ready brief was written from older paper details. Derived in
    * render from the restored brief and the current library metadata, never
    * inside the PDF loader: metadata arriving later must flag the brief, not
    * reload the document.
    */
   const paperDetailsChanged =
+    !briefOutdated &&
     briefState.status === 'ready' &&
     briefPaperDetailsChanged(briefState.result.brief, paperFingerprint);
 
@@ -2454,6 +2482,10 @@ function ReaderArticle() {
     async (sectionId: string) => {
       if (detached) return;
       if (briefState.status !== 'ready') return;
+      // An outdated brief keeps the text and prompt family it was stored with;
+      // a current section must not be merged into it. The pane offers a whole
+      // regenerate instead.
+      if (briefState.outdated === true) return;
       if (pdfState.status !== 'ready' || pdfState.docIndex === null) return;
       const section =
         pdfState.briefSections.find((candidate) => candidate.id === sectionId) ??
@@ -3548,6 +3580,7 @@ function ReaderArticle() {
                 {...(briefProviderIssue === null ? {} : { providerIssue: briefProviderIssue })}
                 {...(regenerateFailure === null ? {} : { regenerateFailure })}
                 paperDetailsChanged={paperDetailsChanged}
+                briefOutdated={briefOutdated}
                 backMatterExcluded={backMatterExcluded}
                 sectionTitles={sectionTitles}
                 sourceId={detached ? undefined : effectiveSourceId}

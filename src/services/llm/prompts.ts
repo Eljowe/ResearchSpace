@@ -31,6 +31,17 @@ export const LOCAL_PROMPT_VERSION = 'brief-local@3';
  */
 export const LONG_PROMPT_VERSION = 'brief-long@2';
 
+/**
+ * Every prompt version this build writes. A stored brief under another version
+ * predates the current prompts and is shown as outdated, never silently mixed
+ * with a regenerated section.
+ */
+export const CURRENT_PROMPT_VERSIONS: readonly string[] = [
+  PROMPT_VERSION,
+  LOCAL_PROMPT_VERSION,
+  LONG_PROMPT_VERSION,
+];
+
 /** Output budget for one section answer; a section brief is small. */
 export const LONG_SECTION_MAX_OUTPUT_TOKENS = 2_000;
 

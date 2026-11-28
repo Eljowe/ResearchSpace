@@ -26,6 +26,12 @@ export interface CoverageBadgeProps {
   sections: readonly SectionCoverage[];
   /** Section currently regenerating, or null. */
   regeneratingSectionId: string | null;
+  /**
+   * Why per-section regeneration is unavailable, or null. Set when the shown
+   * brief is outdated: a current section must never be merged into a record
+   * written from other text or an older prompt family.
+   */
+  regenerateDisabledReason?: string | null;
   onRegenerateSection: (sectionId: string) => void;
 }
 
@@ -33,6 +39,7 @@ export function CoverageBadge({
   coverage,
   sections,
   regeneratingSectionId,
+  regenerateDisabledReason = null,
   onRegenerateSection,
 }: CoverageBadgeProps) {
   const tone = coverageTone(coverage.coverage);
@@ -101,26 +108,34 @@ export function CoverageBadge({
           {sections.length === 0 ? (
             <p className="field__hint coverage__empty">This brief has no sections yet.</p>
           ) : (
-            <ul className="coverage__warning-list">
-              {sections.map((section) => {
-                const busy = section.sectionId === regeneratingSectionId;
-                return (
-                  <li className="coverage__warning-item" key={section.sectionId}>
-                    <span>
-                      {section.sectionId}, {section.resolvedClaims}/{section.totalClaims} grounded
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn--sm"
-                      disabled={regeneratingSectionId !== null}
-                      onClick={() => onRegenerateSection(section.sectionId)}
-                    >
-                      {busy ? 'Regenerating…' : 'Regenerate'}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <>
+              {regenerateDisabledReason === null ? null : (
+                <p className="field__hint">{regenerateDisabledReason}</p>
+              )}
+              <ul className="coverage__warning-list">
+                {sections.map((section) => {
+                  const busy = section.sectionId === regeneratingSectionId;
+                  return (
+                    <li className="coverage__warning-item" key={section.sectionId}>
+                      <span>
+                        {section.sectionId}, {section.resolvedClaims}/{section.totalClaims} grounded
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        disabled={
+                          regeneratingSectionId !== null || regenerateDisabledReason !== null
+                        }
+                        title={regenerateDisabledReason ?? undefined}
+                        onClick={() => onRegenerateSection(section.sectionId)}
+                      >
+                        {busy ? 'Regenerating…' : 'Regenerate'}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
           )}
         </div>
       ) : null}
