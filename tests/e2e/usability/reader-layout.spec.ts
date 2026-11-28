@@ -453,10 +453,7 @@ test('the rail split keeps both floors and the footer when the window shrinks', 
   expect(shorter.annotations, 'the annotation panel fell under its floor').toBeGreaterThanOrEqual(
     200,
   );
-  expect(
-    shorter.sections,
-    'the section list fell under its floor',
-  ).toBeGreaterThanOrEqual(120);
+  expect(shorter.sections, 'the section list fell under its floor').toBeGreaterThanOrEqual(120);
   expect(shorter.footerBottom, 'the rail footer was pushed below the rail').toBeLessThanOrEqual(
     shorter.railBottom + 1,
   );

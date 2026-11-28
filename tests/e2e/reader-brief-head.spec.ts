@@ -315,12 +315,10 @@ test('the real brief summary split follows the pointer and stores its height', a
     `the real summary head measured ${before} px; the compact head must stay under its ceiling`,
   ).toBeLessThanOrEqual(HEAD_HEIGHT_CEILING);
 
-  await page
-    .locator('#reader-brief')
-    .screenshot({
-      path: '.hallmark/reader/brief-head-split-real-1440x900.png',
-      animations: 'disabled',
-    });
+  await page.locator('#reader-brief').screenshot({
+    path: '.hallmark/reader/brief-head-split-real-1440x900.png',
+    animations: 'disabled',
+  });
 
   // Down grows the summary: the separator's value is the head's height, the
   // pane above it. This is the regression the real pane must share with the stub.
