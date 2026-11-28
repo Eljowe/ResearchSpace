@@ -505,6 +505,7 @@ export function createMockProvider(options: MockProviderOptions = {}): LlmProvid
   return {
     id: 'mock',
     label: 'Mock (offline fixtures)',
+    model: 'mock',
     async summarise(request: SummariseRequest): Promise<Brief> {
       return buildMockBrief(request);
     },

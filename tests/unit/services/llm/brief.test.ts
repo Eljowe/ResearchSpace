@@ -175,6 +175,17 @@ describe('generateBrief', () => {
     expect(requests[0]?.signal).toBe(controller.signal);
   });
 
+  it('falls back to the provider model when the caller names none', async () => {
+    // LLM-02: the provider id ("anthropic", "openai") is not a model name; a
+    // caller with no model of its own must use the configured one.
+    const { provider, requests } = scriptedProvider([{ text: briefText(validBrief()) }]);
+    const configured: LlmProvider = { ...provider, model: 'claude-sonnet-4-6' };
+
+    await generateBrief(configured, { source, sections });
+
+    expect(requests[0]?.model).toBe('claude-sonnet-4-6');
+  });
+
   it('drives the mock provider through its invalid-once retry mode', async () => {
     const provider = createMockProvider({
       mode: 'invalid-once',

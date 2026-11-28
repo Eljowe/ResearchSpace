@@ -270,8 +270,8 @@ export function perSectionActionLabel(brief: Pick<Brief, 'sections' | 'skipped'>
 
 /**
  * The mock provider's model ids, read from the registry rather than repeated
- * here: the stored record's model is `input.model ?? provider.id`, and the
- * registry lists both the provider id and its default model.
+ * here: the stored record's model is `input.model ?? provider.model ??
+ * provider.id`, and the registry lists both the provider id and its model.
  */
 const MOCK_MODEL_IDS: readonly string[] = PROVIDERS.filter((provider) => provider.id === 'mock')
   .flatMap((provider) => [provider.id, provider.defaultModel])

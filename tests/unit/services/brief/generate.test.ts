@@ -257,6 +257,30 @@ describe('generateGroundedBrief cache identity', () => {
     expect(counter.calls()).toBe(2);
   });
 
+  it('uses the provider model, never the provider id, when no model is given', async () => {
+    // LLM-02: "anthropic" and "openai" are provider ids; sending one as the
+    // model fails upstream, so the configured model is the fallback.
+    const { base } = freshInput();
+    const mock = createMockProvider({ brief: validBrief() });
+    const requests: CompletionRequest[] = [];
+    const provider: LlmProvider = {
+      id: 'anthropic',
+      label: 'Anthropic test provider',
+      model: 'claude-sonnet-4-6',
+      summarise: (request) => mock.summarise(request),
+      chat: (request) => mock.chat(request),
+      complete: (request) => {
+        requests.push(request);
+        return mock.complete(request);
+      },
+    };
+
+    const result = requireReady(await generateGroundedBrief({ ...base, provider, model: undefined }));
+
+    expect(requests[0]?.model).toBe('claude-sonnet-4-6');
+    expect(result.model).toBe('claude-sonnet-4-6');
+  });
+
   it('stores brief-local@2 and calls the runner once per section plus the synthesis', async () => {
     const { base } = freshInput();
     const mock = createMockProvider({ brief: validBrief() });

@@ -343,6 +343,7 @@ export function createOpenAiCompatibleProvider(options: OpenAiCompatibleOptions)
   return {
     id: options.id,
     label: options.label,
+    model: options.model,
     complete,
     summarise,
     chat,

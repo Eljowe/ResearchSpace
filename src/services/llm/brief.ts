@@ -85,7 +85,7 @@ export interface BriefGenerationError {
 export interface GenerateBriefOptions {
   source: BriefPromptSource;
   sections: readonly BriefPromptSection[];
-  /** Provider model id; defaults to the provider id for fixture providers. */
+/** Provider model id; a request's own `model` wins, then the configured one. */
   model?: string;
   /**
    * Title + abstract + section text, already concatenated. When supplied, the
@@ -237,7 +237,7 @@ export async function generateBrief(
   const sectionIds = options.sections.map((section) => section.id);
 
   const request: CompletionRequest = {
-    model: options.model ?? provider.id,
+    model: options.model ?? provider.model ?? provider.id,
     system: isLocal ? LOCAL_BRIEF_SYSTEM_PROMPT : BRIEF_SYSTEM_PROMPT,
     user: prompt,
     // A caller's budget wins; a local model's smaller output budget is the

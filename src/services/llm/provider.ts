@@ -96,6 +96,12 @@ export type PromptProfile = 'local';
 export interface LlmProvider {
   readonly id: ProviderId;
   readonly label: string;
+  /**
+   * The model this instance was configured with. Callers that have no model of
+   * their own (the brief pipeline's default) use it instead of `id`, which is a
+   * provider name and not a model id. Absent for fixtures that do not name one.
+   */
+  readonly model?: string;
   summarise(request: SummariseRequest): Promise<Brief>;
   chat(request: ChatRequest): Promise<string>;
   /** Raw text completion, used by the brief pipeline and its retry wrapper. */

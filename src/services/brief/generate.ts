@@ -466,7 +466,7 @@ async function runPipeline(
   const { source, abstractSection } = resolvePromptSource(storedSource, input.sections);
   const isLocal = input.provider.promptProfile === 'local';
   const mode: BriefGenerationMode = input.mode ?? 'auto';
-  const model = input.model ?? input.provider.id;
+  const model = input.model ?? input.provider.model ?? input.provider.id;
   const createdAt = input.now === undefined ? new Date().toISOString() : input.now();
   const groundingText = groundingTextFor(source, input.sections, abstractSection);
 

@@ -279,6 +279,7 @@ export function createAnthropicProvider(options: AnthropicOptions): LlmProvider 
   return {
     id: 'anthropic',
     label: 'Anthropic',
+    model: options.model,
     complete,
     summarise,
     chat,
