@@ -81,7 +81,8 @@ interface BackupListProps {
   /** Null for app-data entries; else the folder the restore names. */
   folder: string | null;
   disabled: boolean;
-  onRestore: (request: RestoreRequest) => void;
+  /** Receives the row's Restore button so the confirmation can return focus to it. */
+  onRestore: (request: RestoreRequest, trigger: HTMLButtonElement) => void;
 }
 
 /** One list of backup folders, shared by the app-data and chosen-folder sections. */
@@ -137,7 +138,7 @@ function BackupList({ backups, folder, disabled, onRestore }: BackupListProps) {
           <button
             type="button"
             className="btn btn--sm"
-            onClick={() => onRestore({ backup, folder })}
+            onClick={(event) => onRestore({ backup, folder }, event.currentTarget)}
             disabled={disabled}
             aria-label={`Restore backup ${backup.path}`}
           >
@@ -186,6 +187,8 @@ export default function Storage({ active = true }: { active?: boolean }): JSX.El
   const purgeHeadingId = `${baseId}-purge-heading`;
   const purgeConfirmId = `${baseId}-purge-confirm`;
   const purgeButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreCancelRef = useRef<HTMLButtonElement>(null);
+  const restoreTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const [state, setState] = useState<ListState>(() =>
     isTauriRuntime() ? { status: 'loading' } : { status: 'ready', backups: [] },
@@ -274,6 +277,37 @@ export default function Storage({ active = true }: { active?: boolean }): JSX.El
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [confirmingPurge, cancelPurge]);
 
+  const openRestore = useCallback((request: RestoreRequest, trigger: HTMLButtonElement) => {
+    restoreTriggerRef.current = trigger;
+    setPendingRestore(request);
+  }, []);
+
+  const closeRestore = useCallback(() => {
+    setPendingRestore(null);
+    const trigger = restoreTriggerRef.current;
+    restoreTriggerRef.current = null;
+    if (trigger !== null && trigger.isConnected) trigger.focus();
+  }, []);
+
+  // The confirmation names the backup and keeps the row's Restore button as the
+  // way back, so focus starts on the safe action instead of the primary one.
+  useEffect(() => {
+    if (pendingRestore === null) return;
+    restoreCancelRef.current?.focus();
+  }, [pendingRestore]);
+
+  useEffect(() => {
+    if (pendingRestore === null) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeRestore();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [pendingRestore, closeRestore]);
+
   const handleCreate = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     const target = destination.trim();
@@ -326,7 +360,7 @@ export default function Storage({ active = true }: { active?: boolean }): JSX.El
           ? await restoreBackup(request.backup.path)
           : await restoreBackupFrom(request.folder, folderName(request.backup.path));
       setLastResult({ kind: 'restored', result });
-      setPendingRestore(null);
+      closeRestore();
       await load();
       if (request.folder !== null) await loadFolder(request.folder);
     } catch (failure) {
@@ -497,7 +531,7 @@ export default function Storage({ active = true }: { active?: boolean }): JSX.El
                 backups={state.backups}
                 folder={null}
                 disabled={activity !== null}
-                onRestore={setPendingRestore}
+                onRestore={openRestore}
               />
             ) : null}
           </div>
@@ -584,7 +618,7 @@ export default function Storage({ active = true }: { active?: boolean }): JSX.El
                 backups={folderState.backups}
                 folder={folderState.folder}
                 disabled={activity !== null}
-                onRestore={setPendingRestore}
+                onRestore={openRestore}
               />
             ) : null}
           </div>
@@ -622,9 +656,10 @@ export default function Storage({ active = true }: { active?: boolean }): JSX.El
                 {activity === 'restore' ? 'Restoring…' : 'Restore and keep a safety copy'}
               </button>
               <button
+                ref={restoreCancelRef}
                 type="button"
                 className="btn btn--sm"
-                onClick={() => setPendingRestore(null)}
+                onClick={closeRestore}
                 disabled={activity !== null}
               >
                 Cancel
