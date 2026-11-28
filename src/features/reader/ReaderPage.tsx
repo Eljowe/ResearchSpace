@@ -153,7 +153,7 @@ import {
 } from './ocrModel';
 import { useOcrRun } from './useOcrRun';
 import ReaderSelect from './ReaderSelect';
-import { autoReadingStatus, isReadingStatus, type ReadingStatus } from './readingStatus';
+import { autoReadingStatus, type ReadingStatus } from './readingStatus';
 import { ResizeHandle } from './ResizeHandle';
 import { SectionRail } from './SectionRail';
 import {
@@ -257,23 +257,6 @@ const DETACHED_ANNOTATION_REASON =
   'Annotations are disabled because this PDF is not in your library. Import it first.';
 
 const pageParamSchema = z.coerce.number().int().positive();
-
-function readReadingStatus(key: string, fallback: ReadingStatus): ReadingStatus {
-  try {
-    const raw = window.localStorage.getItem(key);
-    return isReadingStatus(raw) ? raw : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeReadingStatus(key: string, status: ReadingStatus): void {
-  try {
-    window.localStorage.setItem(key, status);
-  } catch {
-    // Reading status still works for this session.
-  }
-}
 
 /** The notes margin starts closed; the toggle remembers the choice. */
 const NOTES_OPEN_KEY = 'researchSpace.reader.notesOpen';
@@ -1633,22 +1616,31 @@ function ReaderArticle() {
     focusNoteComposer();
   }, [focusNoteComposer, notesOpen]);
 
-  const statusKey = `researchSpace.reader.status.${sourceId ?? 'stub'}`;
   const [readingStatus, setReadingStatus] = useState<ReadingStatus>(() =>
-    readReadingStatus(statusKey, sourceId === undefined ? 'read' : 'unread'),
+    sourceId === undefined ? 'read' : 'unread',
   );
   const readingStatusRef = useRef(readingStatus);
+  /** The source whose status the user changed by hand in this session. */
+  const manualStatusSourceRef = useRef<string | null>(null);
 
   useEffect(() => {
     readingStatusRef.current = readingStatus;
-    writeReadingStatus(statusKey, readingStatus);
-  }, [readingStatus, statusKey]);
+  }, [readingStatus]);
 
+  // Start from the library's stored status. A manual change made while the
+  // overview was loading must not be replaced when it arrives, so the ref above
+  // marks the source the user already chose for.
   useEffect(() => {
-    const next = readReadingStatus(statusKey, sourceId === undefined ? 'read' : 'unread');
-    setReadingStatus(next);
-    readingStatusRef.current = next;
-  }, [sourceId, statusKey]);
+    if (manualStatusSourceRef.current === effectiveSourceId) return;
+    const stored =
+      sourceOverview !== null && sourceOverview.id === effectiveSourceId
+        ? sourceOverview.readingStatus
+        : sourceId === undefined
+          ? 'read'
+          : 'unread';
+    readingStatusRef.current = stored;
+    setReadingStatus(stored);
+  }, [effectiveSourceId, sourceId, sourceOverview]);
 
   /**
    * Writes one status change to the library. Desktop only, and never for the
@@ -1837,10 +1829,6 @@ function ReaderArticle() {
         });
         setPdfEpoch((epoch) => epoch + 1);
         setPdfPage(1);
-        setReadingStatus('unread');
-        readingStatusRef.current = 'unread';
-        writeReadingStatus(statusKey, 'unread');
-        persistReadingStatus('unread', false);
 
         // A stored paper's extracted text feeds the search index once per open.
         // Best effort: a failure leaves the previous body in place and the next
@@ -1920,7 +1908,7 @@ function ReaderArticle() {
         });
       }
     },
-    [briefStore, effectiveSourceId, paperAbstract, sourceId, statusKey, persistReadingStatus],
+    [briefStore, effectiveSourceId, paperAbstract, sourceId],
   );
 
   const handleOpenFile = useCallback(
@@ -2592,11 +2580,12 @@ function ReaderArticle() {
 
   const handleManualStatus = useCallback(
     (next: ReadingStatus) => {
+      manualStatusSourceRef.current = effectiveSourceId;
       readingStatusRef.current = next;
       setReadingStatus(next);
       persistReadingStatus(next, true);
     },
-    [persistReadingStatus],
+    [effectiveSourceId, persistReadingStatus],
   );
 
   /* --------------------------------------------------------- section rail */

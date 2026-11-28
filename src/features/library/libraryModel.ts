@@ -8,7 +8,7 @@
  */
 
 import type { Source } from '../../lib/db/types';
-import type { ReadingStatus } from '../../lib/readingStatus';
+import { legacyReadingStatus, type ReadingStatus } from '../../lib/readingStatus';
 
 export type LibrarySort = 'added' | 'year' | 'title' | 'lastRead';
 export type LibrarySortOrder = 'asc' | 'desc';
@@ -50,16 +50,6 @@ export interface LibraryRowOptions {
   readReadingStatus?: (source: Source) => ReadingStatus;
   /** Last-read timestamp from the session overlay; null means never read. */
   readLastReadAt?: (source: Source) => string | null;
-}
-
-/**
- * The seed rows carry a legacy `SourceStatus`; map it to the UX reading status
- * so the browser build still shows a sensible mix before any manual change.
- */
-export function legacyReadingStatus(source: Source): ReadingStatus {
-  if (source.status === 'read') return 'read';
-  if (source.status === 'reading') return 'skimming';
-  return 'unread';
 }
 
 /** Projects one repository source into the list row shape. */

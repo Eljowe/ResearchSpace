@@ -7,6 +7,8 @@
  * copy for chips, disabled options, and tests.
  */
 
+import type { Source } from './db/types';
+
 export type ReadingStatus = 'unread' | 'skimming' | 'read';
 
 export const READING_STATUSES: readonly ReadingStatus[] = ['unread', 'skimming', 'read'];
@@ -31,6 +33,16 @@ export function isReadingStatus(value: unknown): value is ReadingStatus {
 
 export function statusRank(status: ReadingStatus): number {
   return READING_STATUS_RANK[status];
+}
+
+/**
+ * The seed rows carry a legacy `SourceStatus`; map it to the UX reading status
+ * so the browser library still shows a sensible mix before any manual change.
+ */
+export function legacyReadingStatus(source: Pick<Source, 'status'>): ReadingStatus {
+  if (source.status === 'read') return 'read';
+  if (source.status === 'reading') return 'skimming';
+  return 'unread';
 }
 
 /**

@@ -139,9 +139,9 @@ Status: `/reader` and `/reader/src-001` render the offline stub document so the 
 - The rail resizes between 180 and 420 px (220 px by default) with a drag handle, and its head carries a collapse toggle that persists across reloads; below 1100 px it shows as a 48 px glyph strip.
 - The section list and the annotation inspector share the rail through a horizontal drag handle; the split is remembered under `researchSpace.reader.railSplit.v2`, moves in 16 px Arrow Up/Down steps, and clamps so neither pane falls under its floor when the window shrinks. The value is the inspector's height, so moving the handle down shrinks the inspector and grows the section list; the fresh inspector opens at 340 px.
 - Sections tree from detection, indented by level; current section highlighted from scroll position.
-- Toggle between Sections and Annotations; annotations listed by page with colour dot and first words.
+- Toggle between Sections and Annotations; annotations listed by page with colour dot and first words. The rows are derived from the open paper's id, so switching papers empties the list and the overlay at once instead of showing the previous paper's highlights until the next read resolves.
 - Clicking a section scrolls the PDF to its start; clicking an annotation jumps to its rects.
-- Footer: "N pages - M annotations - Reading: skimming" with a status menu.
+- Footer: "N pages - M annotations - Reading: skimming" with a status menu. When the backlink read fails, the footer says "References unavailable." with a `Retry` action that repeats the read for the same paper; the rest of the rail stays usable.
 
 ### 5.2 Brief pane
 
@@ -374,6 +374,8 @@ Badge tooltip: `43 of 50 claims resolved (38 exact, 5 fuzzy, 7 orphaned)`. Panel
 | `read` | Finished or explicitly marked | Auto when the last page is viewed for 5 s, or manual |
 
 Auto transitions only upgrade (`unread -> skimming -> read`) and never downgrade. A manual choice is written exactly as picked, in either direction, so the library can move a paper from `read` back to `unread`; the reader writes automatic changes through the monotonic path and the dropdown through the manual path. The status menu is in the rail footer and the library inspector.
+
+The reader seeds its chip from the library's stored status (the source overview), not from a per-tab guess, and opening a paper no longer forces it back to `unread`. While the overview is still loading the chip keeps its default, and a manual change made before it arrives wins: the arriving overview never overwrites the status the user just picked for that paper.
 
 ## 15. Keyboard map
 

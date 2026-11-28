@@ -273,6 +273,22 @@ describe('getSourceOverview', () => {
     const plain = await getSourceOverview('src-004');
     expect(plain?.abstract).toBeNull();
   });
+
+  it('carries the stored reading status and never lets an auto write downgrade it', async () => {
+    resetBrowserReadingStatus();
+
+    expect((await getSourceOverview('src-001'))?.readingStatus).toBe('read');
+
+    // An automatic write may not lower `read`, so the overview still says read.
+    await setReadingStatus('src-001', 'unread');
+    expect((await getSourceOverview('src-001'))?.readingStatus).toBe('read');
+
+    // The user's explicit change is the one write that may lower it.
+    await setReadingStatus('src-001', 'unread', { manual: true });
+    expect((await getSourceOverview('src-001'))?.readingStatus).toBe('unread');
+
+    resetBrowserReadingStatus();
+  });
 });
 
 describe('source_delete contracts', () => {

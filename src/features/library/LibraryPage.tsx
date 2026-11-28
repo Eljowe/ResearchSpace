@@ -15,7 +15,7 @@ import { metadataComplete } from '../../lib/csl/derive';
 import type { CslItem, CslName } from '../../lib/csl/types';
 import type { Note, Source } from '../../lib/db/types';
 import { describeError, errorLike, errorMessage } from '../../lib/errors';
-import type { ReadingStatus } from '../../lib/readingStatus';
+import { legacyReadingStatus, type ReadingStatus } from '../../lib/readingStatus';
 import {
   type ImportResult,
   type SourceListRow,
@@ -59,7 +59,6 @@ import {
   buildLibraryRows,
   defaultSortOrder,
   filterLibraryRows,
-  legacyReadingStatus,
   LIBRARY_OVERSCAN,
   LIBRARY_ROW_HEIGHT,
   nextRowIndex,

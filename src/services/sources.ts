@@ -17,12 +17,11 @@ import { noteRefSourceFor } from '../lib/anchor/noteRef';
 import {
   buildLibraryRows,
   filterLibraryRows,
-  legacyReadingStatus,
   sortLibraryRows,
   type LibrarySort,
   type LibrarySortOrder,
 } from '../features/library/libraryModel';
-import { canTransition, type ReadingStatus } from '../lib/readingStatus';
+import { canTransition, legacyReadingStatus, type ReadingStatus } from '../lib/readingStatus';
 import {
   IpcError,
   sourceDeletePayloadSchema,
@@ -114,6 +113,12 @@ export interface SourceOverview {
    * is `sources.last_read_at`, written by `source_last_read_set`.
    */
   lastReadAt: string | null;
+  /**
+   * The stored reading status, so the reader's chip starts from the library's
+   * value instead of a per-tab guess. Browser rows seed from the legacy
+   * `SourceStatus` until a manual change is made.
+   */
+  readingStatus: ReadingStatus;
 }
 
 /** A whitespace-only abstract is the same as none, for the prompt and the hash. */
@@ -230,6 +235,7 @@ export async function getSourceOverview(sourceId: string): Promise<SourceOvervie
       citeKey: noteRefSourceFor(source).citeKey,
       abstract: storedAbstract(source.abstract),
       lastReadAt: readBrowserLastReadAt(id) ?? null,
+      readingStatus: readBrowserReadingStatus(id) ?? legacyReadingStatus(source),
     };
   }
 
@@ -244,6 +250,7 @@ export async function getSourceOverview(sourceId: string): Promise<SourceOvervie
     citeKey: row.citeKey,
     abstract: storedAbstract(row.abstract),
     lastReadAt: row.lastReadAt,
+    readingStatus: row.readingStatus,
   };
 }
 
