@@ -32,6 +32,11 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
 const COMPLETE_TIMEOUT: Duration = Duration::from_secs(600);
 /// Ollama's default context when a request does not pin one.
 const DEFAULT_NUM_CTX: u32 = 8192;
+/// Largest `/api/tags` body accepted; a model listing is kilobytes.
+const MAX_TAGS_BODY_BYTES: usize = 1024 * 1024;
+/// Largest `/api/chat` body accepted; a 32k-token JSON reply is far below this,
+/// and an uncapped read would let a misbehaving server exhaust memory.
+const MAX_COMPLETE_BODY_BYTES: usize = 8 * 1024 * 1024;
 /// Fixed sampling seed: briefs are cached by `(contentHash, promptVersion, model)`,
 /// so the same request should produce the same text.
 const SEED: u32 = 42;
@@ -153,6 +158,37 @@ fn client() -> Result<&'static reqwest::Client, AppError> {
     }
 }
 
+/// A response body read within its cap, or the fact that it exceeded it.
+enum CappedBody {
+    Body(String),
+    TooLarge,
+}
+
+/// Reads `response` in chunks, stopping at `cap` bytes.
+///
+/// The body is decoded as lossy UTF-8: Ollama sends UTF-8 JSON, and the caller
+/// never echoes the body back to the renderer.
+async fn read_capped_body(
+    mut response: reqwest::Response,
+    cap: usize,
+) -> Result<CappedBody, reqwest::Error> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if exceeds_cap(body.len(), chunk.len(), cap) {
+            return Ok(CappedBody::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(CappedBody::Body(
+        String::from_utf8_lossy(&body).into_owned(),
+    ))
+}
+
+/// True when one more chunk would take the body past `cap`.
+fn exceeds_cap(body_len: usize, chunk_len: usize, cap: usize) -> bool {
+    body_len.saturating_add(chunk_len) > cap
+}
+
 /// Lists installed models at `endpoint`. Never fails: an unreachable server is
 /// `running:false`, and an endpoint that is not loopback is treated the same.
 pub async fn status(endpoint: &str) -> LocalLlmStatus {
@@ -188,7 +224,11 @@ async fn installed_models(endpoint: &str) -> Option<Vec<String>> {
     if !response.status().is_success() {
         return None;
     }
-    model_names_from_tags(&response.text().await.ok()?)
+    let body = match read_capped_body(response, MAX_TAGS_BODY_BYTES).await {
+        Ok(CappedBody::Body(body)) => body,
+        _ => return None,
+    };
+    model_names_from_tags(&body)
 }
 
 /// Model names from an `/api/tags` body, deduplicated and sorted. `None` when
@@ -228,8 +268,9 @@ pub async fn complete(endpoint: &str, input: LocalLlmInput) -> Result<LocalLlmOu
         return Ok(http_failure(status, &input.model));
     }
 
-    let body = match response.text().await {
-        Ok(body) => body,
+    let body = match read_capped_body(response, MAX_COMPLETE_BODY_BYTES).await {
+        Ok(CappedBody::Body(body)) => body,
+        Ok(CappedBody::TooLarge) => return Ok(unreadable_response(status)),
         Err(error) => return Ok(read_failure(&error, status)),
     };
     let parsed = match serde_json::from_str::<ChatResponse>(&body) {
@@ -507,6 +548,13 @@ mod tests {
             temperature: 0.5,
             num_ctx: Some(8_192),
         }
+    }
+
+    #[test]
+    fn caps_a_body_at_the_chunk_boundary() {
+        assert!(!exceeds_cap(0, 10, 10));
+        assert!(exceeds_cap(10, 1, 10));
+        assert!(exceeds_cap(usize::MAX, 1, usize::MAX - 1));
     }
 
     #[test]
