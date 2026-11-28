@@ -144,9 +144,13 @@ function expandPieces(raw: string): Piece[] {
       }
     }
 
-    // Consume combining marks with their base so NFKC can compose them.
-    let cluster = ch;
-    let next = i + 1;
+    // Consume one code point (not one UTF-16 unit) with its trailing combining
+    // marks: an astral character split into its surrogates would not fold
+    // under NFKC, and its segment would cover only half the pair.
+    const codePoint = raw.codePointAt(i);
+    if (codePoint === undefined) break;
+    let cluster = String.fromCodePoint(codePoint);
+    let next = i + cluster.length;
     while (next < len && MARK_RE.test(raw.charAt(next))) {
       cluster += raw.charAt(next);
       next += 1;
