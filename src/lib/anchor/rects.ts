@@ -12,6 +12,11 @@ import type { AnchorRect, LayoutItem, PaperLayout } from './types';
 const PADDING = 1;
 /** A vertical jump larger than this fraction of the font size starts a line. */
 const LINE_TOLERANCE = 0.5;
+/**
+ * A horizontal gap wider than this many font sizes is a column gutter rather
+ * than a word space, so two columns sharing a visual line stay two rects.
+ */
+const COLUMN_GAP = 2;
 const WHITESPACE = /^\s$/;
 
 interface Box {
@@ -122,7 +127,16 @@ export function rectsForRange(layout: PaperLayout, start: number, end: number): 
       item.page !== previous.page ||
       Math.abs(item.y - previous.y) > LINE_TOLERANCE * previous.fontSize;
 
-    if (newLine) {
+    // Two columns can share a visual line. A word space never reaches two font
+    // sizes, so a wider gap is the gutter; a backward x jump inside the line
+    // tolerance is the second column starting left again.
+    const previousEnd = previous === null ? 0 : previous.x + previous.w;
+    const crossesGutter =
+      !newLine &&
+      previous !== null &&
+      (item.x < previous.x || item.x - previousEnd > COLUMN_GAP * previous.fontSize);
+
+    if (newLine || crossesGutter) {
       flush();
       box = { page: item.page, x1, y1: item.y, x2, y2: item.y + item.h };
     } else if (box !== null) {

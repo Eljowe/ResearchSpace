@@ -125,6 +125,39 @@ describe('rectsForRange', () => {
     expect(rectsForRange(layout, 40, 60)).toEqual([]);
     expect(rectsForRange(makeLayout([]), 0, 10)).toEqual([]);
   });
+
+  it('splits two columns that share a visual line instead of covering the gutter', () => {
+    const layout = makeLayout([
+      makeItem({ charStart: 0, charEnd: 10, x: 72, w: 220, y: 100 }),
+      // A 38 pt gutter at font size 10 is far wider than any word space.
+      makeItem({ charStart: 10, charEnd: 20, x: 330, w: 220, y: 100 }),
+    ]);
+
+    const rects = rectsForRange(layout, 0, 20);
+
+    expect(rects).toHaveLength(2);
+    expect(rects[0]).toMatchObject({ x: 71, w: 222 });
+    expect(rects[1]).toMatchObject({ x: 329, w: 222 });
+  });
+
+  it('splits when the next column starts left again within the line tolerance', () => {
+    const layout = makeLayout([
+      makeItem({ charStart: 0, charEnd: 10, x: 300, w: 100, y: 100 }),
+      makeItem({ charStart: 10, charEnd: 20, x: 72, w: 200, y: 103 }),
+    ]);
+
+    expect(rectsForRange(layout, 0, 20)).toHaveLength(2);
+  });
+
+  it('keeps a wide word space inside one line together', () => {
+    const layout = makeLayout([
+      makeItem({ charStart: 0, charEnd: 10, x: 72, w: 100, y: 100 }),
+      // 18 pt at font size 10: under the two-font-size gutter threshold.
+      makeItem({ charStart: 10, charEnd: 20, x: 190, w: 100, y: 100 }),
+    ]);
+
+    expect(rectsForRange(layout, 0, 20)).toHaveLength(1);
+  });
 });
 
 type ItemSpec = Partial<LayoutItem> & Pick<LayoutItem, 'charStart' | 'charEnd'>;
