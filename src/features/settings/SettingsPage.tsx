@@ -2,9 +2,11 @@
  * Settings page (TASKS SETTINGS-IA, UX 12).
  *
  * Four implemented sections sit behind one tab strip — Providers, Storage,
- * Privacy and About — with only the selected panel mounted. The selection is
- * remembered under `researchSpace.settings.tab.v1` and mirrored into
- * `?tab=<id>` so a link such as `#/settings?tab=storage` opens that section.
+ * Privacy and About. A panel mounts on its first visit and then stays mounted
+ * (hidden while another tab is selected), so unsaved edits survive a tab
+ * switch. The selection is remembered under `researchSpace.settings.tab.v1`
+ * and mirrored into `?tab=<id>` so a link such as `#/settings?tab=storage`
+ * opens that section.
  */
 
 import {
@@ -31,8 +33,13 @@ import {
   type SettingsTab,
 } from './settingsTabs';
 
-/** The component behind each tab; only the selected one is mounted. */
-const PANELS: Record<SettingsTab, () => JSX.Element> = {
+/** What a panel knows about itself: whether its tab is the selected one. */
+interface PanelProps {
+  active: boolean;
+}
+
+/** The component behind each tab; a tab mounts on first visit, then stays. */
+const PANELS: Record<SettingsTab, (props: PanelProps) => JSX.Element> = {
   providers: Providers,
   storage: Storage,
   privacy: Privacy,
@@ -47,6 +54,9 @@ export default function Settings(): JSX.Element {
   const [selected, setSelected] = useState<SettingsTab>(() =>
     resolveSettingsTab(searchParams.get('tab'), readSettingsTab()),
   );
+  // Tabs mount on their first visit only, so a later switch back finds the
+  // panel's own state (a typed model id, a typed API key) still in place.
+  const [visited, setVisited] = useState<ReadonlySet<SettingsTab>>(() => new Set([selected]));
 
   const urlTab = parseSettingsTab(searchParams.get('tab'));
 
@@ -69,6 +79,12 @@ export default function Settings(): JSX.Element {
   useEffect(() => {
     if (urlTab !== null) writeSettingsTab(urlTab);
   }, [urlTab]);
+
+  // A selection change also records a first visit; the panel then stays mounted
+  // for the rest of this page's life.
+  useEffect(() => {
+    setVisited((previous) => (previous.has(selected) ? previous : new Set(previous).add(selected)));
+  }, [selected]);
 
   const select = useCallback(
     (tab: SettingsTab) => {
@@ -107,8 +123,6 @@ export default function Settings(): JSX.Element {
     stripRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
   };
 
-  const Panel = PANELS[selected];
-
   return (
     <div className="page">
       <div className="page__head">
@@ -143,15 +157,23 @@ export default function Settings(): JSX.Element {
       </div>
 
       <div className="page__body">
-        <div
-          role="tabpanel"
-          id={`${baseId}-panel-${selected}`}
-          aria-labelledby={`${baseId}-tab-${selected}`}
-          tabIndex={0}
-          className="settings-tabs__panel"
-        >
-          <Panel />
-        </div>
+        {SETTINGS_TABS.filter((tab) => visited.has(tab)).map((tab) => {
+          const TabPanel = PANELS[tab];
+          const active = tab === selected;
+          return (
+            <div
+              key={tab}
+              role="tabpanel"
+              id={`${baseId}-panel-${tab}`}
+              aria-labelledby={`${baseId}-tab-${tab}`}
+              tabIndex={0}
+              className="settings-tabs__panel"
+              hidden={!active}
+            >
+              <TabPanel active={active} />
+            </div>
+          );
+        })}
       </div>
     </div>
   );

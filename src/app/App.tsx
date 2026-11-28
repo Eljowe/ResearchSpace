@@ -283,9 +283,11 @@ function Shell() {
 
         <main className="content">
           {/* The boundary stays inside the shell, so a failed route never takes
-              the rail, top bar or search box down with it. Keying it by route
-              clears the failed state as soon as the user navigates away. */}
-          <RouteErrorBoundary key={`${location.pathname}${location.search}`}>
+              the rail, top bar or search box down with it. Keying it by path
+              clears the failed state as soon as the user navigates away; a
+              query change (such as the Settings tab) is not a navigation and
+              must not remount a screen with unsaved edits. */}
+          <RouteErrorBoundary key={location.pathname}>
             <AppRoutes />
           </RouteErrorBoundary>
         </main>

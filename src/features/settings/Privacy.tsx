@@ -7,7 +7,7 @@
  * need no acknowledgement.
  */
 
-import { useCallback, useEffect, useState, type JSX } from 'react';
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { messageFor } from '../../lib/errors';
 import type { ProviderId } from '../../services/llm/provider';
 import { getLlmSettings } from '../../services/settings';
@@ -116,7 +116,7 @@ function PrivacyNotice({ settings, ack, onAcknowledge }: PrivacyNoticeProps): JS
   );
 }
 
-export default function Privacy(): JSX.Element {
+export default function Privacy({ active = true }: { active?: boolean }): JSX.Element {
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [ack, setAck] = useState<PrivacyAck>(() => {
     try {
@@ -138,6 +138,15 @@ export default function Privacy(): JSX.Element {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The panel stays mounted after its first visit; a save on Providers may have
+  // changed the provider and model since, so re-read on each return.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const resumed = active && !wasActive.current;
+    wasActive.current = active;
+    if (resumed) void load();
+  }, [active, load]);
 
   const acknowledge = useCallback((providerId: ProviderId) => {
     try {

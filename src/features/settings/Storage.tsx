@@ -177,7 +177,7 @@ function purgeResultText(result: PurgeResult): string {
   return `Purged ${result.purged} ${result.purged === 1 ? 'paper' : 'papers'} and freed ${formatSize(result.bytesFreed)}.`;
 }
 
-export default function Storage(): JSX.Element {
+export default function Storage({ active = true }: { active?: boolean }): JSX.Element {
   const desktop = isTauriRuntime();
   const baseId = useId();
   const destinationId = `${baseId}-destination`;
@@ -245,6 +245,17 @@ export default function Storage(): JSX.Element {
   useEffect(() => {
     void loadDeleted();
   }, [loadDeleted]);
+
+  // The panel stays mounted after its first visit; refresh the reads that a
+  // remount used to repeat when the tab is shown again.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const resumed = active && !wasActive.current;
+    wasActive.current = active;
+    if (!resumed) return;
+    void load();
+    void loadDeleted();
+  }, [active, load, loadDeleted]);
 
   const cancelPurge = useCallback(() => {
     setConfirmingPurge(false);

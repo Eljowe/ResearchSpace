@@ -4,11 +4,11 @@ import { expect, test, type Page } from '@playwright/test';
  * The Settings tab strip in browser mode.
  *
  * `tests/unit/settings/settingsTabs.test.ts` pins the pure model; this spec
- * drives the rendered page: four tabs with one panel mounted, the URL and
- * storage following a click, the arrow/Home/End keyboard path, and a deep link
- * that survives a later plain visit. About's browser answer comes from the IPC
- * registry's `app_info` fixture, so the version row is asserted with its mock
- * value rather than skipped.
+ * drives the rendered page: four tabs, the URL and storage following a click,
+ * the arrow/Home/End keyboard path, a deep link that survives a later plain
+ * visit, and unsaved Provider edits surviving a tab round trip. About's browser
+ * answer comes from the IPC registry's `app_info` fixture, so the version row is
+ * asserted with its mock value rather than skipped.
  */
 
 /** Collect uncaught page errors; the test asserts the list stayed empty. */
@@ -33,7 +33,8 @@ test('the tab strip switches panels and follows the keyboard', async ({ page }) 
   await expect(tabs).toHaveText(['Providers', 'Storage', 'Privacy', 'About']);
   await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
 
-  // Only one panel is mounted, and the URL and storage follow the click.
+  // The URL and storage follow the click; only the selected panel is shown
+  // (visited panels stay mounted, hidden).
   await strip.getByRole('tab', { name: 'Storage' }).click();
   const panels = page.getByRole('tabpanel');
   await expect(panels).toHaveCount(1);
@@ -110,6 +111,49 @@ test('a deep link opens its tab and a plain visit keeps it', async ({ page }) =>
   await expect(page.getByRole('tabpanel')).toHaveAccessibleName('About');
 
   await page.evaluate(() => localStorage.removeItem('researchSpace.settings.tab.v1'));
+
+  expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('unsaved Provider edits survive a tab round trip', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = trackPageErrors(page);
+
+  await page.goto('/#/settings');
+  await expect(page.locator('#llm-model')).toBeVisible({ timeout: 60_000 });
+
+  // A provider, a custom model id and a typed (unsaved) API key.
+  await page.getByRole('radio', { name: /Anthropic/ }).click();
+  await page.locator('#llm-model').selectOption({ label: 'Custom model id…' });
+  const custom = page.locator('#llm-model-custom');
+  await custom.fill('claude-sonnet-4-6-preview');
+  await page.locator('#provider-key').fill('sk-ant-draft-key');
+
+  // Visit the other panels and come back.
+  const strip = page.getByRole('tablist', { name: 'Settings sections' });
+  await strip.getByRole('tab', { name: 'Storage' }).click();
+  await expect(page.getByRole('heading', { level: 2, name: 'Storage and backups' })).toBeVisible();
+  await strip.getByRole('tab', { name: 'Privacy' }).click();
+  await expect(page.getByRole('heading', { level: 2, name: 'Privacy' })).toBeVisible();
+  await strip.getByRole('tab', { name: 'Providers' }).click();
+
+  // Every visited panel is still mounted; the two inactive ones are hidden.
+  await expect(page.locator('[role="tabpanel"]')).toHaveCount(3);
+  await expect(page.locator('[role="tabpanel"][hidden]')).toHaveCount(2);
+  await expect(custom).toBeVisible();
+  await expect(custom).toHaveValue('claude-sonnet-4-6-preview');
+  await expect(page.locator('#llm-model')).toHaveValue('__custom_model__');
+  await expect(page.locator('#provider-key')).toHaveValue('sk-ant-draft-key');
+  await expect(page.getByRole('radio', { name: /Anthropic/ })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+
+  // The key was never written to web storage.
+  const stored = await page.evaluate(() =>
+    JSON.stringify({ ...localStorage, ...sessionStorage }),
+  );
+  expect(stored).not.toContain('sk-ant-draft-key');
 
   expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
 });
