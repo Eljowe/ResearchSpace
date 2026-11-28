@@ -1,14 +1,17 @@
 # Anchor labels
 
-Hand-checked reference ranges for the ten-paper anchor fixture set. The resolve
-eval (`tests/evals/resolve.eval.ts`) compares what the resolver finds for a
-quote against the range recorded here; everything in `docs/EVALS.md` section 3
-is measured from these files.
+Machine-recorded reference ranges for the thirteen-paper anchor fixture set. The
+resolve eval (`tests/evals/resolve.eval.ts`) compares what the resolver finds
+for a quote against the range recorded here; everything in `docs/EVALS.md`
+section 3 is measured from these files.
 
-Status: the directory holds only this README and `schema.json`. The corpus is
-downloaded by `npm run fixtures:fetch` (see `tests/fixtures/manifest.json`), and
-labels are generated and frozen by the label pass that follows it. No paper has
-a label file yet.
+Status: the directory holds one label file per manifest paper (`E01.json` to
+`E13.json`) plus `schema.json` and this README. The corpus is downloaded by
+`npm run fixtures:fetch` (see `tests/fixtures/manifest.json`) and the files are
+written by `scripts/generate-labels.ts` (`npm run generate-labels`), which takes
+every offset from the extraction and resolves each candidate before writing it.
+The files record `labeler: "generator"` and `checked: false` until the review
+pass below sets the flag.
 
 ## What a label file is
 
@@ -42,10 +45,10 @@ the PDF. A hand-typed offset is off by one or more characters and the eval then
 measures the typo instead of the resolver.
 
 1. Extract the paper with the pinned extractor and keep `text.json`.
-2. Select the supporting sentence in the text layer (or search `text.json`) and
-   let `scripts/label-range.ts` print the page and the original
-   `charStart`/`charEnd`. Paste those numbers into the label file; do not edit
-   them by hand.
+2. Let `scripts/generate-labels.ts` write the label file: it selects the quote
+   from the extraction and records `page`, `charStart` and `charEnd`. No offset
+   is typed by hand; a candidate that does not resolve as its `expect` claims is
+   dropped.
 3. Record only quotes that one contiguous passage supports. Split a claim that
    needs two passages, or replace it with another sample.
 4. Render the overlay in the reader and confirm the box covers exactly the
@@ -73,7 +76,7 @@ indented JSON with a trailing newline, so a range change is a one-line diff.
 {
   "paperId": "E01",
   "extractor": "pdfjs@5.4",
-  "generator": "scripts/label-range.ts@0.1",
+  "generator": "scripts/generate-labels.ts@1.20261122",
   "frozenAt": "2026-11-21T10:00:00.000Z",
   "claims": [
     {

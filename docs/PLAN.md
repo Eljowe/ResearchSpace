@@ -74,7 +74,7 @@ Durations assume one developer driving agents, 5 productive days per week. They 
 | ID | Milestone | Days | Acceptance criteria |
 |---|---|---|---|
 | M0 | Skeleton and walking skeleton | 4 | App launches on Windows; SQLite migrates; a PDF imports, hashes, copies to the data dir; pdf.js extraction writes `text.json`/`layout.json`; `normalize()` and section detection pass fixtures |
-| M0.5 | Anchor spike (gate) | 3 | On 10 open-access papers: quote match rate >= 95%, range precision >= 99% (IoU >= 0.5 vs hand labels), 0 silently dropped quotes, resolution p95 < 150 ms per claim; re-anchoring leaves 0 orphans unaccounted; `docs/SPIKE.md` reproduces the numbers with one command |
+| M0.5 | Anchor spike (gate) | 3 | On 10 open-access papers: quote match rate >= 95%, range precision >= 99% (IoU >= 0.5 vs recorded labels), 0 silently dropped quotes, resolution p95 < 150 ms per claim; re-anchoring leaves 0 orphans unaccounted; `docs/SPIKE.md` reproduces the numbers with one command |
 | M1 | Library and import breadth | 10 | 20 mixed imports (PDF, DOI, arXiv, URL) with correct metadata for >= 90%; duplicate PDF flagged; tags, reading status, FTS search (< 200 ms on 300 papers); all failure states reachable |
 | M2 | Reader and grounded briefs | 12 | Brief generated on 10 papers; median coverage >= 80%; every resolved claim jumps to a visually correct location; per-section regeneration works; cost and tokens stored per paper; provider switch without restart |
 | M3 | Notes and citations | 8 | Note citing 5 papers and 3 passages exports to Markdown + `.bib`; citation renders in APA; clicking a passage reference opens the PDF at the quote; note-paper backlinks work |
