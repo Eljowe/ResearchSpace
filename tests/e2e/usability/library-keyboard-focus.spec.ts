@@ -184,9 +184,9 @@ test('focus lands on the selected row after the window remounts it', async ({ pa
   await expect(current).toHaveCount(1);
   await expect(current).toBeFocused();
   await expect(current).toHaveAttribute('data-row-id', secondRowId ?? '');
-  await expect(
-    page.locator(`tbody tr.library-row[data-row-id="${lastRowId ?? ''}"]`),
-  ).toHaveCount(0);
+  await expect(page.locator(`tbody tr.library-row[data-row-id="${lastRowId ?? ''}"]`)).toHaveCount(
+    0,
+  );
 
   // Focus on the row keeps the shortcuts working; each move keeps them together.
   for (let step = 0; step < 4; step += 1) {
