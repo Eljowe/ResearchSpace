@@ -417,6 +417,7 @@ Single-letter shortcuts are ignored while an input, textarea, select, or content
 | Local model pull | "Download <model>" opens the same info dialog, then pulls | "Downloading <model>", byte progress, Cancel | Fixed sentence, "Try again"; a cancelled pull restarts from the same action |
 | Local model, ready or external | "Ready" line with endpoint, who serves it (your installed Ollama or the app's private one), installed models, "Check again" | — | — |
 | Model menu (top bar) | Only Mock: "No API keys yet. Add one, or set up the local model, in Settings." | "Checking what you can use…" | One sentence with "Try again"; a failed switch keeps the menu open with the same retry |
+| Route or lazy chunk failure | — | Suspense "Loading…" for the route chunk | The failed route is replaced in place by "This screen could not be shown" with `Reload` and `Go to Library`; the rail, top bar and search stay mounted, and any navigation clears the failed state |
 
 ## 17. Design tokens
 

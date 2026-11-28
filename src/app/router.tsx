@@ -51,11 +51,21 @@ function NotFoundPage(): JSX.Element {
   );
 }
 
+/**
+ * Dev-only crash probe: throws during render so the shell's error boundary can
+ * be exercised by an e2e spec. It is not part of the route table in a production
+ * build, so a user can never reach it.
+ */
+function RouteCrashProbe(): JSX.Element {
+  throw new Error('Route crash probe (development only)');
+}
+
 /** Route table, kept separate from the app shell. */
 export function AppRoutes(): JSX.Element {
   return (
     <Suspense fallback={<RouteLoading />}>
       <Routes>
+        {import.meta.env.DEV ? <Route path="/__route-error" element={<RouteCrashProbe />} /> : null}
         <Route path="/" element={<LibraryPage />} />
         {/* Older deep links and the docs used `/library`; keep them landing on
             the same surface instead of the catch-all. `/` stays canonical. */}

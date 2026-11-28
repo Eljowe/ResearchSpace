@@ -21,6 +21,7 @@ import {
   type IconProps,
 } from '../components/Icons';
 import { AppRoutes } from './router';
+import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { waitForFirstContent } from './firstPaint';
 import { applyRailState, readRailCollapsed, writeRailCollapsed } from './railCollapse';
 import { documentTitleFor, useDocumentTitle } from './documentTitle';
@@ -259,7 +260,12 @@ function Shell() {
         </header>
 
         <main className="content">
-          <AppRoutes />
+          {/* The boundary stays inside the shell, so a failed route never takes
+              the rail, top bar or search box down with it. Keying it by route
+              clears the failed state as soon as the user navigates away. */}
+          <RouteErrorBoundary key={`${location.pathname}${location.search}`}>
+            <AppRoutes />
+          </RouteErrorBoundary>
         </main>
       </div>
     </div>
