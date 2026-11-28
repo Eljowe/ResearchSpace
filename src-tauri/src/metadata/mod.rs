@@ -338,7 +338,7 @@ mod tests {
         );
         assert_eq!(
             fetcher.urls(),
-            vec!["http://export.arxiv.org/api/query?id_list=1706.03762".to_string()]
+            vec!["https://export.arxiv.org/api/query?id_list=1706.03762".to_string()]
         );
     }
 

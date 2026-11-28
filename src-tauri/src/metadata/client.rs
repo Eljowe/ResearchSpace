@@ -11,6 +11,7 @@
 //! third attempt becomes `E_METADATA_UPSTREAM` at the command edge.
 
 use std::fmt;
+use std::io::Read;
 use std::time::Duration;
 
 use super::MetadataError;
@@ -24,6 +25,11 @@ pub const USER_AGENT: &str = concat!(
 
 /// Request timeout for one attempt.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Largest metadata body accepted. Crossref and arXiv records are kilobytes;
+/// a body past this is not a record, and an uncapped read would let a hostile
+/// endpoint fill memory.
+pub const MAX_BODY_BYTES: u64 = 4 * 1024 * 1024;
 
 /// A response from a metadata endpoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,11 +183,28 @@ impl HttpFetcher for ReqwestFetcher {
             .send()
             .map_err(|error| FetchFailure::new(error.to_string()))?;
         let status = response.status().as_u16();
-        let body = response
-            .text()
-            .map_err(|error| FetchFailure::new(error.to_string()))?;
+        let body = read_capped_body(response, url)?;
         Ok(FetchResponse { status, body })
     }
+}
+
+/// Reads at most [`MAX_BODY_BYTES`] from `response` as lossy UTF-8.
+///
+/// One byte past the cap is read so an oversized body is detectable without
+/// ever holding more than the cap plus one byte.
+fn read_capped_body(response: impl Read, url: &str) -> Result<String, FetchFailure> {
+    let mut body = Vec::new();
+    response
+        .take(MAX_BODY_BYTES.saturating_add(1))
+        .read_to_end(&mut body)
+        .map_err(|error| FetchFailure::new(error.to_string()))?;
+    if body.len() as u64 > MAX_BODY_BYTES {
+        return Err(FetchFailure::new(format!(
+            "the response from {url} is larger than the {} MB metadata limit",
+            MAX_BODY_BYTES / (1024 * 1024)
+        )));
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 #[cfg(test)]
@@ -334,5 +357,20 @@ mod tests {
         assert_eq!(policy.delay_for(0), Duration::from_secs(1));
         assert_eq!(policy.delay_for(1), Duration::from_secs(2));
         assert_eq!(policy.delay_for(2), Duration::from_secs(4));
+    }
+
+    #[test]
+    fn rejects_a_metadata_body_over_the_cap() {
+        let oversized = vec![b'a'; MAX_BODY_BYTES as usize + 1];
+        let error = read_capped_body(std::io::Cursor::new(oversized), "https://example.test")
+            .expect_err("a body over the cap must fail");
+        assert!(error.to_string().contains("metadata limit"));
+
+        let accepted = read_capped_body(
+            std::io::Cursor::new(vec![b'a'; MAX_BODY_BYTES as usize]),
+            "https://example.test",
+        )
+        .expect("a body at the cap is accepted");
+        assert_eq!(accepted.len(), MAX_BODY_BYTES as usize);
     }
 }

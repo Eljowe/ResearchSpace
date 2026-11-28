@@ -75,7 +75,7 @@ const FIXTURES: readonly Fixture[] = [
   },
   {
     file: 'arxiv-1706.03762.xml',
-    url: 'http://export.arxiv.org/api/query?id_list=1706.03762',
+    url: 'https://export.arxiv.org/api/query?id_list=1706.03762',
     kind: 'xml',
     description: 'arXiv Atom entry for 1706.03762 ("Attention Is All You Need").',
     licence:
@@ -83,7 +83,7 @@ const FIXTURES: readonly Fixture[] = [
   },
   {
     file: 'arxiv-1512.03385.xml',
-    url: 'http://export.arxiv.org/api/query?id_list=1512.03385',
+    url: 'https://export.arxiv.org/api/query?id_list=1512.03385',
     kind: 'xml',
     description:
       'arXiv Atom entry for 1512.03385 ("Deep Residual Learning for Image Recognition").',

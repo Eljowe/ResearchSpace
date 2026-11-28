@@ -13,7 +13,7 @@ use super::convert::{
 use super::MetadataError;
 
 /// arXiv's public Atom query endpoint.
-pub const ARXIV_QUERY_URL: &str = "http://export.arxiv.org/api/query";
+pub const ARXIV_QUERY_URL: &str = "https://export.arxiv.org/api/query";
 
 /// The request URL for one arXiv id.
 pub fn query_url(arxiv_id: &str) -> String {
