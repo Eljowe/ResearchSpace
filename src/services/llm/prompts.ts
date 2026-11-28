@@ -15,7 +15,7 @@ import briefV5Raw from '../../../prompts/brief.v5.md?raw';
 import type { LocalSentenceIndex } from '../../lib/brief/citations';
 import type { BriefSection } from '../../lib/brief/schema';
 import type { TruncationEntry } from '../../lib/brief/truncation';
-import type { SectionKind } from '../../lib/text/sections';
+import type { SectionKind, SectionRole } from '../../lib/text/sections';
 import { splitSentences } from '../../lib/text/sentences';
 
 export const PROMPT_VERSION = 'brief@5';
@@ -73,6 +73,11 @@ export interface BriefPromptSection {
    * stores none. Undefined for a hand-built section.
    */
   kind?: SectionKind;
+  /**
+   * Detected section role. Never rendered; the pipelines drop back matter
+   * before prompting. Undefined for a hand-built section.
+   */
+  role?: SectionRole;
   /** Original `docText` offsets, end-exclusive. */
   charStart: number;
   charEnd: number;

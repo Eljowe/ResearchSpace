@@ -20,10 +20,29 @@ import { wordCount } from './sentences';
 
 export type SectionKind = 'abstract' | 'heading' | 'references' | 'acknowledgments' | 'annex';
 
+/**
+ * What the heading says the section does, from the number-stripped title in
+ * English or Finnish. `body` covers anything that does not name a role, and is
+ * also what a subsections inherits when neither it nor its parent names one.
+ * `back-matter` is references, acknowledgements, an appendix/annex or a table
+ * of contents; a brief leaves those out.
+ */
+export type SectionRole =
+  | 'abstract'
+  | 'introduction'
+  | 'method'
+  | 'results'
+  | 'discussion'
+  | 'conclusion'
+  | 'back-matter'
+  | 'body';
+
 export interface SectionNode {
   /** Deterministic: `s1`, `s2`, ... in section-start order. */
   id: string;
   kind: SectionKind;
+  /** Derived from the heading title; inherited by subsections. */
+  role: SectionRole;
   /** 1 for "1 Introduction" and "Abstract"; 2 for "2.1 Method". */
   level: number;
   /** Heading text with whitespace collapsed, numbering included. */
@@ -77,6 +96,43 @@ const LEADING_NUMBER = /^(?:\d+(?:\.\d+)*|[IVXLCDM]+|[A-Z](?:\.\d+)*)\.?\s+/;
 const APPENDIX_KEYWORD = /^(?:appendix|annex)\s+[A-Z](?:\.(\d+(?:\.\d+)*))?/i;
 /** A heading never ends with sentence punctuation. */
 const TERMINAL_PUNCTUATION = /[.?!]$/;
+/** Dot leaders and page numbers mark a table-of-contents line, not a heading. */
+const DOT_LEADERS = /\.{2,}|(?:\.\s){2,}|…/;
+
+/**
+ * A line that is only a back-matter keyword is a heading even at body size and
+ * weight; a table of contents line carries dot leaders or a page number and is
+ * rejected by the exact match.
+ */
+const STRONG_BACK_MATTER =
+  /^(?:references|bibliography|literature cited|lähteet|lähdeluettelo|viitteet|acknowledg(?:e)?ments?|kiitokset|appendix|appendices|annex|liite|liitteet|contents|table of contents|sisällys|sisällysluettelo)$/i;
+/** `Liite 1`, `Liite 1: Kyselylomake`, `Appendix A` - labelled, not prose. */
+const NUMBERED_ANNEX_HEADING =
+  /^(?:appendix|appendices|annex|liite|liitteet)\s+(?:\d+|[A-Z])(?:\s*[:.][\s\S]*)?$/i;
+/** The word that makes a heading an appendix for the after-appendix rule. */
+const APPENDIX_TITLE = /^(?:appendix|appendices|annex|liite|liitteet)\b/i;
+
+/** Back matter in either language; matching the title start is enough. */
+const BACK_MATTER_TITLE =
+  /^(?:references|bibliography|literature cited|lähteet|lähdeluettelo|viitteet|acknowledg(?:e)?ments?|kiitokset|appendix|appendices|annex|liite|liitteet|contents|table of contents|sisällys|sisällysluettelo)\b/i;
+/** `(?!\w)` not `\b`: the word ends in `ä`, which `\b` does not treat as word. */
+const ABSTRACT_TITLE = /^(?:abstract|tiivistelmä|abstrakti)(?!\w)/i;
+const INTRODUCTION_TITLE =
+  /^(?:introduction|background|related work|johdanto|johdatus|tausta|kirjallisuuskatsaus)\b/i;
+/** Compounds count: "Materials and methods", "Aineisto ja menetelmät". */
+const METHOD_TITLE = /(?:\b(?:methods?|methodology)\b|menetelm|aineisto)/i;
+/** "Results and discussion" reads as results, so this comes before discussion. */
+const RESULTS_TITLE = /^(?:results|evaluation|tulokset|tutkimustulokset)\b/i;
+const DISCUSSION_TITLE = /^(?:discussion|pohdinta|keskustelu)\b/i;
+const CONCLUSION_TITLE = /^(?:conclusions?|johtopäätökset|päätelmät|yhteenveto)\b/i;
+
+/** Findings and argument a paper may carry after an appendix; not back matter. */
+const AFTER_APPENDIX_ROLES: ReadonlySet<SectionRole> = new Set<SectionRole>([
+  'method',
+  'results',
+  'discussion',
+  'conclusion',
+]);
 
 const layoutItemSchema = z.object({
   page: z.number().int().positive(),
@@ -181,6 +237,7 @@ const inputSchema = z
 
 interface DetectedHeading {
   kind: SectionKind;
+  role: SectionRole;
   level: number;
   title: string;
   /** First character of the heading text. */
@@ -193,6 +250,7 @@ interface DetectedHeading {
 interface SectionDraft {
   id: string;
   kind: SectionKind;
+  role: SectionRole;
   level: number;
   title: string;
   charStart: number;
@@ -232,6 +290,49 @@ function stripNumbering(text: string): string {
   return text.replace(LEADING_NUMBER, '');
 }
 
+/** Numbering stripped, trailing separator dropped; the form role matching reads. */
+function bareHeading(text: string): string {
+  return stripNumbering(text).replace(/[:.]$/, '').trim();
+}
+
+/**
+ * What a heading title calls its section. Matching is on the number-stripped
+ * title in English or Finnish; `body` when nothing matches, which lets a
+ * subsection inherit its parent's role. `back-matter` wins over the rest:
+ * "References and further reading" is back matter, not an introduction.
+ */
+export function sectionRoleForTitle(title: string): SectionRole {
+  const key = bareHeading(title);
+  if (key.length === 0) return 'body';
+  if (BACK_MATTER_TITLE.test(key)) return 'back-matter';
+  if (ABSTRACT_TITLE.test(key)) return 'abstract';
+  if (INTRODUCTION_TITLE.test(key)) return 'introduction';
+  if (METHOD_TITLE.test(key)) return 'method';
+  if (RESULTS_TITLE.test(key)) return 'results';
+  if (DISCUSSION_TITLE.test(key)) return 'discussion';
+  if (CONCLUSION_TITLE.test(key)) return 'conclusion';
+  return 'body';
+}
+
+/**
+ * True for a short line that names back matter on its own: a bare keyword such
+ * as `Lähteet` or `Sisällys`, or a labelled appendix such as `Liite 2: ...`.
+ * Such a line becomes a heading without the size or weight outlier gate; a
+ * table-of-contents line (dot leaders, page number) and a prose sentence are
+ * not accepted.
+ */
+function isStrongBackMatterHeading(text: string): boolean {
+  const key = bareHeading(text);
+  if (key.length === 0) return false;
+  if (DOT_LEADERS.test(key) || DOT_LEADERS.test(text)) return false;
+  return STRONG_BACK_MATTER.test(key) || NUMBERED_ANNEX_HEADING.test(key);
+}
+
+/** `Liite 1: ...`, `Appendix A`; the word the after-appendix rule keys on. */
+function isAppendixTitle(title: string): boolean {
+  return APPENDIX_TITLE.test(stripNumbering(title).trim());
+}
+
 function numberingLevel(text: string): number {
   const digits = DIGIT_NUMBERING.exec(text);
   if (digits !== null) return countDots(digits[1] ?? '') + 1;
@@ -259,23 +360,33 @@ interface HeadingShape {
  * purpose: a large bold paper title is not a section.
  */
 function classifyHeading(text: string): HeadingShape | null {
-  const bare = stripNumbering(text).replace(/[:.]$/, '').trim();
+  const bare = bareHeading(text);
   const level = numberingLevel(text);
 
-  if (/^abstract\b/i.test(bare)) return { kind: 'abstract', level };
+  if (ABSTRACT_TITLE.test(bare)) return { kind: 'abstract', level };
   if (
-    /^references\b/i.test(bare) ||
-    /^bibliography\b/i.test(bare) ||
-    /^literature\s+cited\b/i.test(bare)
+    /^(?:references|bibliography|literature cited|lähteet|lähdeluettelo|viitteet)\b/i.test(bare)
   ) {
     return { kind: 'references', level };
   }
-  if (/^acknowledg(?:e)?ments?$/i.test(bare)) return { kind: 'acknowledgments', level };
+  if (/^(?:acknowledg(?:e)?ments?|kiitokset)$/i.test(bare)) {
+    return { kind: 'acknowledgments', level };
+  }
+  if (/^(?:contents|table of contents|sisällys|sisällysluettelo)$/i.test(bare)) {
+    return { kind: 'heading', level };
+  }
 
   const appendix = APPENDIX_KEYWORD.exec(bare);
   if (appendix !== null) {
     const sub = appendix[1];
     return { kind: 'annex', level: sub === undefined ? 1 : 2 + countDots(sub) };
+  }
+  if (
+    /^(?:appendix|appendices|annex|liite|liitteet)(?:\s+(?:\d+|[A-Z])(?:\s*[:.][\s\S]*)?)?$/i.test(
+      bare,
+    )
+  ) {
+    return { kind: 'annex', level };
   }
 
   if (DIGIT_NUMBERING.test(text) || ROMAN_NUMBERING.test(text)) {
@@ -399,7 +510,10 @@ function detectHeadings(
       const bold = run.every((item) => item.bold);
       const sizeOutlier = fontSize > SIZE_OUTLIER_RATIO * bodyMedian;
       const boldOutlier = bold && boldShare < BOLD_BODY_FRACTION;
-      if (!sizeOutlier && !boldOutlier) continue;
+      // A bare back-matter keyword is a heading at body size too; without this
+      // a `Lähteet` or `Liitteet` line would stay inside the last body section.
+      const strongBackMatter = isStrongBackMatterHeading(title);
+      if (!sizeOutlier && !boldOutlier && !strongBackMatter) continue;
 
       const shape = classifyHeading(title);
       if (shape === null) continue;
@@ -409,6 +523,7 @@ function detectHeadings(
 
       headings.push({
         kind: shape.kind,
+        role: sectionRoleForTitle(title),
         level: shape.level,
         title,
         start: first.charStart,
@@ -453,6 +568,22 @@ function trimStartOffset(docText: string, start: number, end: number): number {
   return cursor;
 }
 
+/** The first visual line of a page, joined across its runs. */
+function pageFirstLine(items: LayoutItem[], page: number, docText: string): string {
+  const pageItems = items.filter((item) => item.page === page);
+  const first = pageItems[0];
+  if (first === undefined) return '';
+
+  const line: string[] = [];
+  for (const item of pageItems) {
+    if (Math.abs(item.y - first.y) > LINE_TOLERANCE * Math.max(item.fontSize, first.fontSize)) {
+      break;
+    }
+    line.push(docText.slice(item.charStart, item.charEnd));
+  }
+  return collapseWhitespace(line.join(' '));
+}
+
 function pageSections(items: LayoutItem[], docText: string): SectionNode[] {
   const spans: { page: number; start: number; end: number }[] = [];
 
@@ -466,11 +597,25 @@ function pageSections(items: LayoutItem[], docText: string): SectionNode[] {
     }
   }
 
+  // Without a usable heading on a page, a back-matter keyword opening a page in
+  // the second half still marks that page and everything after it as back
+  // matter. The prompt filter ignores the roles if they would drop too much.
+  const lastPage = spans[spans.length - 1]?.page ?? 1;
+  let backMatterFrom: number | null = null;
+  for (const span of spans) {
+    if (span.page * 2 <= lastPage) continue;
+    if (isStrongBackMatterHeading(pageFirstLine(items, span.page, docText))) {
+      backMatterFrom = span.page;
+      break;
+    }
+  }
+
   return spans.map((span, index) => {
     const charEnd = Math.max(span.start, trimEndOffset(docText, span.end));
     return {
       id: `s${index + 1}`,
       kind: 'heading' as const,
+      role: backMatterFrom !== null && span.page >= backMatterFrom ? 'back-matter' : 'body',
       level: 1,
       title: `Page ${span.page}`,
       charStart: span.start,
@@ -493,6 +638,7 @@ function frontMatter(
 
   return {
     kind: 'heading',
+    role: 'body',
     level: 1,
     title: 'Front matter',
     charStart,
@@ -531,6 +677,7 @@ function buildSections(
 
     drafts.push({
       kind: heading.kind,
+      role: heading.role,
       level: heading.level,
       title: heading.title,
       charStart: heading.start,
@@ -556,7 +703,50 @@ function buildSections(
     stack.push(node);
   }
 
+  assignRoles(nodes, docText);
   return nodes;
+}
+
+/**
+ * Role inheritance and the after-appendix rule. Top-level roles are resolved
+ * first so a "References" heading after an appendix in the second half cannot
+ * become body text again; subsections then take their own role, else their
+ * parent's. Nothing under back matter escapes it.
+ */
+function assignRoles(nodes: SectionNode[], docText: string): void {
+  const byId = new Map(nodes.map((node) => [node.id, node] as const));
+  const half = docText.length / 2;
+  let afterAppendix = false;
+
+  for (const node of nodes) {
+    if (node.parent !== null) continue;
+
+    const own = sectionRoleForTitle(node.title);
+    if (afterAppendix && !AFTER_APPENDIX_ROLES.has(own)) {
+      node.role = 'back-matter';
+    } else {
+      node.role = own;
+    }
+
+    if (
+      sectionRoleForTitle(node.title) === 'back-matter' &&
+      isAppendixTitle(node.title) &&
+      node.charStart >= half
+    ) {
+      afterAppendix = true;
+    }
+  }
+
+  for (const node of nodes) {
+    if (node.parent === null) continue;
+    const parent = byId.get(node.parent);
+    if (parent?.role === 'back-matter') {
+      node.role = 'back-matter';
+      continue;
+    }
+    const own = sectionRoleForTitle(node.title);
+    node.role = own === 'body' ? (parent?.role ?? 'body') : own;
+  }
 }
 
 /**
@@ -575,4 +765,44 @@ export function detectSections(input: DetectSectionsInput): SectionNode[] {
   if (headings.length < 2) return pageSections(items, docText);
 
   return buildSections(headings, items, docText);
+}
+
+/** The fields a section shares with a brief prompt section for role filtering. */
+export interface RoleBearingSection {
+  role?: SectionRole | undefined;
+  kind?: SectionKind | undefined;
+  charStart: number;
+  charEnd: number;
+}
+
+/**
+ * References, acknowledgements, annexes and anything else the detector marked
+ * back matter. Kept separate from the character guard so a caller can count
+ * what a filter would drop.
+ */
+export function isBackMatterSection(section: Pick<RoleBearingSection, 'role' | 'kind'>): boolean {
+  return (
+    section.role === 'back-matter' ||
+    section.kind === 'references' ||
+    section.kind === 'acknowledgments' ||
+    section.kind === 'annex'
+  );
+}
+
+/**
+ * The sections a brief may prompt: back matter is left out, abstract and front
+ * matter stay in. A detector that would drop every section or more than 60% of
+ * the characters is not trusted to know the outline, so nothing is dropped.
+ */
+export function withoutBackMatter<T extends RoleBearingSection>(sections: readonly T[]): T[] {
+  const kept = sections.filter((section) => !isBackMatterSection(section));
+  if (kept.length === 0) return [...sections];
+
+  let total = 0;
+  let keptChars = 0;
+  for (const section of sections) total += Math.max(0, section.charEnd - section.charStart);
+  for (const section of kept) keptChars += Math.max(0, section.charEnd - section.charStart);
+  if (total > 0 && total - keptChars > total * 0.6) return [...sections];
+
+  return kept;
 }

@@ -279,4 +279,81 @@ describe('generateLongBrief', () => {
       },
     ]);
   });
+
+  it('keeps an abstract section and prompts it first', async () => {
+    const ABSTRACT_TEXT = 'The paper routes tokens sparsely across model sizes.';
+    const script = scriptedProvider([
+      sectionAnswer('The paper studies sparse routing.', ABSTRACT_TEXT),
+      sectionAnswer('The method uses sparse routing.', S1_TEXT),
+      sectionAnswer('Sparse routing lowers compute.', S2_TEXT),
+      synthesisAnswer(['s0', 's1', 's2']),
+    ]);
+
+    const result = await generateLongBrief(script.provider, {
+      source: source(),
+      sections: [
+        { ...section('s0', ABSTRACT_TEXT), kind: 'abstract', role: 'abstract' },
+        { ...section('s1', S1_TEXT), role: 'introduction' },
+        { ...section('s2', S2_TEXT), role: 'method' },
+      ],
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(script.requests).toHaveLength(4);
+    expect(result.value.brief.sections.map((entry) => entry.sectionId)).toEqual(['s0', 's1', 's2']);
+  });
+
+  it('leaves an annex section out by its back-matter role', async () => {
+    const script = scriptedProvider([
+      sectionAnswer('The method uses sparse routing.', S1_TEXT),
+      sectionAnswer('Gains hold across sizes.', S3_TEXT),
+      synthesisAnswer(['s1', 's3']),
+    ]);
+
+    const result = await generateLongBrief(script.provider, {
+      source: source(),
+      sections: [
+        { ...section('s1', S1_TEXT), role: 'method' },
+        { ...section('s2', S2_TEXT), kind: 'annex', role: 'back-matter' },
+        { ...section('s3', S3_TEXT), role: 'results' },
+      ],
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(script.requests).toHaveLength(3);
+    expect(result.value.brief.sections.map((entry) => entry.sectionId)).toEqual(['s1', 's3']);
+    expect(result.value.skipped).toEqual([]);
+  });
+
+  it('keeps every section when back matter would drop more than 60% of the text', async () => {
+    // 45 body characters against roughly 450 reference characters: the guard
+    // refuses to drop, so the references are prompted like any other section.
+    const REFERENCE_TEXT = `References list the prior work in full. ${'More entries follow. '.repeat(20)}`;
+    const script = scriptedProvider([
+      sectionAnswer('The method uses sparse routing.', S1_TEXT),
+      sectionAnswer(
+        'The references list the prior work.',
+        'References list the prior work in full.',
+      ),
+      synthesisAnswer(['s1', 's2']),
+    ]);
+
+    const result = await generateLongBrief(script.provider, {
+      source: source(),
+      sections: [
+        { ...section('s1', S1_TEXT), role: 'introduction' },
+        { ...section('s2', REFERENCE_TEXT), kind: 'references', role: 'back-matter' },
+      ],
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(script.requests).toHaveLength(3);
+    expect(result.value.brief.sections.map((entry) => entry.sectionId)).toEqual(['s1', 's2']);
+  });
 });

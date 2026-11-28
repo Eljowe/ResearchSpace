@@ -143,6 +143,11 @@ export interface BriefPaneProps {
    * own: the provenance row's Regenerate already rewrites the brief.
    */
   paperDetailsChanged?: boolean;
+  /**
+   * True when the brief prompt left references or an appendix out. Neutral
+   * copy, like the truncation notice: a deliberate limit, not a failure.
+   */
+  backMatterExcluded?: boolean;
   onGenerate: () => void;
   /**
    * The explicit section-by-section run, offered only when a limitation notice
@@ -225,6 +230,7 @@ export function BriefPane({
   sourceId,
   regenerateFailure,
   paperDetailsChanged = false,
+  backMatterExcluded = false,
   onGenerate,
   onGeneratePerSection,
   onUseLocalModel,
@@ -529,6 +535,17 @@ export function BriefPane({
         {ready !== null && paperDetailsChanged ? (
           <p className="brief-truncation" role="status">
             Paper details changed since this brief was written. Regenerate to update it.
+          </p>
+        ) : null}
+
+        {/*
+          References and appendices were never sent to the model. The detector
+          named them and the prompt filter left them out, so the brief covers
+          the paper's argument and findings, not its bibliography.
+        */}
+        {ready !== null && backMatterExcluded ? (
+          <p className="brief-truncation" role="status">
+            References and appendices are not summarised.
           </p>
         ) : null}
 

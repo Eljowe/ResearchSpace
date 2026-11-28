@@ -50,6 +50,7 @@ import {
 } from '../../lib/brief/validate';
 import type { TruncationEntry } from '../../lib/brief/truncation';
 import { wordCount } from '../../lib/text/sentences';
+import { withoutBackMatter } from '../../lib/text/sections';
 import { generateBrief, type BriefGenerationError, type BriefUsage } from '../llm/brief';
 import {
   LOCAL_SYNTHESIS_MAX_OUTPUT_TOKENS,
@@ -243,13 +244,16 @@ export async function generateLocalBrief(
   provider: LlmProvider,
   options: GenerateLocalBriefOptions,
 ): Promise<Result<LocalBriefResult, BriefGenerationError>> {
-  const sectionIds = options.sections.map((section) => section.id);
+  // Back matter is left out once, before ids, grounding and the loop, so the
+  // section list a local model sees matches the hosted runners'.
+  const sections = withoutBackMatter(options.sections);
+  const sectionIds = sections.map((section) => section.id);
   const signal = options.signal === undefined ? {} : { signal: options.signal };
   // Title + abstract + section text: what the tag rule checks a term against.
   const groundingText = [
     options.source.title,
     options.source.abstract ?? '',
-    ...options.sections.map((section) => section.text),
+    ...sections.map((section) => section.text),
   ].join('\n');
 
   let usage: BriefUsage = { inputTokens: 0, outputTokens: 0 };
@@ -264,7 +268,7 @@ export async function generateLocalBrief(
   const warnings: string[] = [];
   let firstSectionTldr: string | undefined;
 
-  for (const section of options.sections) {
+  for (const section of sections) {
     const result = await generateBrief(provider, {
       source: options.source,
       sections: [section],

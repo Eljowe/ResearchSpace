@@ -23,11 +23,12 @@ import type { AnchorMatch, DocIndex } from '../../lib/anchor/types';
 import { anchorsForClaim } from '../../lib/brief/coverage';
 import type { BriefValidationError } from '../../lib/brief/validate';
 import { READER_BREAKPOINTS, shellModeFor } from '../../lib/layout/breakpoints';
-import { detectSections, type SectionNode } from '../../lib/text/sections';
+import { detectSections, isBackMatterSection, type SectionNode } from '../../lib/text/sections';
 import { truncateWords } from '../../lib/text/sentences';
 import {
   briefContentHash,
   briefPaperFingerprint,
+  briefPromptSectionFor,
   budgetRefusalFor,
   buildPromptSections,
   generateGroundedBrief,
@@ -2212,6 +2213,24 @@ function ReaderArticle() {
   }, [briefState, detached, pdfState]);
 
   /**
+   * True when the detected outline named back matter that the prompt filter
+   * left out. `withoutBackMatter` may keep everything when the detector marked
+   * too much, so the notice keys on a back-matter section actually missing from
+   * `briefSections`, not on the role alone.
+   */
+  const backMatterExcluded = useMemo(() => {
+    if (pdfState.status !== 'ready') return false;
+    const promptIds = new Set(pdfState.briefSections.map((section) => section.id));
+    return pdfState.sections.some(
+      (section) =>
+        section.parent === null &&
+        section.charEnd > section.charStart &&
+        isBackMatterSection(section) &&
+        !promptIds.has(section.id),
+    );
+  }, [pdfState]);
+
+  /**
    * True when the ready brief was written from older paper details. Derived in
    * render from the restored brief and the current library metadata, never
    * inside the PDF loader: metadata arriving later must flag the brief, not
@@ -2436,7 +2455,18 @@ function ReaderArticle() {
       if (detached) return;
       if (briefState.status !== 'ready') return;
       if (pdfState.status !== 'ready' || pdfState.docIndex === null) return;
-      const section = pdfState.briefSections.find((candidate) => candidate.id === sectionId);
+      const section =
+        pdfState.briefSections.find((candidate) => candidate.id === sectionId) ??
+        // A brief stored before back matter was filtered can still carry a
+        // References or appendix section. Regenerating it reads the detected
+        // section directly instead of losing the row.
+        (() => {
+          if (pdfState.extraction === null) return undefined;
+          const legacy = pdfState.sections.find((candidate) => candidate.id === sectionId);
+          return legacy === undefined
+            ? undefined
+            : briefPromptSectionFor(pdfState.extraction.docText, legacy);
+        })();
       if (section === undefined) return;
 
       const { docIndex, fileName } = pdfState;
@@ -3518,6 +3548,7 @@ function ReaderArticle() {
                 {...(briefProviderIssue === null ? {} : { providerIssue: briefProviderIssue })}
                 {...(regenerateFailure === null ? {} : { regenerateFailure })}
                 paperDetailsChanged={paperDetailsChanged}
+                backMatterExcluded={backMatterExcluded}
                 sectionTitles={sectionTitles}
                 sourceId={detached ? undefined : effectiveSourceId}
                 onGenerate={() => void handleGenerateBrief()}

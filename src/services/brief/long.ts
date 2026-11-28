@@ -31,6 +31,7 @@ import {
   type Result,
 } from '../../lib/brief/validate';
 import { validateLongSection } from '../../lib/brief/longSection';
+import { withoutBackMatter } from '../../lib/text/sections';
 import { buildBriefRetryTurn, generateBrief, type BriefUsage } from '../llm/brief';
 import { withUsage } from '../llm/errors';
 import type { CompletionRequest, CompletionResult, LlmProvider, TokenUsage } from '../llm/provider';
@@ -114,11 +115,13 @@ async function completeCarryingUsage(
   }
 }
 
-/** Sections this runner prompts: references and empty sections carry no claim. */
+/**
+ * Sections this runner prompts: back matter is left out (`withoutBackMatter`
+ * also keeps the abstract and front matter), and an empty section carries no
+ * claim.
+ */
 function promptableSections(sections: readonly BriefPromptSection[]): BriefPromptSection[] {
-  return sections.filter(
-    (section) => section.kind !== 'references' && section.text.trim().length > 0,
-  );
+  return withoutBackMatter(sections).filter((section) => section.text.trim().length > 0);
 }
 
 /** The condensed text one kept section contributes to the synthesis prompt. */

@@ -16,6 +16,7 @@ const SECTIONS: SectionNode[] = [
   {
     id: 's1',
     kind: 'abstract',
+    role: 'abstract',
     level: 1,
     title: 'Abstract',
     charStart: 0,
@@ -27,6 +28,7 @@ const SECTIONS: SectionNode[] = [
   {
     id: 's2',
     kind: 'heading',
+    role: 'introduction',
     level: 1,
     title: '1 Introduction',
     charStart: 100,
@@ -38,6 +40,7 @@ const SECTIONS: SectionNode[] = [
   {
     id: 's3',
     kind: 'heading',
+    role: 'body',
     level: 2,
     title: '1.1 Scope',
     charStart: 150,
@@ -49,6 +52,7 @@ const SECTIONS: SectionNode[] = [
   {
     id: 's4',
     kind: 'references',
+    role: 'back-matter',
     level: 1,
     title: 'References',
     charStart: 300,

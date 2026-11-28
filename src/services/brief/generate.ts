@@ -32,6 +32,7 @@ import type { TruncationEntry } from '../../lib/brief/truncation';
 import type { BriefValidationError, Result } from '../../lib/brief/validate';
 import type { BriefRecord, Repository } from '../../lib/db/types';
 import type { SectionNode } from '../../lib/text/sections';
+import { withoutBackMatter } from '../../lib/text/sections';
 import { repository as memoryRepository } from '../../db/memory';
 import { IpcError, type MonthUsage } from '../contracts';
 import { invoke, isTauriRuntime } from '../ipc';
@@ -326,29 +327,33 @@ export async function budgetRefusalFor(budgetUsd: number): Promise<string | null
   return verdict.status === 'exceeded' ? verdict.message : null;
 }
 
+/** One detected section as a prompt section, text sliced from `docText`. */
+export function briefPromptSectionFor(docText: string, section: SectionNode): BriefPromptSection {
+  return {
+    id: section.id,
+    kind: section.kind,
+    role: section.role,
+    charStart: section.charStart,
+    charEnd: section.charEnd,
+    text: docText.slice(section.charStart, section.charEnd),
+  };
+}
+
 /**
- * Top-level, non-reference sections as prompt sections. Nested subsections are
- * already covered by their parent's range, and a references list is never
- * worth a claim, so both are skipped.
+ * Top-level sections a brief may prompt. Nested subsections are already covered
+ * by their parent's range, and back matter (references, acknowledgements,
+ * appendices, contents) is left out so the model never spends a claim on a
+ * bibliography entry. The abstract and front matter stay: `withoutBackMatter`
+ * keeps both, and refuses to drop anything when the detector marked too much.
  */
 export function buildPromptSections(
   docText: string,
   sections: readonly SectionNode[],
 ): BriefPromptSection[] {
-  return sections
-    .filter(
-      (section) =>
-        section.parent === null &&
-        section.kind !== 'references' &&
-        section.charEnd > section.charStart,
-    )
-    .map((section) => ({
-      id: section.id,
-      kind: section.kind,
-      charStart: section.charStart,
-      charEnd: section.charEnd,
-      text: docText.slice(section.charStart, section.charEnd),
-    }));
+  const topLevel = sections.filter(
+    (section) => section.parent === null && section.charEnd > section.charStart,
+  );
+  return withoutBackMatter(topLevel).map((section) => briefPromptSectionFor(docText, section));
 }
 
 function resolveSource(

@@ -4,9 +4,15 @@ import { normalize } from '../../../src/lib/text/normalize';
 import {
   SectionInputError,
   detectSections,
+  isBackMatterSection,
+  sectionRoleForTitle,
+  withoutBackMatter,
   type DetectSectionsInput,
+  type SectionKind,
   type SectionNode,
+  type SectionRole,
 } from '../../../src/lib/text/sections';
+import finnishThesis from '../../fixtures/sections/finnish-thesis.json';
 import noHeadings from '../../fixtures/sections/no-headings.json';
 import singleColumn from '../../fixtures/sections/single-column.json';
 import twoColumn from '../../fixtures/sections/two-column.json';
@@ -17,6 +23,7 @@ interface Expected {
   titles: string[];
   levels: number[];
   parents: (number | null)[];
+  roles?: string[];
 }
 
 interface Fixture {
@@ -43,6 +50,7 @@ const FIXTURES: { name: string; data: Fixture }[] = [
   { name: 'single-column', data: singleColumn },
   { name: 'two-column', data: twoColumn },
   { name: 'no-headings', data: noHeadings },
+  { name: 'finnish-thesis', data: finnishThesis },
 ];
 
 interface Line {
@@ -132,6 +140,9 @@ describe('detectSections fixtures', () => {
     expect(titles(sections)).toEqual(expected.titles);
     expect(sections.map((section) => section.level)).toEqual(expected.levels);
     expect(parentIndexes(sections)).toEqual(expected.parents);
+    if (expected.roles !== undefined) {
+      expect(sections.map((section) => section.role)).toEqual(expected.roles);
+    }
   });
 
   it.each(FIXTURES)('$name keeps ranges ordered and siblings disjoint', ({ data }) => {
@@ -408,5 +419,267 @@ describe('detectSections fallback', () => {
     expect(sections[0]?.title).toBe('Page 1');
     expect(sections[0]?.pageStart).toBe(1);
     expect(sections[0]?.pageEnd).toBe(1);
+  });
+
+  it('marks pages from a body-size back-matter keyword onward', () => {
+    const sections = detectSections(
+      makeDoc([
+        { text: 'Body text on the first page.' },
+        { text: 'More body text on the first page.' },
+        { text: 'Body text on the second page.', page: 2 },
+        { text: 'Lähteet', page: 3 },
+        { text: 'Meikäläinen M. Koneoppiminen. 2024.', page: 3 },
+        { text: 'Kyselylomake on liitteenä.', page: 4 },
+      ]),
+    );
+
+    expect(titles(sections)).toEqual(['Page 1', 'Page 2', 'Page 3', 'Page 4']);
+    expect(sections.map((section) => section.role)).toEqual([
+      'body',
+      'body',
+      'back-matter',
+      'back-matter',
+    ]);
+  });
+
+  it('does not start back matter from a table-of-contents page line', () => {
+    const sections = detectSections(
+      makeDoc([
+        { text: 'Body text on the first page.' },
+        { text: 'Body text on the second page.', page: 2 },
+        { text: 'Lähteet .......... 45', page: 3 },
+        { text: 'Meikäläinen M. Koneoppiminen. 2024.', page: 3 },
+        { text: 'Kyselylomake on liitteenä.', page: 4 },
+      ]),
+    );
+
+    expect(titles(sections)).toEqual(['Page 1', 'Page 2', 'Page 3', 'Page 4']);
+    expect(sections.every((section) => section.role === 'body')).toBe(true);
+  });
+});
+
+describe('sectionRoleForTitle', () => {
+  const ROLES: { title: string; role: SectionRole }[] = [
+    { title: 'Abstract', role: 'abstract' },
+    { title: 'Tiivistelmä', role: 'abstract' },
+    { title: '1 Introduction', role: 'introduction' },
+    { title: '2 Background', role: 'introduction' },
+    { title: '2 Aineisto ja menetelmät', role: 'method' },
+    { title: '2.1 Menetelmät', role: 'method' },
+    { title: '1.2 Tulokset', role: 'results' },
+    { title: 'Results and discussion', role: 'results' },
+    { title: '3 Pohdinta', role: 'discussion' },
+    { title: '4 Johtopäätökset', role: 'conclusion' },
+    { title: '5 Yhteenveto', role: 'conclusion' },
+    { title: 'References', role: 'back-matter' },
+    { title: 'LÄHTEET', role: 'back-matter' },
+    { title: 'Liite 1', role: 'back-matter' },
+    { title: 'Appendix B', role: 'back-matter' },
+    { title: 'Sisällys', role: 'back-matter' },
+    { title: 'A.1 Secondary outcomes', role: 'body' },
+    { title: 'Front matter', role: 'body' },
+    { title: '', role: 'body' },
+  ];
+
+  it.each(ROLES)('$title reads as $role', ({ title, role }) => {
+    expect(sectionRoleForTitle(title)).toBe(role);
+  });
+
+  it('gives back matter precedence over another named role', () => {
+    expect(sectionRoleForTitle('References and further reading')).toBe('back-matter');
+    expect(sectionRoleForTitle('Appendix A: Results')).toBe('back-matter');
+  });
+});
+
+describe('detectSections roles', () => {
+  it('inherits a missing role from the parent and lets a subsection override it', () => {
+    const sections = detectSections(
+      makeDoc([
+        { text: '1 Method', size: 12, bold: true },
+        { text: 'The method paragraph explains the detection pipeline.' },
+        { text: '1.1 Setup', size: 11.5, bold: true },
+        { text: 'The setup paragraph lives inside the subsection.' },
+        { text: '1.2 Evaluation', size: 11.5, bold: true },
+        { text: 'The evaluation paragraph also lives inside the section.' },
+        { text: '2 Results', size: 12, bold: true },
+        { text: 'The results close the paper.' },
+        { text: 'References', size: 12, bold: true },
+        { text: 'Lovelace A. Notes on the analytical engine. 1843.' },
+        { text: 'A.1 Further Reading', size: 11.5, bold: true },
+        { text: 'More bibliography entries follow here.' },
+      ]),
+    );
+
+    expect(titles(sections)).toEqual([
+      '1 Method',
+      '1.1 Setup',
+      '1.2 Evaluation',
+      '2 Results',
+      'References',
+      'A.1 Further Reading',
+    ]);
+    expect(sections.map((section) => section.role)).toEqual([
+      'method',
+      'method',
+      'results',
+      'results',
+      'back-matter',
+      'back-matter',
+    ]);
+    // Nothing under a back-matter parent escapes it, whatever its own title.
+    expect(sections[5]?.parent).toBe(sections[4]?.id);
+  });
+
+  it('marks a heading after an appendix in the second half as back matter', () => {
+    const input = makeDoc([
+      { text: '1 Method', size: 12, bold: true },
+      {
+        text: 'The method paragraph explains the detection pipeline in detail. '.repeat(8),
+      },
+      { text: 'Appendix A: Extra Data', size: 12, bold: true },
+      { text: 'The appendix lists the extra measurements.' },
+      { text: '6 Limitations', size: 12, bold: true },
+      { text: 'The study covers a single dataset.' },
+      { text: '7 Discussion', size: 12, bold: true },
+      { text: 'The discussion weighs the limitations.' },
+      { text: 'References', size: 12, bold: true },
+      { text: 'Lovelace A. Notes on the analytical engine. 1843.' },
+    ]);
+
+    const appendix = input.items.find((item) => item.str === 'Appendix A: Extra Data');
+    expect(appendix?.charStart).toBeGreaterThanOrEqual(input.docText.length / 2);
+
+    const sections = detectSections(input);
+
+    expect(titles(sections)).toEqual([
+      '1 Method',
+      'Appendix A: Extra Data',
+      '6 Limitations',
+      '7 Discussion',
+      'References',
+    ]);
+    expect(sections.map((section) => section.role)).toEqual([
+      'method',
+      'back-matter',
+      'back-matter',
+      'discussion',
+      'back-matter',
+    ]);
+  });
+
+  it('keeps a back-matter keyword out when a table-of-contents line carries leaders', () => {
+    const sections = detectSections(
+      makeDoc([
+        { text: '1 Introduction', size: 12, bold: true },
+        { text: 'The introduction is short.' },
+        { text: 'It still defines the size of the body text.' },
+        { text: 'Liite 1: Kyselylomake' },
+        { text: 'Kyselylomakkeen kysymykset on esitetty kokonaisuudessaan.' },
+        { text: 'Liite 2: Lomake ......... 30' },
+        { text: 'Lisää lomakkeita seuraa myöhemmin.' },
+      ]),
+    );
+
+    expect(titles(sections)).toEqual(['1 Introduction', 'Liite 1: Kyselylomake']);
+    expect(sections.map((section) => section.role)).toEqual(['introduction', 'back-matter']);
+  });
+});
+
+/** A section node with the fields role filtering reads; everything else is fixed. */
+function sectionNode(
+  id: string,
+  role: SectionRole,
+  kind: SectionKind,
+  charStart: number,
+  charEnd: number,
+): SectionNode {
+  return {
+    id,
+    kind,
+    role,
+    level: 1,
+    title: id,
+    charStart,
+    charEnd,
+    pageStart: 1,
+    pageEnd: 1,
+    parent: null,
+  };
+}
+
+describe('isBackMatterSection', () => {
+  it.each([
+    {
+      label: 'a back-matter role',
+      section: { role: 'back-matter', kind: 'heading' },
+      expected: true,
+    },
+    { label: 'references', section: { role: 'body', kind: 'references' }, expected: true },
+    {
+      label: 'acknowledgements',
+      section: { role: 'body', kind: 'acknowledgments' },
+      expected: true,
+    },
+    { label: 'an annex', section: { role: 'body', kind: 'annex' }, expected: true },
+    { label: 'a discussion', section: { role: 'discussion', kind: 'heading' }, expected: false },
+    { label: 'an abstract', section: { role: 'abstract', kind: 'abstract' }, expected: false },
+    { label: 'a hand-built body section', section: { kind: 'heading' }, expected: false },
+  ] as const)('reports $label as $expected', ({ section, expected }) => {
+    expect(isBackMatterSection(section)).toBe(expected);
+  });
+});
+
+describe('withoutBackMatter', () => {
+  it('drops references, acknowledgements, annexes and back-matter roles', () => {
+    const sections = [
+      sectionNode('front', 'body', 'heading', 0, 100),
+      sectionNode('abstract', 'abstract', 'abstract', 100, 200),
+      sectionNode('intro', 'introduction', 'heading', 200, 400),
+      sectionNode('refs', 'back-matter', 'references', 400, 700),
+      sectionNode('acks', 'back-matter', 'acknowledgments', 700, 800),
+      sectionNode('annex', 'back-matter', 'annex', 800, 900),
+    ];
+
+    expect(withoutBackMatter(sections).map((section) => section.id)).toEqual([
+      'front',
+      'abstract',
+      'intro',
+    ]);
+  });
+
+  it('drops back matter by kind when a hand-built section carries no role', () => {
+    const sections = [
+      { id: 'intro', kind: 'heading' as const, charStart: 0, charEnd: 100 },
+      { id: 'refs', kind: 'references' as const, charStart: 100, charEnd: 200 },
+    ];
+
+    expect(withoutBackMatter(sections).map((section) => section.id)).toEqual(['intro']);
+  });
+
+  it('keeps everything when every section is back matter', () => {
+    const sections = [
+      sectionNode('refs', 'back-matter', 'references', 0, 100),
+      sectionNode('annex', 'back-matter', 'annex', 100, 200),
+    ];
+
+    expect(withoutBackMatter(sections).map((section) => section.id)).toEqual(['refs', 'annex']);
+  });
+
+  it('keeps everything when back matter would drop more than 60% of the characters', () => {
+    const sections = [
+      sectionNode('body', 'introduction', 'heading', 0, 39),
+      sectionNode('refs', 'back-matter', 'references', 39, 100),
+    ];
+
+    expect(withoutBackMatter(sections).map((section) => section.id)).toEqual(['body', 'refs']);
+  });
+
+  it('still drops back matter at exactly 60%', () => {
+    const sections = [
+      sectionNode('body', 'introduction', 'heading', 0, 40),
+      sectionNode('refs', 'back-matter', 'references', 40, 100),
+    ];
+
+    expect(withoutBackMatter(sections).map((section) => section.id)).toEqual(['body']);
   });
 });

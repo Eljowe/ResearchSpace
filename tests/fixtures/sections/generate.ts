@@ -63,6 +63,11 @@ interface Expected {
   levels: number[];
   /** 0-based index of the parent section, or null. */
   parents: (number | null)[];
+  /**
+   * Detected roles in output order. Optional so the English fixtures stay
+   * byte-identical; the Finnish thesis fixture is the one that pins roles.
+   */
+  roles?: string[];
 }
 
 interface Fixture {
@@ -142,6 +147,10 @@ function check(fixture: Fixture, name: string): void {
   }
   if (fixture.meta.expected.count !== fixture.meta.expected.kinds.length) {
     throw new Error(`${name}: expected.count does not match expected.kinds`);
+  }
+  const roles = fixture.meta.expected.roles;
+  if (roles !== undefined && roles.length !== fixture.meta.expected.count) {
+    throw new Error(`${name}: expected.roles does not match expected.count`);
   }
 }
 
@@ -270,6 +279,47 @@ const noHeadingBlocks: Block[] = [
   { page: 3, column: 0, text: 'This layout has no headings, so the outline falls back to pages.' },
 ];
 
+const finnishThesisBlocks: Block[] = [
+  {
+    page: 1,
+    column: 0,
+    text: 'Koneoppiminen tutkimusaineiston luokittelussa',
+    size: 16,
+    bold: true,
+  },
+  { page: 1, column: 0, text: 'Matti Meikäläinen', size: 11 },
+  { page: 1, column: 0, text: 'Tiivistelmä', size: 12, bold: true },
+  {
+    page: 1,
+    column: 0,
+    text: 'Tutkimus tarkastelee koneoppimisen käyttöä tutkimusaineiston luokittelussa.',
+  },
+  { page: 1, column: 0, text: 'Menetelmä yhdistää piirreirrotuksen ja ohjatun oppimisen.' },
+  { page: 1, column: 0, text: '1 Johdanto', size: 12, bold: true },
+  { page: 1, column: 0, text: 'Tutkimusaineiston määrä kasvaa nopeasti.' },
+  { page: 1, column: 0, text: 'Automaattinen luokittelu vähentää käsityötä.' },
+  { page: 2, column: 0, text: '2 Aineisto ja menetelmät', size: 12, bold: true },
+  { page: 2, column: 0, text: 'Aineisto koostuu kolmesta tutkimusprojektista.' },
+  {
+    page: 2,
+    column: 0,
+    text: 'Jokainen projekti sisältää dokumentteja ja niiden luokkamerkinnät.',
+  },
+  { page: 2, column: 0, text: '2.1 Luokittelun kulku', size: 11.5, bold: true },
+  { page: 2, column: 0, text: 'Luokittelu etenee esikäsittelystä mallin opetukseen.' },
+  { page: 2, column: 0, text: 'Mallin tarkkuutta arvioidaan ristiinvalidoinnilla.' },
+  { page: 2, column: 0, text: '3 Tulokset', size: 12, bold: true },
+  { page: 2, column: 0, text: 'Luokittelu saavutti korkean tarkkuuden kaikissa projekteissa.' },
+  { page: 3, column: 0, text: '4 Pohdinta', size: 12, bold: true },
+  { page: 3, column: 0, text: 'Tulokset viittaavat siihen, että menetelmä on käyttökelpoinen.' },
+  { page: 3, column: 0, text: '5 Johtopäätökset', size: 12, bold: true },
+  { page: 3, column: 0, text: 'Automaattinen luokittelu säästää asiantuntijan aikaa.' },
+  { page: 3, column: 0, text: 'Lähteet', size: 12, bold: true },
+  { page: 3, column: 0, text: 'Meikäläinen M. Koneoppiminen. 2024.' },
+  { page: 3, column: 0, text: 'Liite 1: Kyselylomake', size: 12, bold: true },
+  { page: 3, column: 0, text: 'Kyselylomakkeen kysymykset on esitetty kokonaisuudessaan.' },
+];
+
 const SECTIONED: Expected = {
   count: 8,
   kinds: [
@@ -304,10 +354,57 @@ const FALLBACK: Expected = {
   parents: [null, null, null],
 };
 
+const FINNISH_THESIS: Expected = {
+  count: 10,
+  kinds: [
+    'heading',
+    'abstract',
+    'heading',
+    'heading',
+    'heading',
+    'heading',
+    'heading',
+    'heading',
+    'references',
+    'annex',
+  ],
+  titles: [
+    'Front matter',
+    'Tiivistelmä',
+    '1 Johdanto',
+    '2 Aineisto ja menetelmät',
+    '2.1 Luokittelun kulku',
+    '3 Tulokset',
+    '4 Pohdinta',
+    '5 Johtopäätökset',
+    'Lähteet',
+    'Liite 1: Kyselylomake',
+  ],
+  levels: [1, 1, 1, 1, 2, 1, 1, 1, 1, 1],
+  parents: [null, null, null, null, 3, null, null, null, null, null],
+  roles: [
+    'body',
+    'abstract',
+    'introduction',
+    'method',
+    // "Luokittelun kulku" names no role, so it inherits its parent's `method`.
+    'method',
+    'results',
+    'discussion',
+    'conclusion',
+    'back-matter',
+    'back-matter',
+  ],
+};
+
 const fixtures: { name: string; fixture: Fixture }[] = [
   { name: 'single-column', fixture: withExpected(layout(singleColumnBlocks).items, SECTIONED) },
   { name: 'two-column', fixture: withExpected(layout(twoColumnBlocks).items, SECTIONED) },
   { name: 'no-headings', fixture: withExpected(layout(noHeadingBlocks).items, FALLBACK) },
+  {
+    name: 'finnish-thesis',
+    fixture: withExpected(layout(finnishThesisBlocks).items, FINNISH_THESIS),
+  },
 ];
 
 /** Matches the repository's Prettier `printWidth`. */

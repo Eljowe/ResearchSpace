@@ -499,4 +499,137 @@ describe('generateLocalBrief', () => {
     expect(wordCount(result.value.brief.tldr)).toBeLessThanOrEqual(TLDR_MAX_WORDS);
     expect(briefSchema.safeParse(result.value.brief).success).toBe(true);
   });
+
+  it('leaves a references section out of the prompts', async () => {
+    const { provider, requests } = scriptedProvider([
+      completion(
+        sectionAnswer({
+          sectionId: 's1',
+          summary: 'The method routes tokens sparsely.',
+          claims: [{ id: 'c1', text: 'Routing is sparse.', kind: 'method', cites: [1] }],
+        }),
+        10,
+        5,
+      ),
+      completion(
+        sectionAnswer({
+          sectionId: 's3',
+          summary: 'Results hold across model sizes.',
+          claims: [{ id: 'c1', text: 'Gains hold.', kind: 'claim', cites: [1] }],
+        }),
+        20,
+        10,
+      ),
+      completion(JSON.stringify({ tldr: 'The paper routes tokens sparsely.' }), 30, 15),
+    ]);
+
+    const result = await generateLocalBrief(provider, {
+      source,
+      sections: [
+        { ...sections[0]!, role: 'introduction' },
+        { ...sections[1]!, kind: 'references', role: 'back-matter' },
+        { id: 's3', charStart: 0, charEnd: ONE.length, text: ONE, role: 'method' },
+      ],
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(requests).toHaveLength(3);
+    expect(requests.map((request) => request.user).join('\n')).not.toContain('## id: s2');
+    expect(requests[1]?.user).toContain('## id: s3');
+    if (!result.ok) return;
+    expect(result.value.brief.sections.map((section) => section.sectionId)).toEqual(['s1', 's3']);
+  });
+
+  it('prompts an abstract section alongside the body', async () => {
+    const { provider, requests } = scriptedProvider([
+      completion(
+        sectionAnswer({
+          sectionId: 's0',
+          summary: 'The paper routes tokens sparsely.',
+          claims: [{ id: 'c1', text: 'Routing is sparse.', kind: 'method', cites: [1] }],
+        }),
+        10,
+        5,
+      ),
+      completion(
+        sectionAnswer({
+          sectionId: 's1',
+          summary: 'Results hold across model sizes.',
+          claims: [{ id: 'c1', text: 'Gains hold.', kind: 'claim', cites: [1] }],
+        }),
+        20,
+        10,
+      ),
+      completion(JSON.stringify({ tldr: 'The paper routes tokens sparsely.' }), 30, 15),
+    ]);
+
+    const result = await generateLocalBrief(provider, {
+      source,
+      sections: [
+        {
+          id: 's0',
+          charStart: 0,
+          charEnd: ONE.length,
+          text: ONE,
+          kind: 'abstract',
+          role: 'abstract',
+        },
+        { ...sections[0]!, role: 'results' },
+      ],
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(requests).toHaveLength(3);
+    expect(requests[0]?.user).toContain('## id: s0');
+    if (!result.ok) return;
+    expect(result.value.brief.sections.map((section) => section.sectionId)).toEqual(['s0', 's1']);
+  });
+
+  it('keeps a references section when dropping it would leave less than 40% of the text', async () => {
+    const referenceText = `${ONE} ${'More references follow. '.repeat(10)}`;
+    const { provider, requests } = scriptedProvider([
+      completion(
+        sectionAnswer({
+          sectionId: 's1',
+          summary: 'The method routes tokens sparsely.',
+          claims: [{ id: 'c1', text: 'Routing is sparse.', kind: 'method', cites: [1] }],
+        }),
+        10,
+        5,
+      ),
+      completion(
+        sectionAnswer({
+          sectionId: 's2',
+          summary: 'The references list the prior work.',
+          claims: [{ id: 'c1', text: 'Prior work exists.', kind: 'claim', cites: [1] }],
+        }),
+        20,
+        10,
+      ),
+      completion(JSON.stringify({ tldr: 'The paper routes tokens sparsely.' }), 30, 15),
+    ]);
+
+    const result = await generateLocalBrief(provider, {
+      source,
+      sections: [
+        { ...sections[0]!, role: 'introduction' },
+        {
+          id: 's2',
+          charStart: 0,
+          charEnd: referenceText.length,
+          text: referenceText,
+          kind: 'references',
+          role: 'back-matter',
+        },
+      ],
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(requests).toHaveLength(3);
+    if (!result.ok) return;
+    expect(result.value.brief.sections.map((section) => section.sectionId)).toEqual(['s1', 's2']);
+  });
 });

@@ -6,11 +6,14 @@ import { LlmProviderError } from '../../../../src/services/llm/errors';
 import {
   briefContentHash,
   briefPaperFingerprint,
+  briefPromptSectionFor,
+  buildPromptSections,
   generateGroundedBrief,
   regenerateBriefSection,
   type GroundedBriefReady,
 } from '../../../../src/services/brief/generate';
 import type { BriefPromptSection } from '../../../../src/services/llm/prompts';
+import type { SectionKind, SectionNode, SectionRole } from '../../../../src/lib/text/sections';
 import { validBrief } from '../../brief/fixtures';
 import { buildDoc } from '../../anchor/helpers';
 
@@ -688,6 +691,93 @@ describe('prompt source', () => {
     expect(promptLine(regeneratedPrompt, 'Abstract')).toBe(promptLine(initialPrompt, 'Abstract'));
     expect(promptLine(regeneratedPrompt, 'Title')).toBe(promptLine(initialPrompt, 'Title'));
     expect(promptLine(regeneratedPrompt, 'Title')).toBe('Title: Routing at Scale');
+  });
+});
+
+describe('buildPromptSections', () => {
+  interface Entry {
+    id: string;
+    kind: SectionKind;
+    role: SectionRole;
+    text: string;
+  }
+
+  /** Top-level sections in order, text separated by one space like a real document. */
+  function build(entries: readonly Entry[]): { docText: string; sections: SectionNode[] } {
+    let cursor = 0;
+    const sections = entries.map((entry) => {
+      const section: SectionNode = {
+        id: entry.id,
+        kind: entry.kind,
+        role: entry.role,
+        level: 1,
+        title: entry.id,
+        charStart: cursor,
+        charEnd: cursor + entry.text.length,
+        pageStart: 1,
+        pageEnd: 1,
+        parent: null,
+      };
+      cursor = section.charEnd + 1;
+      return section;
+    });
+    return { docText: entries.map((entry) => entry.text).join(' '), sections };
+  }
+
+  it('leaves references and annexes out and keeps the front matter and abstract', () => {
+    const { docText, sections } = build([
+      { id: 'front', kind: 'heading', role: 'body', text: 'Front matter.' },
+      { id: 'abstract', kind: 'abstract', role: 'abstract', text: 'The abstract.' },
+      { id: 'intro', kind: 'heading', role: 'introduction', text: 'The introduction.' },
+      { id: 'method', kind: 'heading', role: 'method', text: 'The method.' },
+      { id: 'refs', kind: 'references', role: 'back-matter', text: 'References list.' },
+      { id: 'annex', kind: 'annex', role: 'back-matter', text: 'Appendix material.' },
+    ]);
+
+    const prompt = buildPromptSections(docText, sections);
+
+    expect(prompt.map((section) => section.id)).toEqual(['front', 'abstract', 'intro', 'method']);
+    expect(prompt.map((section) => section.role)).toEqual([
+      'body',
+      'abstract',
+      'introduction',
+      'method',
+    ]);
+    expect(prompt.map((section) => section.text)).toEqual([
+      'Front matter.',
+      'The abstract.',
+      'The introduction.',
+      'The method.',
+    ]);
+  });
+
+  it('keeps every section when back matter would drop more than 60% of the text', () => {
+    const { docText, sections } = build([
+      { id: 'body', kind: 'heading', role: 'introduction', text: 'Body.' },
+      { id: 'refs', kind: 'references', role: 'back-matter', text: 'R'.repeat(20) },
+    ]);
+
+    expect(buildPromptSections(docText, sections).map((section) => section.id)).toEqual([
+      'body',
+      'refs',
+    ]);
+  });
+
+  it('carries the detected role into a single prompt section', () => {
+    const { docText, sections } = build([
+      { id: 'intro', kind: 'heading', role: 'introduction', text: 'The introduction.' },
+    ]);
+    const section = sections[0];
+    if (section === undefined) throw new Error('the section fixture is missing');
+
+    expect(briefPromptSectionFor(docText, section)).toEqual({
+      id: 'intro',
+      kind: 'heading',
+      role: 'introduction',
+      charStart: section.charStart,
+      charEnd: section.charEnd,
+      text: 'The introduction.',
+    });
   });
 });
 
