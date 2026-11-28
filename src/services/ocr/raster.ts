@@ -181,7 +181,10 @@ async function quietly(release: Promise<unknown> | undefined): Promise<void> {
  * releases the pdf.js document; call it in a `finally`.
  */
 export async function createPdfRasteriser(source: RasterSource): Promise<PageRasteriser> {
-  const task = source.pdfjs.getDocument(pdfDocumentOptions(source.bytes));
+  // pdf.js transfers the buffer to its worker, which detaches it. The reader
+  // keeps one byte array for the session and runs OCR more than once, so the
+  // rasteriser must never consume the caller's view.
+  const task = source.pdfjs.getDocument(pdfDocumentOptions(source.bytes.slice()));
 
   let documentProxy: PDFDocumentProxy;
   try {
