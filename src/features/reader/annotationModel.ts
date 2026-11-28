@@ -131,6 +131,18 @@ export function filterByColor<T extends { color: AnnotationColor }>(
   return annotations.filter((annotation) => annotation.color === color);
 }
 
+/**
+ * The rows belonging to one source. Every annotation carries its `sourceId`, so
+ * switching papers can derive the visible set at once instead of showing the
+ * previous paper's highlights until the new load resolves.
+ */
+export function annotationsForSource<T extends { sourceId: string }>(
+  rows: readonly T[],
+  sourceId: string,
+): T[] {
+  return rows.filter((row) => row.sourceId === sourceId);
+}
+
 export interface UndoWindow {
   remainingMs: number;
   expired: boolean;

@@ -111,6 +111,7 @@ import { planAnnotationReanchor } from './annotationReanchor';
 import { applyAnnotationReanchor } from './annotationReanchorApply';
 import {
   annotationCountsBySection,
+  annotationsForSource,
   compareAnnotations,
   isOrphanedAnnotation,
   undoWindow,
@@ -685,9 +686,18 @@ function ReaderArticle() {
     onPrevious: handleFindPrevious,
   };
 
-  const [annotations, setAnnotations] = useState<AnnotationRecord[]>([]);
+  const [annotationRows, setAnnotationRows] = useState<AnnotationRecord[]>([]);
   /** What the OCR merge reports about the highlights it moved or failed to move. */
   const [ocrReanchor, setOcrReanchor] = useState<OcrReanchorNotice | null>(null);
+  /**
+   * The rows for the open paper. Every annotation carries its source id, so a
+   * route change hides the previous paper's highlights at once instead of
+   * keeping them until the new load resolves.
+   */
+  const annotations = useMemo(
+    () => annotationsForSource(annotationRows, effectiveSourceId),
+    [annotationRows, effectiveSourceId],
+  );
   /**
    * The merge callback runs from the OCR pipeline, so it reads the latest rows
    * through a ref rather than through a dependency that would rebuild it.
@@ -729,12 +739,12 @@ function ReaderArticle() {
     listAnnotations(effectiveSourceId)
       .then((rows) => {
         if (cancelled) return;
-        setAnnotations(rows);
+        setAnnotationRows(rows);
         setSelectedAnnotationId(null);
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setAnnotations([]);
+        setAnnotationRows([]);
         setAnnotationError(readerErrorView(error));
       })
       .finally(() => {
@@ -921,7 +931,7 @@ function ReaderArticle() {
           color,
           ...(body === undefined ? {} : { body }),
         });
-        setAnnotations((previous) => [...previous, record].sort(compareAnnotations));
+        setAnnotationRows((previous) => [...previous, record].sort(compareAnnotations));
         setSelectedAnnotationId(record.id);
         setSelection(null);
         setSelectionError(null);
@@ -1098,7 +1108,7 @@ function ReaderArticle() {
         await deleteAnnotation(pending.annotation.id);
       } catch (error: unknown) {
         setAnnotationError(readerErrorView(error));
-        setAnnotations((previous) =>
+        setAnnotationRows((previous) =>
           previous.some((annotation) => annotation.id === pending.annotation.id)
             ? previous
             : [...previous, pending.annotation].sort(compareAnnotations),
@@ -1110,7 +1120,7 @@ function ReaderArticle() {
 
   const handleDeleteAnnotation = useCallback(
     (annotation: AnnotationRecord) => {
-      setAnnotations((previous) => previous.filter((row) => row.id !== annotation.id));
+      setAnnotationRows((previous) => previous.filter((row) => row.id !== annotation.id));
       setSelectedAnnotationId((previous) => (previous === annotation.id ? null : previous));
       setPendingDelete((previous) => {
         if (previous !== null) void flushPendingDelete(previous);
@@ -1124,7 +1134,7 @@ function ReaderArticle() {
     if (pendingDelete === null) return;
     const restored = pendingDelete.annotation;
     setPendingDelete(null);
-    setAnnotations((previous) =>
+    setAnnotationRows((previous) =>
       previous.some((annotation) => annotation.id === restored.id)
         ? previous
         : [...previous, restored].sort(compareAnnotations),
@@ -1164,7 +1174,7 @@ function ReaderArticle() {
     (id: string, patch: { color?: AnnotationColor; body?: string }) => {
       void updateAnnotation({ id, ...patch })
         .then((updated) =>
-          setAnnotations((previous) =>
+          setAnnotationRows((previous) =>
             previous.map((annotation) => (annotation.id === updated.id ? updated : annotation)),
           ),
         )
@@ -2089,7 +2099,7 @@ function ReaderArticle() {
         void applyAnnotationReanchor(plan)
           .then((applied) => {
             if (applied.records.length > 0) {
-              setAnnotations((previous) => {
+              setAnnotationRows((previous) => {
                 const updatedRows = new Map(
                   applied.records.map((record) => [record.id, record] as const),
                 );

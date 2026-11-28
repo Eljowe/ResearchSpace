@@ -6,6 +6,7 @@ import {
   annotationAccessibleLabel,
   annotationColorSpec,
   annotationCountsBySection,
+  annotationsForSource,
   annotationSortKey,
   compareAnnotations,
   excerpt,
@@ -100,6 +101,19 @@ describe('filterByColor', () => {
     const filtered = filterByColor(rows, 'yellow');
     filtered.pop();
     expect(rows).toHaveLength(3);
+  });
+});
+
+describe('annotationsForSource', () => {
+  it('keeps only rows tagged for the open paper', () => {
+    const rows = [
+      { id: 'a', sourceId: 'src-1' },
+      { id: 'b', sourceId: 'src-2' },
+      { id: 'c', sourceId: 'src-1' },
+    ];
+
+    expect(annotationsForSource(rows, 'src-1').map((row) => row.id)).toEqual(['a', 'c']);
+    expect(annotationsForSource(rows, 'src-3')).toEqual([]);
   });
 });
 
