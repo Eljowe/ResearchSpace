@@ -63,7 +63,7 @@ function errorText(caught: unknown): string {
 }
 
 export default function Notes() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const noteParam = searchParams.get('note');
   const projects = useProjects();
   const project = activeProjectOf(projects);
@@ -87,6 +87,10 @@ export default function Notes() {
   const pendingDelete = useRef<{ id: string; timer: number } | null>(null);
   const notesRef = useRef<NoteRecord[]>([]);
   notesRef.current = notes;
+  // The list load reads the wanted id through a ref: a click only changes the
+  // query param, and that must preselect the row rather than reload the list.
+  const noteParamRef = useRef(noteParam);
+  noteParamRef.current = noteParam;
   const noteButtonRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const [citationSources, setCitationSources] = useState<CitationSource[]>([]);
@@ -135,7 +139,10 @@ export default function Notes() {
       const loaded = await listNotes(projectId);
       setNotes(loaded);
       setActiveId((current) => {
-        if (noteParam !== null && loaded.some((note) => note.id === noteParam)) return noteParam;
+        const wanted = noteParamRef.current;
+        if (wanted !== null) {
+          return loaded.some((note) => note.id === wanted) ? wanted : null;
+        }
         return current !== null && loaded.some((note) => note.id === current)
           ? current
           : (loaded[0]?.id ?? null);
@@ -146,7 +153,7 @@ export default function Notes() {
     } finally {
       setLoading(false);
     }
-  }, [noteParam, projectId]);
+  }, [projectId]);
 
   useEffect(() => {
     void load();
@@ -360,6 +367,9 @@ export default function Notes() {
               aria-pressed={note.id === activeId}
               onClick={() => {
                 setActiveId(note.id);
+                // The query param is the opened note, so a reload of this URL
+                // keeps the row even when it is not the newest in the list.
+                setSearchParams({ note: note.id }, { replace: true });
                 // In the drawer the list covers the editor, so choosing a note
                 // reveals what was chosen.
                 setListOpen(false);
