@@ -3,6 +3,7 @@ import type { Brief, BriefOverview, Claim, ClaimKind } from '../../../src/lib/br
 import { createMockProvider } from '../../../src/services/llm/mock';
 import {
   BRIEF_KIND_FILTERS,
+  briefPaperDetailsChanged,
   briefSkippedNotice,
   briefTruncationNotice,
   claimQuantities,
@@ -527,5 +528,22 @@ describe('perSectionActionLabel', () => {
       calls,
       label: `Brief section by section (${calls} calls)`,
     });
+  });
+});
+
+describe('briefPaperDetailsChanged', () => {
+  it.each([
+    { name: 'the same fingerprint', stored: 'abc', current: 'abc', changed: false },
+    { name: 'a different fingerprint', stored: 'abc', current: 'def', changed: true },
+    { name: 'no stored fingerprint', stored: undefined, current: 'def', changed: false },
+    { name: 'an empty stored fingerprint', stored: '', current: 'def', changed: false },
+    { name: 'no current fingerprint', stored: 'abc', current: null, changed: false },
+    { name: 'an empty current fingerprint', stored: 'abc', current: '', changed: false },
+    { name: 'neither fingerprint', stored: undefined, current: undefined, changed: false },
+  ])('reports $changed for $name', ({ stored, current, changed }) => {
+    const brief: Pick<Brief, 'paperFingerprint'> =
+      stored === undefined ? {} : { paperFingerprint: stored };
+
+    expect(briefPaperDetailsChanged(brief, current)).toBe(changed);
   });
 });

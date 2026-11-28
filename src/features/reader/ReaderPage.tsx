@@ -27,6 +27,7 @@ import { detectSections, type SectionNode } from '../../lib/text/sections';
 import { truncateWords } from '../../lib/text/sentences';
 import {
   briefContentHash,
+  briefPaperFingerprint,
   budgetRefusalFor,
   buildPromptSections,
   generateGroundedBrief,
@@ -120,6 +121,7 @@ import { SelectionToolbar, type CiteNoteChoice, type CiteSaved } from './Selecti
 import { appendCiteMarker, citeNoteBody, citeNoteTitle, recentCiteNotes } from './citeModel';
 import { providerLabelForId } from './briefAckModel';
 import { generateDisabledReason, providerChipLabel, briefPromptTitle } from './briefPaneModel';
+import { briefPaperDetailsChanged } from './briefView';
 import { findInText, nextIndex } from './findModel';
 import { announcementFor, jumpScrollTarget } from './jumpTarget';
 import {
@@ -532,6 +534,47 @@ function ReaderArticle() {
     sourceOverview !== null && sourceOverview.id === effectiveSourceId
       ? sourceOverview.abstract
       : null;
+  /**
+   * The authors and year the brief prompt interpolates, from the same matching
+   * library row as the title. A missing row leaves them undefined, which the
+   * prompt renders as `Unknown`.
+   */
+  const paperAuthors =
+    sourceOverview !== null && sourceOverview.id === effectiveSourceId
+      ? sourceOverview.authors
+      : undefined;
+  const paperYear =
+    sourceOverview !== null && sourceOverview.id === effectiveSourceId
+      ? (sourceOverview.year ?? undefined)
+      : undefined;
+  /**
+   * The fingerprint of the paper details in the library right now. sha256 is
+   * async, so it is computed off-render and kept here; the ready brief is then
+   * compared with it in render, which is what lets metadata arriving after the
+   * PDF opened flag the stored brief without reloading the document. Null
+   * before the library answers, so no notice can flash.
+   */
+  const [paperFingerprint, setPaperFingerprint] = useState<string | null>(null);
+  useEffect(() => {
+    if (paperTitle === null) {
+      setPaperFingerprint(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+    briefPaperFingerprint({ title: paperTitle, authors: paperAuthors, year: paperYear }).then(
+      (fingerprint) => {
+        if (!cancelled) setPaperFingerprint(fingerprint);
+      },
+      () => {
+        if (!cancelled) setPaperFingerprint(null);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [paperAuthors, paperTitle, paperYear]);
+
   const pdfFileName = pdfState.status === 'ready' ? pdfState.fileName : null;
   const documentTitle = useMemo(
     () => namedDocumentTitle(detached ? [pdfFileName] : [paperTitle, pdfFileName], 'Reader'),
@@ -1269,6 +1312,7 @@ function ReaderArticle() {
     briefRunRef.current += 1;
     savedJumpRef.current = null;
     setBriefState({ status: 'empty' });
+    setPaperFingerprint(null);
     setActiveClaimId(null);
     setRegeneratingSectionId(null);
     setRegenerateFailure(null);
@@ -2167,6 +2211,16 @@ function ReaderArticle() {
     };
   }, [briefState, detached, pdfState]);
 
+  /**
+   * True when the ready brief was written from older paper details. Derived in
+   * render from the restored brief and the current library metadata, never
+   * inside the PDF loader: metadata arriving later must flag the brief, not
+   * reload the document.
+   */
+  const paperDetailsChanged =
+    briefState.status === 'ready' &&
+    briefPaperDetailsChanged(briefState.result.brief, paperFingerprint);
+
   /** First quote of the active claim; the shipped jump simplification. */
   const activeAnchor = useMemo(() => {
     if (briefState.status !== 'ready' || activeClaimId === null) return null;
@@ -2212,6 +2266,20 @@ function ReaderArticle() {
       setActiveClaimId(null);
       setRegenerateFailure(null);
       setBriefState({ status: 'loading' });
+
+      // The library row names the paper to the model, and a missing author list
+      // or year renders as `Unknown` in the prompt. The lookup the page started
+      // may still be in flight when a restored brief is already on screen, so
+      // wait for it instead of writing placeholders into the new brief;
+      // `missing` and `failed` are settled answers and send none.
+      const overview =
+        sourceOverview !== null && sourceOverview.id === effectiveSourceId
+          ? sourceOverview
+          : sourceLookup === 'idle' || sourceLookup === 'loading'
+            ? await getSourceOverview(effectiveSourceId).catch(() => null)
+            : null;
+      if (briefRunRef.current !== run) return;
+      const paper = overview !== null && overview.id === effectiveSourceId ? overview : null;
 
       const resolution = await resolveProviderNow();
       if (briefRunRef.current !== run) return;
@@ -2266,12 +2334,15 @@ function ReaderArticle() {
 
       const result = await generateGroundedBrief({
         sourceId: sourceId ?? fileName,
-        // The library title names the paper to the model; the abstract is prompt
-        // input and part of the content hash, and the pipeline falls back to the
-        // detected Abstract section exactly as the restore check above does.
+        // The library title, authors and year name the paper to the model; the
+        // abstract is prompt input and part of the content hash, and the
+        // pipeline falls back to the detected Abstract section exactly as the
+        // restore check above does.
         source: {
-          title: briefPromptTitle({ overviewTitle: paperTitle, detached, fileName }),
-          abstract: paperAbstract,
+          title: briefPromptTitle({ overviewTitle: paper?.title ?? null, detached, fileName }),
+          authors: paper?.authors,
+          year: paper?.year ?? undefined,
+          abstract: paper?.abstract ?? null,
         },
         docIndex,
         sections: briefSections,
@@ -2304,12 +2375,13 @@ function ReaderArticle() {
     },
     [
       detached,
+      effectiveSourceId,
       mockBriefProvider,
-      paperAbstract,
-      paperTitle,
       pdfState,
       resolveProviderNow,
       sourceId,
+      sourceLookup,
+      sourceOverview,
     ],
   );
 
@@ -2431,6 +2503,8 @@ function ReaderArticle() {
         // tag text it grounds) does not change under regeneration.
         source: {
           title: briefPromptTitle({ overviewTitle: paperTitle, detached, fileName }),
+          authors: paperAuthors,
+          year: paperYear,
           abstract: paperAbstract,
         },
       });
@@ -2465,7 +2539,9 @@ function ReaderArticle() {
       detached,
       mockBriefProvider,
       paperAbstract,
+      paperAuthors,
       paperTitle,
+      paperYear,
       pdfState,
       resolveProviderNow,
       sourceId,
@@ -3441,6 +3517,7 @@ function ReaderArticle() {
                 {...(briefProviderInfo === null ? {} : { provider: briefProviderInfo })}
                 {...(briefProviderIssue === null ? {} : { providerIssue: briefProviderIssue })}
                 {...(regenerateFailure === null ? {} : { regenerateFailure })}
+                paperDetailsChanged={paperDetailsChanged}
                 sectionTitles={sectionTitles}
                 sourceId={detached ? undefined : effectiveSourceId}
                 onGenerate={() => void handleGenerateBrief()}

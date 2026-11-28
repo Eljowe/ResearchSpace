@@ -202,6 +202,16 @@ export const briefSchema = z
      */
     truncation: z.array(truncationEntrySchema).default([]),
     /**
+     * App-written fingerprint of the prompt's title, authors and year. Those
+     * are prompt inputs that `contentHash` does not cover (the hash sees the
+     * document text, section ranges and abstract), so a library metadata edit
+     * does not change the cache key. The reader compares this value with the
+     * paper's current details and flags a brief written from older ones.
+     * Optional: a brief stored before the field existed carries none and shows
+     * no notice, and no cache key changes because of it.
+     */
+    paperFingerprint: z.string().min(1).optional(),
+    /**
      * App-written record of sections the per-section runner dropped. Optional
      * so every existing `Brief` literal, and a body stored before the field
      * existed, still parses. These ids are exactly the ones absent from

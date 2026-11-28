@@ -5,6 +5,7 @@ import { createMockProvider } from '../../../../src/services/llm/mock';
 import { LlmProviderError } from '../../../../src/services/llm/errors';
 import {
   briefContentHash,
+  briefPaperFingerprint,
   generateGroundedBrief,
   regenerateBriefSection,
   type GroundedBriefReady,
@@ -607,5 +608,132 @@ describe('prompt source', () => {
     expect(promptLine(regeneratedPrompt, 'Abstract')).toBe(promptLine(initialPrompt, 'Abstract'));
     expect(promptLine(regeneratedPrompt, 'Title')).toBe(promptLine(initialPrompt, 'Title'));
     expect(promptLine(regeneratedPrompt, 'Title')).toBe('Title: Routing at Scale');
+  });
+});
+
+describe('briefPaperFingerprint', () => {
+  it('is stable for the same details and changes with the title', async () => {
+    const details = { title: 'Routing at Scale', authors: ['Ada Author'], year: 2024 };
+
+    const first = await briefPaperFingerprint(details);
+    expect(await briefPaperFingerprint(details)).toBe(first);
+
+    const retitled = await briefPaperFingerprint({
+      ...details,
+      title: 'Routing at Scale, Revised',
+    });
+    expect(retitled).not.toBe(first);
+  });
+});
+
+describe('generateGroundedBrief paper fingerprint', () => {
+  it('keeps the stored fingerprint on a non-forced cache hit after a metadata change', async () => {
+    const { base, counter } = freshInput();
+
+    const first = requireReady(
+      await generateGroundedBrief({ ...base, source: { title: 'Routing at Scale' } }),
+    );
+    expect(first.brief.paperFingerprint).toBe(
+      await briefPaperFingerprint({ title: 'Routing at Scale' }),
+    );
+
+    // The title is prompt input but not part of `contentHash`, so the same key
+    // still hits: the row keeps the details it was written from.
+    const cached = requireReady(
+      await generateGroundedBrief({ ...base, source: { title: 'Routing at Scale, Revised' } }),
+    );
+
+    expect(cached.cached).toBe(true);
+    expect(counter.calls()).toBe(1);
+    expect(cached.brief.paperFingerprint).toBe(first.brief.paperFingerprint);
+  });
+
+  it('stores the new fingerprint on a forced rerun', async () => {
+    const { base, counter } = freshInput();
+    const first = requireReady(await generateGroundedBrief({ ...base }));
+    const revisedSource = { title: 'Routing at Scale, Revised' };
+
+    const forced = requireReady(
+      await generateGroundedBrief({ ...base, source: revisedSource, force: true }),
+    );
+
+    expect(forced.cached).toBe(false);
+    expect(counter.calls()).toBe(2);
+    expect(forced.brief.paperFingerprint).not.toBe(first.brief.paperFingerprint);
+    expect(forced.brief.paperFingerprint).toBe(await briefPaperFingerprint(revisedSource));
+  });
+});
+
+describe('regenerateBriefSection paper fingerprint', () => {
+  const SECTION = SECTIONS_WITH_ABSTRACT.find((candidate) => candidate.id === 's2');
+  if (SECTION === undefined) throw new Error('the s2 fixture is missing');
+
+  it('keeps the stored fingerprint when regenerated from newer details', async () => {
+    const repository = createMemoryRepository();
+    const capture = capturingProvider();
+    const first = requireReady(
+      await generateGroundedBrief({
+        sourceId: 'src-regenerate-fingerprint',
+        docIndex: DOC_INDEX,
+        sections: SECTIONS_WITH_ABSTRACT,
+        provider: capture.provider,
+        source: { title: 'Routing at Scale', abstract: null },
+        model: 'mock-model',
+        repository,
+      }),
+    );
+
+    const regenerated = requireReady(
+      await regenerateBriefSection({
+        existing: first,
+        section: SECTION,
+        sections: SECTIONS_WITH_ABSTRACT,
+        docIndex: DOC_INDEX,
+        provider: capture.provider,
+        sourceId: 'src-regenerate-fingerprint',
+        source: { title: 'Routing at Scale, Revised', abstract: null },
+        repository,
+      }),
+    );
+
+    // One section's answer cannot speak for the paper-level details, so the
+    // stored fingerprint survives a regeneration that saw newer metadata.
+    expect(regenerated.brief.paperFingerprint).toBe(first.brief.paperFingerprint);
+    expect(regenerated.brief.paperFingerprint).not.toBe(
+      await briefPaperFingerprint({ title: 'Routing at Scale, Revised' }),
+    );
+  });
+
+  it('leaves a legacy brief without a fingerprint without one', async () => {
+    const repository = createMemoryRepository();
+    const capture = capturingProvider();
+    const first = requireReady(
+      await generateGroundedBrief({
+        sourceId: 'src-regenerate-legacy',
+        docIndex: DOC_INDEX,
+        sections: SECTIONS_WITH_ABSTRACT,
+        provider: capture.provider,
+        source: { title: 'Routing at Scale', abstract: null },
+        model: 'mock-model',
+        repository,
+      }),
+    );
+    const legacyBrief: Brief = { ...first.brief };
+    delete legacyBrief.paperFingerprint;
+
+    const regenerated = requireReady(
+      await regenerateBriefSection({
+        existing: { ...first, brief: legacyBrief },
+        section: SECTION,
+        sections: SECTIONS_WITH_ABSTRACT,
+        docIndex: DOC_INDEX,
+        provider: capture.provider,
+        sourceId: 'src-regenerate-legacy',
+        source: { title: 'Routing at Scale', abstract: null },
+        repository,
+      }),
+    );
+
+    expect(regenerated.brief.paperFingerprint).toBeUndefined();
   });
 });

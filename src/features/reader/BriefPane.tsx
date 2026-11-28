@@ -137,6 +137,12 @@ export interface BriefPaneProps {
   sourceId?: string;
   /** Shown above a ready brief whose section could not be regenerated. */
   regenerateFailure?: BriefRegenerateFailure;
+  /**
+   * True when the brief's stored paper-details fingerprint differs from the
+   * paper's current title, authors or year. A notice offers no action of its
+   * own: the provenance row's Regenerate already rewrites the brief.
+   */
+  paperDetailsChanged?: boolean;
   onGenerate: () => void;
   /**
    * The explicit section-by-section run, offered only when a limitation notice
@@ -218,6 +224,7 @@ export function BriefPane({
   sectionTitles,
   sourceId,
   regenerateFailure,
+  paperDetailsChanged = false,
   onGenerate,
   onGeneratePerSection,
   onUseLocalModel,
@@ -507,6 +514,19 @@ export function BriefPane({
                 <span title={costEstimateTitle(cost)}>{formatCostEstimate(cost)}</span>
               ) : null}
             </span>
+          </p>
+        ) : null}
+
+        {/*
+          The paper's title, authors or year changed in the library after this
+          brief was written. `contentHash` does not cover them, so the stored
+          brief is still served; this line is the only signal that it no longer
+          describes the record. Same neutral treatment as the truncation notice,
+          and the provenance row's Regenerate is the fix, so it adds no action.
+        */}
+        {ready !== null && paperDetailsChanged ? (
+          <p className="brief-truncation" role="status">
+            Paper details changed since this brief was written. Regenerate to update it.
           </p>
         ) : null}
 

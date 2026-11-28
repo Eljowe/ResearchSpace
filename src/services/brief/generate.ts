@@ -38,6 +38,9 @@ import { generateBrief, type BriefGenerationCode, type BriefUsage } from '../llm
 import { usageOf } from '../llm/errors';
 import type { LlmProvider } from '../llm/provider';
 import {
+  formatAuthors,
+  formatTitle,
+  formatYear,
   promptVersionForProfile,
   LONG_PROMPT_VERSION,
   type BriefPromptSection,
@@ -183,6 +186,19 @@ export async function briefContentHash(
 ): Promise<string> {
   const ranges = sections.map((section) => `${section.charStart}-${section.charEnd}`).join(',');
   return sha256Hex(`${normText}${SEGMENT_SEPARATOR}${ranges}${SEGMENT_SEPARATOR}${abstract ?? ''}`);
+}
+
+/**
+ * `paperFingerprint = sha256(title + "\0" + authors + "\0" + year)`, over the
+ * same three rendered values the prompt interpolates. Those inputs are not part
+ * of `contentHash`, so a library metadata edit would otherwise reuse a stored
+ * brief written from the old details. The fingerprint is stored on the brief
+ * body, never in the cache key: the reader compares it with the paper's current
+ * details and flags the brief instead of silently regenerating it.
+ */
+export async function briefPaperFingerprint(source: BriefPromptSource): Promise<string> {
+  const parts = [formatTitle(source.title), formatAuthors(source.authors), formatYear(source.year)];
+  return sha256Hex(parts.join(SEGMENT_SEPARATOR));
 }
 
 /**
@@ -578,9 +594,13 @@ async function runPipeline(
 
   input.onPhase?.('grounding');
   const skipped = generation.value.skipped ?? [];
+  // The paper's current prompt-only details, app-written next to the model's
+  // answer: `contentHash` cannot see a title, author list or year edit.
+  const paperFingerprint = await briefPaperFingerprint(source);
   const brief: Brief = {
     ...generation.value.brief,
     truncation: generation.value.truncation,
+    paperFingerprint,
     // A section the long path dropped is stored, not forgotten: a brief that
     // silently omits one is the failure this field exists to remove.
     ...(skipped.length === 0 ? {} : { skipped }),
@@ -698,6 +718,9 @@ export async function regenerateBriefSection(
     };
   }
 
+  // `mergeSection` keeps every paper-level field of the stored brief, including
+  // its `paperFingerprint`: one section's answer cannot speak for the paper's
+  // title, authors or year, so a section regeneration never rewrites that value.
   const mergedBrief: Brief = {
     ...mergeSection(input.existing.brief, section),
     truncation: mergeTruncation(

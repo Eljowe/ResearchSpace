@@ -210,6 +210,23 @@ export function claimQuantities(
 }
 
 /**
+ * True only when the brief stored a paper-details fingerprint that differs from
+ * the paper's current one. A brief stored before the field existed (or written
+ * without library metadata) carries none and shows no notice, and a missing
+ * current fingerprint (no library row, or the lookup has not answered) compares
+ * as nothing to say.
+ */
+export function briefPaperDetailsChanged(
+  brief: Pick<Brief, 'paperFingerprint'>,
+  current: string | null | undefined,
+): boolean {
+  const stored = brief.paperFingerprint;
+  if (stored === undefined || stored.length === 0) return false;
+  if (current === null || current === undefined || current.length === 0) return false;
+  return stored !== current;
+}
+
+/**
  * The truncation notice for a brief: nothing cut yields `count: 0` and an
  * empty line, so the pane renders it only when something was cut. Labels use
  * the same detected-heading fallback as the section headings, so the notice

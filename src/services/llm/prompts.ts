@@ -206,19 +206,25 @@ export function buildLocalSectionIndex(
   });
 }
 
-function formatAuthors(authors: readonly string[] | undefined): string {
+/**
+ * The `AUTHORS` value the prompt renders. Exported so the brief's paper-details
+ * fingerprint hashes exactly the text the model saw.
+ */
+export function formatAuthors(authors: readonly string[] | undefined): string {
   if (authors === undefined) return 'Unknown';
   const names = authors.map((author) => author.trim()).filter((author) => author.length > 0);
   return names.length > 0 ? names.join(', ') : 'Unknown';
 }
 
-function formatYear(year: number | string | undefined): string {
+/** The `YEAR` value the prompt renders; exported for the fingerprint. */
+export function formatYear(year: number | string | undefined): string {
   if (year === undefined) return 'Unknown';
   const text = String(year).trim();
   return text.length > 0 ? text : 'Unknown';
 }
 
-function formatTitle(title: string): string {
+/** The `TITLE` value the prompt renders; exported for the fingerprint. */
+export function formatTitle(title: string): string {
   const text = title.trim();
   return text.length > 0 ? text : 'Untitled';
 }
