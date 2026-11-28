@@ -70,7 +70,9 @@ function lines(output: string): string[] {
   return output.split('\n');
 }
 
-describe('renderBibliography', () => {
+// citation-js initialises its CSL engine lazily and can exceed the 5 s default
+// when the whole suite runs in parallel.
+describe('renderBibliography', { timeout: 30_000 }, () => {
   it('returns an empty string for an empty library', () => {
     for (const style of STYLE_IDS) expect(renderBibliography([], style)).toBe('');
   });

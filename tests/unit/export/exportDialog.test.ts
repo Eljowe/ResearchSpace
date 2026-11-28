@@ -220,7 +220,9 @@ describe('sourceFromRow', () => {
   });
 });
 
-describe('format routing', () => {
+// citation-js initialises its CSL engine lazily and can exceed the 5 s default
+// when the whole suite runs in parallel.
+describe('format routing', { timeout: 30_000 }, () => {
   const styleFormats: ExportFormat[] = [
     'apa',
     'chicago-author-date',
