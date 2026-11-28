@@ -8,7 +8,6 @@ import {
   type ReactNode,
 } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { z } from 'zod';
 import { firstHeading, renderNotePreview } from '../../lib/markdown';
 import { describeError } from '../../lib/errors';
 import { truncateWords } from '../../lib/text/sentences';
@@ -29,14 +28,20 @@ import {
   type CitationSourcesStatus,
 } from './citationPickerModel';
 import { groupNoteBacklinks, type NoteBacklinkGroup } from './backlinksModel';
+import {
+  classifyNoteDraft,
+  clearNoteDraft,
+  readNoteDraft,
+  writeNoteDraft,
+  type NoteDraft,
+} from './noteDrafts';
+import { registerPendingSave } from '../../services/pendingSaves';
 
 /** Debounce before an edit is written; matches the UX autosave timing. */
 const AUTOSAVE_DELAY_MS = 800;
 
 /** How long the "Saved" confirmation stays highlighted. */
 const SAVED_FLASH_MS = 1600;
-
-const DRAFT_PREFIX = 'researchSpace.noteDraft.';
 
 type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'failed';
 
@@ -47,51 +52,6 @@ type ExportPhase =
   | { status: 'running' }
   | { status: 'done'; result: NoteExportRunResult }
   | { status: 'failed'; code: string; message: string };
-
-/** The unsaved state kept in `sessionStorage`, so a crash or reload recovers it. */
-interface NoteDraft {
-  title: string;
-  titleTouched: boolean;
-  body: string;
-}
-
-const draftSchema = z.object({
-  title: z.string(),
-  titleTouched: z.boolean(),
-  body: z.string(),
-});
-
-function draftKey(id: string): string {
-  return `${DRAFT_PREFIX}${id}`;
-}
-
-function readDraft(id: string): NoteDraft | null {
-  try {
-    const raw = window.sessionStorage.getItem(draftKey(id));
-    if (raw === null) return null;
-    const value: unknown = JSON.parse(raw);
-    const parsed = draftSchema.safeParse(value);
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeDraft(id: string, draft: NoteDraft): void {
-  try {
-    window.sessionStorage.setItem(draftKey(id), JSON.stringify(draft));
-  } catch {
-    // Session storage is optional; autosave and the error state still work.
-  }
-}
-
-function clearDraft(id: string): void {
-  try {
-    window.sessionStorage.removeItem(draftKey(id));
-  } catch {
-    // Nothing to remove when storage is unavailable.
-  }
-}
 
 function statusLabel(status: SaveStatus, savedAt: string | null): string {
   switch (status) {
@@ -181,7 +141,11 @@ export function NoteEditor({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const caretRef = useRef(0);
-  const savedRef = useRef<{ title: string; body: string }>({ title: storedTitle, body: note.body });
+  const savedRef = useRef<{ title: string; body: string; updatedAt: string }>({
+    title: storedTitle,
+    body: note.body,
+    updatedAt: note.updatedAt,
+  });
   const sequence = useRef(0);
   const timerRef = useRef<number | null>(null);
   const draftChecked = useRef(false);
@@ -231,8 +195,8 @@ export function NoteEditor({
 
       if (seq !== sequence.current) return;
 
-      savedRef.current = { title: saved.title ?? '', body: saved.body };
-      clearDraft(note.id);
+      savedRef.current = { title: saved.title ?? '', body: saved.body, updatedAt: saved.updatedAt };
+      clearNoteDraft(note.id);
       setError(null);
       setSavedAt(new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }));
       setStatus('saved');
@@ -264,7 +228,13 @@ export function NoteEditor({
 
     setStatus('dirty');
     setError(null);
-    writeDraft(note.id, { title: effectiveTitle, titleTouched, body });
+    writeNoteDraft(note.id, {
+      title: effectiveTitle,
+      titleTouched,
+      body,
+      baseUpdatedAt: savedRef.current.updatedAt,
+      writtenAt: new Date().toISOString(),
+    });
 
     sequence.current += 1;
     const seq = sequence.current;
@@ -292,19 +262,23 @@ export function NoteEditor({
     return () => window.clearTimeout(timer);
   }, [status]);
 
-  // Offer a recovered draft once, when this note opens.
+  // Offer a recovered draft once, when this note opens. A draft that is stale
+  // or equal to the saved note is dropped instead of offered: it must never
+  // overwrite newer text from another window or session.
   useEffect(() => {
     if (draftChecked.current) return;
     draftChecked.current = true;
 
-    const stored = readDraft(note.id);
+    const stored = readNoteDraft(note.id);
     if (stored === null) return;
-    if (stored.body === note.body && stored.title === storedTitle) {
-      clearDraft(note.id);
-      return;
-    }
-    setOfferedDraft(stored);
-  }, [note.id, note.body, storedTitle]);
+    const decision = classifyNoteDraft({
+      draft: stored,
+      saved: { title: storedTitle, body: note.body, updatedAt: note.updatedAt },
+      now: Date.now(),
+    });
+    if (decision === 'offer') setOfferedDraft(stored);
+    else clearNoteDraft(note.id);
+  }, [note.id, note.body, note.updatedAt, storedTitle]);
 
   // Load the stored refs once per note, and again when the library list first
   // arrives (the browser fallback parses keys through it). A failed load is
@@ -350,7 +324,8 @@ export function NoteEditor({
     setPendingCaret(null);
   }, [pendingCaret]);
 
-  const saveNow = useCallback((): void => {
+  /** Writes the pending edit now; resolves once the save attempt has finished. */
+  const flushNow = useCallback(async (): Promise<void> => {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
       timerRef.current = null;
@@ -359,9 +334,37 @@ export function NoteEditor({
       return;
     }
     sequence.current += 1;
-    writeDraft(note.id, { title: effectiveTitle, titleTouched, body });
-    void persist(effectiveTitle, body, sequence.current);
+    writeNoteDraft(note.id, {
+      title: effectiveTitle,
+      titleTouched,
+      body,
+      baseUpdatedAt: savedRef.current.updatedAt,
+      writtenAt: new Date().toISOString(),
+    });
+    await persist(effectiveTitle, body, sequence.current);
   }, [body, effectiveTitle, note.id, persist, titleTouched]);
+
+  const saveNow = useCallback((): void => {
+    void flushNow();
+  }, [flushNow]);
+
+  const flushRef = useRef(flushNow);
+  flushRef.current = flushNow;
+
+  // Closing the window flushes the pending edit through the shared registry;
+  // unmounting (switching notes) flushes the same way, so the debounce is never
+  // the only thing that would have saved the text.
+  useEffect(
+    () => registerPendingSave({ label: `note:${note.id}`, flush: () => flushRef.current() }),
+    [note.id],
+  );
+
+  useEffect(
+    () => () => {
+      void flushRef.current();
+    },
+    [],
+  );
 
   const openPicker = (): void => {
     if (!citationsReady) return;
@@ -455,7 +458,7 @@ export function NoteEditor({
   };
 
   const discardDraft = (): void => {
-    clearDraft(note.id);
+    clearNoteDraft(note.id);
     setOfferedDraft(null);
   };
 
@@ -705,7 +708,7 @@ export function NoteEditor({
 
       {offeredDraft !== null ? (
         <div className="note-editor__draft" role="status">
-          <span>Restore draft? An unsaved version of this note was kept in this session.</span>
+          <span>Restore draft? An unsaved version of this note was kept on this device.</span>
           <button type="button" className="btn btn--sm" onClick={restoreDraft}>
             Restore draft
           </button>
@@ -785,7 +788,7 @@ export function NoteEditor({
 
       {status === 'failed' && error !== null ? (
         <div className="note-editor__error" role="alert">
-          <span>{`Could not save (${error.code}). Your text is kept in this session as a draft.`}</span>
+          <span>{`Could not save (${error.code}). Your text is kept on this device as a draft.`}</span>
           <button type="button" className="btn btn--sm" onClick={saveNow}>
             Retry
           </button>

@@ -24,6 +24,7 @@ import {
   type BoardStore,
 } from '../../services/board';
 import { DEFAULT_BOARD_VIEWPORT, normalizeBoardViewport, removeNodeFromBoard } from './boardModel';
+import { registerPendingSave } from '../../services/pendingSaves';
 
 export const BOARD_WRITE_DEBOUNCE_MS = 250;
 
@@ -207,6 +208,19 @@ export function useBoardLayout(
     }
     persist();
   }, [persist]);
+
+  /** `flush`, but resolves after the serialised writes have finished. */
+  const flushAsync = useCallback(async (): Promise<void> => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    persist();
+    await writeChain.current;
+  }, [persist]);
+
+  // Closing the window writes the pending layout, like leaving the board does.
+  useEffect(() => registerPendingSave({ label: 'board:layout', flush: flushAsync }), [flushAsync]);
 
   useEffect(() => {
     let active = true;

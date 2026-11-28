@@ -256,6 +256,8 @@ Anchored passage (`?focus=<refId>`): when the ref carries an anchor, the same ru
 ```
 
 - Editor is Markdown with a formatting toolbar and a live preview toggle; autosave after 800 ms idle, with "Saved 12:04" status.
+- An unsaved edit is also kept on this device under `researchSpace.noteDraft.<id>` in `localStorage`, so a crash, a reload or a window close offers it back as "Restore draft?" on the next open. The draft records the saved version it was based on; if that version changed (another window, a restore) or the draft is over a week old, it is dropped rather than offered, so an old draft never overwrites newer saved text.
+- Closing or reloading the window flushes the pending debounced write immediately instead of waiting for the 800 ms timer: note edits and the board layout register with one flush registry (`src/services/pendingSaves.ts`). The desktop waits at most 2.5 s for the writes, then the window closes regardless; a save that failed is reported on the next open instead of trapping the user.
 - At 900 px and above the note list is a column. Below 900 it is a drawer opened by `Notes list`: it starts closed, closes on `Esc` or when a note is chosen, and leaves the editor at least 320 px so `Cite` and the save state stay reachable.
 - `Ctrl+Shift+C` or the `Cite` button opens the citation picker: search library, choose paper, optionally choose an annotation/claim quote, insert `[@key]` or `[@key, p. 4]`. The passage is stored in `note_refs`.
 - References section is generated at the bottom of the note from cited keys; it is not editable text.

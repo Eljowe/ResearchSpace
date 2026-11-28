@@ -25,6 +25,8 @@ The local Ollama transport is the one LLM path that runs in the Rust process rat
 
 Reload survival is the target, not today's behaviour: with no job runner (section 9), the import queue lives in renderer memory, so a reload loses it. Once the queue lands, a job in progress is leased and resumes or is retried, and no long-lived state lives only in JS memory.
 
+Debounced writes never depend on a timer surviving the window: `src/services/pendingSaves.ts` is the single registry, and every autosaving editor registers one `flush`. On the desktop the shell intercepts the main window's close request, runs the flushes with a 2.5 s bound, then destroys the window, so a failing or hanging save can never hold the frame open; the capability `core:window:allow-destroy` is what lets it finish the close (`src-tauri/capabilities/default.json`). The splash window installs nothing because it mounts no editors. A browser flushes on `pagehide`/`beforeunload`, which unload does not wait for, so local note drafts are the restart safety net there.
+
 ## 3. Layers and module boundaries
 
 ```
@@ -434,7 +436,7 @@ Paths are always derived from ids, never from user filenames. Deletion is soft i
 
 ## 15. Interfaces meant to change
 
-- `PdfExtractor` (`src/services/pdf/extractor.ts`): `id`, `version`, `extract(bytes, opts): Promise<ExtractionResult>`. It exists: `createPdfJsExtractor()` is the pdf.js implementation at `pdfjs-dist@5.v1`, and `loadExtraction` takes its `version` for the cache key. A future `DoclingExtractor` is spawned by Rust; renderer calls it through a command with the same result shape. The OCR stage is not another extractor: it merges into the pdf.js result and composes the version `pdfjs-dist@5.v1+ocr:tesseract/v1`, so recognised text never reuses a pdf.js cache entry.
+- `PdfExtractor` (`src/services/pdf/extractor.ts`): `id`, `version`, `extract(bytes, opts): Promise<ExtractionResult>`. It exists: `createPdfJsExtractor()` is the pdf.js implementation at `pdfjs-dist@6.v1`, and `loadExtraction` takes its `version` for the cache key. A future `DoclingExtractor` is spawned by Rust; renderer calls it through a command with the same result shape. The OCR stage is not another extractor: it merges into the pdf.js result and composes the version `pdfjs-dist@6.v1+ocr:tesseract/v1`, so recognised text never reuses a pdf.js cache entry.
 - `LlmProvider`: adding a provider touches one file, the registry, the settings schema and EVALS, plus a keychain account only when the provider is keyed; Local (Ollama) is keyless and runs in the Rust shell.
 - `renderX(items: CslItem[])`: exporters are pure and registered, so a new citation style or RIS is additive.
 - `AnchorResolver`: a pure function over `DocIndex`; swapping fuzzy scoring does not affect storage as long as `AnchorMatch` is stable.

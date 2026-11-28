@@ -32,6 +32,7 @@ import { ModelSwitcher } from '../features/settings/ModelSwitcher';
 import { announceAppReady } from '../services/appReady';
 import { FOCUS_SEARCH_EVENT } from './searchFocus';
 import { getLlmSettings, subscribeLlmSettings } from '../services/settings';
+import { installWindowCloseFlush } from '../services/pendingSaves';
 import type { LlmSettings } from '../services/contracts';
 
 type Theme = 'dark' | 'light';
@@ -108,6 +109,27 @@ function Shell() {
     return () => {
       active = false;
       unsubscribe();
+    };
+  }, []);
+
+  // Debounced editors register themselves with `pendingSaves`; this hook is the
+  // one place that flushes them when the window closes or the page unloads.
+  // It lives on the shell, so the splash window never installs it.
+  useEffect(() => {
+    let dispose: (() => void) | null = null;
+    let cancelled = false;
+    installWindowCloseFlush().then(
+      (uninstall) => {
+        if (cancelled) uninstall();
+        else dispose = uninstall;
+      },
+      () => {
+        // A window API that cannot be reached leaves closing to the OS.
+      },
+    );
+    return () => {
+      cancelled = true;
+      dispose?.();
     };
   }, []);
 
