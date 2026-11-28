@@ -27,6 +27,8 @@ pub enum StoreError {
     Invalid(String),
     #[error("no stored file at {0}")]
     NotFound(String),
+    #[error("a file already exists at {0}")]
+    Exists(String),
     #[error("{0}")]
     Io(#[from] std::io::Error),
 }
@@ -57,6 +59,34 @@ impl Store {
     /// `source_files.rel_path` (`sources/<id>/original.pdf`).
     pub fn write(&self, id: &str, relative: &str, bytes: &[u8]) -> Result<String, StoreError> {
         let target = paths::source_file(&self.root, id, relative)?;
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        atomic::write(&target, bytes)?;
+        Ok(format!("{}/{}/{}", paths::SOURCES_DIR, id, relative))
+    }
+
+    /// Writes `bytes` to `sources/<id>/<relative>`, refusing to replace a file
+    /// that is already there.
+    ///
+    /// For callers that only ever write a fresh id. Replacing stored bytes
+    /// would leave every row that describes the old file pointing at content
+    /// with a different hash and size.
+    pub fn write_new(
+        &self,
+        id: &str,
+        relative: &str,
+        bytes: &[u8],
+    ) -> Result<String, StoreError> {
+        let target = paths::source_file(&self.root, id, relative)?;
+        if target.exists() {
+            return Err(StoreError::Exists(format!(
+                "{}/{}/{}",
+                paths::SOURCES_DIR,
+                id,
+                relative
+            )));
+        }
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -269,6 +299,29 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
             .collect();
         assert!(leftovers.is_empty(), "the temp file should be removed");
+    }
+
+    #[test]
+    fn write_new_refuses_an_existing_file() {
+        let (_temp, store) = store("store-write-new");
+        store
+            .write("src-1", "original.pdf", b"first")
+            .expect("the first write should succeed");
+
+        let error = store
+            .write_new("src-1", "original.pdf", b"second")
+            .expect_err("an existing target must be refused");
+
+        assert!(
+            matches!(error, StoreError::Exists(_)),
+            "unexpected error: {error}"
+        );
+        assert_eq!(
+            store
+                .read("src-1", "original.pdf")
+                .expect("the stored file should stay readable"),
+            b"first"
+        );
     }
 
     #[test]

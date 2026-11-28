@@ -310,6 +310,9 @@ impl From<StoreError> for ExtractionCacheError {
             StoreError::NotFound(message) => {
                 Self::Io(std::io::Error::new(std::io::ErrorKind::NotFound, message))
             }
+            StoreError::Exists(message) => {
+                Self::Io(std::io::Error::new(std::io::ErrorKind::AlreadyExists, message))
+            }
             StoreError::Io(source) => Self::Io(source),
         }
     }
