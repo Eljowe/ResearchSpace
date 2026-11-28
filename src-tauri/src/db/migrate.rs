@@ -187,8 +187,9 @@ fn validate_order(migrations: &[Migration]) -> Result<(), DbError> {
 }
 
 /// Copies the database to `backups/pre-migration-NNNN.db` before an upgrade,
-/// per DATA-MODEL section 4. The WAL is checkpointed first so a single-file
-/// copy holds every committed page.
+/// per DATA-MODEL section 4. `VACUUM INTO` writes a consistent snapshot through
+/// the connection, so pages still in the WAL are included and no file copy can
+/// race a writer.
 fn backup_before_upgrade(
     connection: &Connection,
     db_path: &Path,
@@ -199,9 +200,11 @@ fn backup_before_upgrade(
     };
     let backups = data_dir.join("backups");
     std::fs::create_dir_all(&backups)?;
-    connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
     let target = backups.join(format!("pre-migration-{version:04}.db"));
-    std::fs::copy(db_path, target)?;
+    if target.exists() {
+        std::fs::remove_file(&target)?;
+    }
+    connection.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])?;
     Ok(())
 }
 
@@ -289,7 +292,19 @@ mod tests {
     fn backs_up_an_existing_database_before_upgrading_it() {
         let temp = TempDir::new("migrate-backup");
         let path = temp.join("researchspace.db");
-        drop(Db::open_with_migrations(&path, MIGRATIONS).expect("the fresh database should open"));
+        let fresh =
+            Db::open_with_migrations(&path, MIGRATIONS).expect("the fresh database should open");
+        fresh
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO sources (id, csl_json, cite_key, title)
+                     VALUES ('src-1', '{\"id\":\"src-1\"}', 'doe2024', 'A paper')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .expect("the source should insert");
+        drop(fresh);
 
         let report = apply(
             &mut connection::open(&path).expect("the database should reopen"),
@@ -301,6 +316,17 @@ mod tests {
 
         let backup = temp.join("backups").join("pre-migration-0007.db");
         assert!(backup.is_file(), "an upgrade should back up the database");
+
+        // `VACUUM INTO` writes a readable, standalone snapshot of the old schema.
+        let snapshot = connection::open(&backup).expect("the pre-migration copy should open");
+        let version: i64 = snapshot
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("the copy's user_version should be readable");
+        assert_eq!(version, 6);
+        let sources: i64 = snapshot
+            .query_row("SELECT COUNT(*) FROM sources", [], |row| row.get(0))
+            .expect("the copy's rows should be readable");
+        assert_eq!(sources, 1, "the snapshot holds the seeded row");
     }
 
     #[test]

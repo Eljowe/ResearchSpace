@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! researchspace-backup-<YYYYMMDD-HHMMSS>/
-//!   researchspace.db        copy of the SQLite database after a WAL checkpoint
+//!   researchspace.db        consistent snapshot of the SQLite database (`VACUUM INTO`)
 //!   sources/                the whole store tree, one subdirectory per source
 //!   backup.json             manifest: format, createdAt, schemaVersion, appVersion
 //! ```
@@ -115,8 +115,9 @@ struct Manifest {
 
 /// Writes a backup of `data_dir` into `destination`.
 ///
-/// `db` must be the connection for `data_dir/researchspace.db`; it is
-/// checkpointed first so the copied file holds every committed page.
+/// `db` must be the connection for `data_dir/researchspace.db`; the snapshot is
+/// taken with `VACUUM INTO` under the connection lock so it includes every
+/// committed page, including those still in the WAL.
 pub fn create_backup(
     db: &Db,
     data_dir: &Path,
@@ -142,12 +143,9 @@ pub fn create_backup(
         )));
     }
 
-    db.checkpoint()?;
-    let schema_version = db.schema_version()?;
-
     let timestamp = now_seconds();
     let stage = destination.join(format!(".tmp-{}", uuid::Uuid::now_v7()));
-    let built = build_backup(&stage, &db_source, data_dir, schema_version, timestamp);
+    let built = build_backup(db, &stage, data_dir, timestamp);
 
     let (sources, bytes) = match built {
         Ok(totals) => totals,
@@ -174,20 +172,19 @@ pub fn create_backup(
     })
 }
 
-/// Fills `stage` with a database copy, the sources tree, and the manifest.
+/// Fills `stage` with a database snapshot, the sources tree, and the manifest.
 /// Returns `(sources, bytes)` for the final folder.
 fn build_backup(
+    db: &Db,
     stage: &Path,
-    db_source: &Path,
     data_dir: &Path,
-    schema_version: i64,
     timestamp: u64,
 ) -> Result<(u64, u64), BackupError> {
     fs::create_dir_all(stage)?;
 
-    // Copy the database and only the database: after a TRUNCATE checkpoint the
-    // `-wal` file is empty and the main file is self-contained.
-    fs::copy(db_source, stage.join(DB_FILE_NAME))?;
+    // `VACUUM INTO` is a consistent snapshot taken through the connection; the
+    // stage is fresh, so the target cannot exist.
+    let schema_version = db.backup_to(&stage.join(DB_FILE_NAME))?;
 
     let sources_source = data_dir.join(SOURCES_DIR);
     let sources_target = stage.join(SOURCES_DIR);
@@ -756,17 +753,13 @@ mod tests {
         assert!(archive.join(MANIFEST_FILE).is_file());
         assert_eq!(info.sources, 1);
         assert!(info.bytes > 0, "the size should be reported");
-        assert!(
-            !env.data
-                .path()
-                .join(DB_FILE_NAME)
-                .with_extension("db-wal")
-                .exists()
-                || fs::metadata(env.data.path().join(format!("{DB_FILE_NAME}-wal")))
-                    .map(|metadata| metadata.len() == 0)
-                    .unwrap_or(true),
-            "the WAL should be checkpointed before the copy"
-        );
+        // The snapshot is a standalone database: it opens without the live WAL.
+        let archived_db =
+            Connection::open(archive.join(DB_FILE_NAME)).expect("the archived database opens");
+        let integrity: String = archived_db
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .expect("integrity_check should run");
+        assert_eq!(integrity, "ok");
         // The copy went through staging and was renamed into place.
         assert!(
             fs::read_dir(destination.path())

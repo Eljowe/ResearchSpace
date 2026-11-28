@@ -382,7 +382,7 @@ Each error is `{ code, message, details? }`; there is no `retryable` field, so t
     2026-11-21-library.bib
   backups\
     researchspace-backup-20261121-101500\
-      researchspace.db              checkpointed copy of the database
+      researchspace.db              consistent snapshot of the database (`VACUUM INTO`)
       sources\                      the whole store tree, one directory per source
       backup.json                   format, createdAt, schemaVersion, appVersion, sources
   logs\
@@ -406,7 +406,7 @@ The runtime and model blobs live under the app local data directory, not in SQLi
 
 Paths are always derived from ids, never from user filenames. Deletion is soft in SQLite (`deleted_at`); purging deleted papers is a user-initiated command (`maintenance_purge`, Settings → Storage) today because v1 has no runner (ADR-014), and `source_delete` stays soft.
 
-**Backup deviation (M6-03).** A backup is a plain directory (`researchspace.db` + `sources/` + `backup.json`), not a zip: no archive dependency was permitted for this build. Create checkpoints the WAL and builds into a staging folder before renaming it into place, so a failure leaves no half-written backup. Restore validates the archive before touching live data, stages a copy, closes the database (Windows will not rename an open file), moves the live files into a kept `pre-restore-*` safety folder, installs the staged files, reopens with forward migrations, and rolls back on failure.
+**Backup deviation (M6-03).** A backup is a plain directory (`researchspace.db` + `sources/` + `backup.json`), not a zip: no archive dependency was permitted for this build. Create snapshots the database with `VACUUM INTO` and builds into a staging folder before renaming it into place, so a failure leaves no half-written backup. Restore validates the archive before touching live data, stages a copy, closes the database (Windows will not rename an open file), moves the live files into a kept `pre-restore-*` safety folder, installs the staged files, reopens with forward migrations, and rolls back on failure.
 
 ## 13. Performance
 

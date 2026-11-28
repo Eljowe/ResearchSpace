@@ -455,7 +455,7 @@ Search: `SELECT source_id, snippet(source_fts,3,'[',']','...',12) FROM source_ft
 ## 4. Migration policy
 - Files live in `src-tauri/migrations/NNNN_short_name.sql`, starting at `0001_init.sql`.
 - Applied in ascending order inside one transaction each; the runner records `schema_migrations` and refuses to start if the DB version is newer than the binary.
-- Forward-only. No down migrations. A mistake is fixed by the next migration; destructive changes require a backup first (the migration runner copies `researchspace.db` to `<data dir>/backups/pre-migration-NNNN.db` when the database already has migrations applied, where NNNN is the newest pending version, after a WAL checkpoint). Never edit an applied file; reviews check the highest version against `schema_migrations` in a fixture DB.
+- Forward-only. No down migrations. A mistake is fixed by the next migration; destructive changes require a backup first (the migration runner snapshots `researchspace.db` with `VACUUM INTO` to `<data dir>/backups/pre-migration-NNNN.db` when the database already has migrations applied, where NNNN is the newest pending version). Never edit an applied file; reviews check the highest version against `schema_migrations` in a fixture DB.
 - Adding a table/column requires: migration, TS types in `src/db/types.ts`, serde structs, a migration test from the previous version, and an update to this document. `PRAGMA user_version` is set to the highest applied version as a fast check.
 - Startup sequence: open, `foreign_keys=ON`, `journal_mode=WAL`, migrate, integrity check (`PRAGMA quick_check`) at most weekly, then start job runners once they exist (planned, `docs/ARCHITECTURE.md` section 9; nothing starts them today).
 

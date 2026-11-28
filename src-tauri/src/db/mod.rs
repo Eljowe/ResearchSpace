@@ -109,18 +109,6 @@ impl Db {
         query(connection)
     }
 
-    /// Flushes the WAL into the database file.
-    ///
-    /// A backup copies the database file, so every committed page must already be
-    /// inside it; `TRUNCATE` also leaves the `-wal` file empty instead of merely
-    /// checkpointed. Fails while the database is closed.
-    pub fn checkpoint(&self) -> Result<(), DbError> {
-        self.with_connection(|connection| {
-            connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
-            Ok(())
-        })
-    }
-
     /// Closes the connection, releasing its file handles.
     ///
     /// Used only by restore, which cannot rename an open database on Windows.
@@ -151,6 +139,23 @@ impl Db {
         let report = migrate::apply(&mut connection, &self.path, MIGRATIONS)?;
         *guard = Some(connection);
         Ok(report)
+    }
+
+    /// Writes a consistent snapshot of the database to `target`.
+    ///
+    /// `VACUUM INTO` runs inside the connection lock and copies a
+    /// transaction-consistent image through SQLite itself, including committed
+    /// pages still in the WAL. A checkpoint followed by a file copy does not
+    /// have that guarantee: a writer can commit between the two.
+    ///
+    /// Returns the snapshot's `PRAGMA user_version`; `target` must not exist.
+    pub fn backup_to(&self, target: &Path) -> Result<i64, DbError> {
+        self.with_connection(|connection| {
+            let version: i64 =
+                connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            connection.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])?;
+            Ok(version)
+        })
     }
 
     /// Highest applied migration, read from `PRAGMA user_version`.
