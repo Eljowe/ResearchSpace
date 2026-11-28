@@ -9,7 +9,7 @@ pub mod atomic;
 pub mod extraction;
 pub mod paths;
 
-pub use paths::{source_dir, source_file, validate_segment, SOURCES_DIR};
+pub use paths::{source_dir, source_file, split_stored_path, validate_segment, SOURCES_DIR};
 
 use std::path::{Path, PathBuf};
 
@@ -84,6 +84,23 @@ impl Store {
             ),
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// Resolves a stored `rel_path` (`sources/<id>/<relative>`) under the root.
+    ///
+    /// Used by the merge repair and the purge guard, which hold the path a row
+    /// already stores rather than the id/relative pair.
+    pub fn resolve_stored(&self, rel_path: &str) -> Result<PathBuf, StoreError> {
+        let (id, relative) = paths::split_stored_path(rel_path)?;
+        paths::source_file(&self.root, id, relative)
+    }
+
+    /// Whether the file a stored `rel_path` names is present.
+    ///
+    /// A malformed path is an error; a well-formed path whose file is missing is
+    /// `false`.
+    pub fn contains_file(&self, rel_path: &str) -> Result<bool, StoreError> {
+        Ok(self.resolve_stored(rel_path)?.is_file())
     }
 
     /// Removes `sources/<id>` and everything under it. Idempotent: purging an

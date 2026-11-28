@@ -96,6 +96,26 @@ pub fn validate_relative_path(value: &str) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Splits a stored `rel_path` into its source id and relative halves.
+///
+/// `source_files.rel_path` has the form `sources/<id>/<relative>`; both halves
+/// pass the same guards as [`source_file`], so a row that names some other
+/// source's directory is still a safe path, just not the expected one.
+pub fn split_stored_path(rel_path: &str) -> Result<(&str, &str), StoreError> {
+    let rest = rel_path
+        .strip_prefix(SOURCES_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .ok_or_else(|| {
+            StoreError::Invalid(format!("the stored path {rel_path} is not under sources/"))
+        })?;
+    let (id, relative) = rest.split_once('/').ok_or_else(|| {
+        StoreError::Invalid(format!("the stored path {rel_path} names no file"))
+    })?;
+    validate_segment(id, "source id")?;
+    validate_relative_path(relative)?;
+    Ok((id, relative))
+}
+
 /// `<root>/sources/<id>`.
 pub fn source_dir(root: &Path, id: &str) -> Result<PathBuf, StoreError> {
     validate_segment(id, "source id")?;
@@ -202,6 +222,34 @@ mod tests {
 
         let nested = source_file(root, "src-1", "text/pages.json").expect("a nested path is safe");
         assert!(nested.starts_with(root.join("sources").join("src-1")));
+    }
+
+    #[test]
+    fn splits_a_stored_path_and_refuses_one_outside_sources() {
+        assert_eq!(
+            split_stored_path("sources/src-1/original.pdf").expect("a safe path splits"),
+            ("src-1", "original.pdf")
+        );
+        assert_eq!(
+            split_stored_path("sources/src-1/text/pages.json").expect("a nested path splits"),
+            ("src-1", "text/pages.json")
+        );
+
+        for value in [
+            "",
+            "original.pdf",
+            "sources",
+            "sources/",
+            "sources/src-1",
+            "sources/../escape.pdf",
+            "elsewhere/src-1/original.pdf",
+            "sources/src-1/../escape.pdf",
+        ] {
+            assert!(
+                split_stored_path(value).is_err(),
+                "accepted {value:?}"
+            );
+        }
     }
 
     #[test]

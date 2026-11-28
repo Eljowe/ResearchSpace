@@ -42,6 +42,20 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let database = db::Db::open(data_dir.join(db::DB_FILE_NAME))?;
+            let store = store::Store::open(&data_dir)?;
+            // A merge used to leave the survivor's file under the absorbed
+            // source; move those bytes back before anything can purge them.
+            match commands::maintenance::repair_merged_file_paths(&database, &store) {
+                Ok(report) if report.repaired > 0 || report.missing > 0 => eprintln!(
+                    "startup: repaired {} stored file path(s), {} missing",
+                    report.repaired, report.missing
+                ),
+                Ok(_) => {}
+                Err(error) => eprintln!(
+                    "startup: stored file paths could not be repaired: {}",
+                    error.message
+                ),
+            }
             app.manage(database);
 
             watch_startup(app.handle().clone());

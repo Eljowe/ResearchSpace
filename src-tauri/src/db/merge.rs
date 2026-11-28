@@ -10,7 +10,7 @@
 //! remaps every row that points at the absorbed source and soft-deletes it, or
 //! writes nothing at all.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{named_params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -371,17 +371,132 @@ fn read_live_source(
     }
 }
 
+/// One absorbed file that must exist under the keeper before its row moves.
+///
+/// `rel_path` is `sources/<source_id>/<relative>`; the destination is built
+/// from the keeper's id so the read path, purge and backup resolve it after the
+/// absorbed source is gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedFileMove {
+    pub file_id: String,
+    pub from_rel_path: String,
+    pub to_rel_path: String,
+}
+
+/// The file-name part of a stored path, keeping any nested directories.
+fn relative_under(rel_path: &str, source_id: &str) -> String {
+    let prefix = format!("sources/{source_id}/");
+    match rel_path.strip_prefix(&prefix) {
+        Some(relative) => relative.to_string(),
+        // A row already pointing elsewhere keeps its own name.
+        None => rel_path
+            .rsplit_once('/')
+            .map(|(_, name)| name.to_string())
+            .unwrap_or_else(|| rel_path.to_string()),
+    }
+}
+
+fn stored_paths_of(connection: &Connection, source_id: &str) -> Result<HashSet<String>, DbError> {
+    let mut statement =
+        connection.prepare("SELECT rel_path FROM source_files WHERE source_id = :id")?;
+    let paths = statement
+        .query_map(named_params! { ":id": source_id }, |row| row.get(0))?
+        .collect::<Result<HashSet<String>, _>>()?;
+    Ok(paths)
+}
+
+/// Plans which `source_files` rows move from `absorb_id` to `keep_id`.
+///
+/// A file whose bytes another row already owns is dropped rather than moved,
+/// matching [`dedupe_source_files`]. Every surviving row gets a path under the
+/// keeper; a name already used there is prefixed with `merged-<sha prefix>`.
+/// The command copies each file before [`merge_sources`] rewrites the rows, so a
+/// crash leaves unused bytes under the keeper, never a row pointing at nothing.
+pub fn plan_file_moves(
+    connection: &Connection,
+    keep_id: &str,
+    absorb_id: &str,
+) -> Result<Vec<PlannedFileMove>, MergeError> {
+    if keep_id.trim().is_empty() || absorb_id.trim().is_empty() {
+        return Err(invalid("sourceId", "Two source ids are required."));
+    }
+    if keep_id == absorb_id {
+        return Ok(Vec::new());
+    }
+
+    read_live_source(connection, keep_id)?;
+    read_live_source(connection, absorb_id)?;
+
+    let mut statement = connection.prepare(
+        "SELECT id, rel_path, sha256 FROM source_files
+          WHERE source_id = :id
+          ORDER BY imported_at, id",
+    )?;
+    let files = statement
+        .query_map(named_params! { ":id": absorb_id }, |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut taken = stored_paths_of(connection, keep_id)?;
+    let mut moves = Vec::new();
+
+    for (file_id, rel_path, sha256) in files {
+        let duplicate: Option<String> = connection
+            .query_row(
+                "SELECT id FROM source_files WHERE sha256 = :sha256 AND id <> :id",
+                named_params! { ":sha256": sha256, ":id": file_id },
+                |row| row.get(0),
+            )
+            .optional()?;
+        if duplicate.is_some() {
+            continue;
+        }
+
+        let relative = relative_under(&rel_path, absorb_id);
+        let mut candidate = format!("sources/{keep_id}/{relative}");
+        let short: String = sha256.chars().take(16).collect();
+        let mut suffix = 0u32;
+        while taken.contains(&candidate) {
+            suffix += 1;
+            candidate = if suffix == 1 {
+                format!("sources/{keep_id}/merged-{short}-{relative}")
+            } else {
+                format!("sources/{keep_id}/merged-{short}-{suffix}-{relative}")
+            };
+        }
+        taken.insert(candidate.clone());
+        moves.push(PlannedFileMove {
+            file_id,
+            from_rel_path: rel_path,
+            to_rel_path: candidate,
+        });
+    }
+
+    Ok(moves)
+}
+
 /// `source_files` rows of `absorb_id` moved onto `keep_id`.
 ///
 /// The unique `(source_id, role)` constraint means the absorbed file may need a
 /// new role. Bytes already stored anywhere are dropped (their unique `sha256`
-/// row already owns them) and the surviving paths stay readable under the
-/// app data dir even though the absorbed source is soft-deleted.
+/// row already owns them). Every surviving row takes the destination path from
+/// `moves`, which the caller copied into place first.
 fn dedupe_source_files(
     transaction: &Connection,
     keep_id: &str,
     absorb_id: &str,
+    moves: &[PlannedFileMove],
 ) -> Result<(), MergeError> {
+    let destinations: HashMap<&str, &str> = moves
+        .iter()
+        .map(|planned| (planned.file_id.as_str(), planned.to_rel_path.as_str()))
+        .collect();
+
     let mut statement =
         transaction.prepare("SELECT id, sha256 FROM source_files WHERE source_id = :id")?;
     let files = statement
@@ -408,12 +523,24 @@ fn dedupe_source_files(
             continue;
         }
 
+        let Some(to_rel_path) = destinations.get(file_id.as_str()) else {
+            return Err(invalid(
+                "file",
+                "A merged file has no planned path under the kept paper.",
+            ));
+        };
+
         let role = next_free_role(&used)?;
         transaction.execute(
             "UPDATE source_files
-                SET source_id = :keep_id, role = :role
+                SET source_id = :keep_id, role = :role, rel_path = :rel_path
               WHERE id = :id",
-            named_params! { ":keep_id": keep_id, ":role": role, ":id": file_id },
+            named_params! {
+                ":keep_id": keep_id,
+                ":role": role,
+                ":rel_path": to_rel_path,
+                ":id": file_id,
+            },
         )?;
         used.insert(role.to_string());
     }
@@ -428,8 +555,10 @@ fn dedupe_source_files(
 /// brief-cache rows are dropped rather than violating a unique index.
 /// `board_edges` join `board_nodes` by node id, so they need no remap.
 ///
-/// Anchor rows are remapped ahead of M2-08's DB persistence so the path is
-/// already correct when the anchors table starts receiving rows.
+/// `moves` is [`plan_file_moves`]'s result: the caller has already copied each
+/// file to its keeper path, so the row rewrite cannot leave a live row pointing
+/// into a directory that purge deletes. A surviving file with no planned move
+/// is refused rather than recorded with the absorbed source's path.
 ///
 /// `keep_id == absorb_id` is an idempotent no-op, used when an imported file is
 /// already the paper's original.
@@ -437,6 +566,7 @@ pub fn merge_sources(
     connection: &Connection,
     keep_id: &str,
     absorb_id: &str,
+    moves: &[PlannedFileMove],
 ) -> Result<SourceMetadataRow, MergeError> {
     if keep_id.trim().is_empty() || absorb_id.trim().is_empty() {
         return Err(invalid("sourceId", "Two source ids are required."));
@@ -488,7 +618,7 @@ pub fn merge_sources(
         named_params! { ":absorb_id": absorb_id },
     )?;
 
-    dedupe_source_files(&transaction, keep_id, absorb_id)?;
+    dedupe_source_files(&transaction, keep_id, absorb_id, moves)?;
 
     let timestamp = now(&transaction)?;
     transaction.execute(
@@ -509,6 +639,73 @@ pub fn merge_sources(
     let row = read_live_source(&transaction, keep_id)?;
     transaction.commit()?;
     Ok(row)
+}
+
+/// A live file row whose stored path does not live under its own source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MismatchedFileRow {
+    pub id: String,
+    pub source_id: String,
+    pub rel_path: String,
+    pub sha256: String,
+}
+
+/// Live file rows left pointing into another source's directory.
+///
+/// Merges before the keeper rewrite left a survivor's `rel_path` as
+/// `sources/<absorbed>/...`; the repair copies those bytes under the owner and
+/// rewrites the row, and purge refuses to delete a file such a row still names.
+pub fn mismatched_file_paths(
+    connection: &Connection,
+) -> Result<Vec<MismatchedFileRow>, DbError> {
+    let mut statement = connection.prepare(
+        "SELECT f.id, f.source_id, f.rel_path, f.sha256
+           FROM source_files f
+           JOIN sources s ON s.id = f.source_id
+          WHERE s.deleted_at IS NULL
+            AND substr(f.rel_path, 1, length('sources/' || f.source_id || '/'))
+                <> 'sources/' || f.source_id || '/'
+          ORDER BY f.imported_at, f.id",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(MismatchedFileRow {
+                id: row.get(0)?,
+                source_id: row.get(1)?,
+                rel_path: row.get(2)?,
+                sha256: row.get(3)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Whether a source already has a file row at `rel_path`.
+pub fn file_path_taken(
+    connection: &Connection,
+    source_id: &str,
+    rel_path: &str,
+) -> Result<bool, DbError> {
+    let count: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM source_files
+          WHERE source_id = :source_id AND rel_path = :rel_path",
+        named_params! { ":source_id": source_id, ":rel_path": rel_path },
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}
+
+/// Rewrites one file row's stored path after its bytes moved under the owner.
+pub fn set_file_rel_path(
+    connection: &Connection,
+    file_id: &str,
+    rel_path: &str,
+) -> Result<(), DbError> {
+    connection.execute(
+        "UPDATE source_files SET rel_path = :rel_path WHERE id = :id",
+        named_params! { ":rel_path": rel_path, ":id": file_id },
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -868,8 +1065,27 @@ mod tests {
         insert_file(&db, "file-absorb", "src-absorb", "original", "hash-b");
         seed_referencing_rows(&db, "src-keep", "src-absorb");
 
+        let moves = db
+            .with_connection(|connection| Ok(plan_file_moves(connection, "src-keep", "src-absorb")))
+            .expect("the connection should be available")
+            .expect("the plan should succeed");
+        assert_eq!(moves.len(), 1, "one unique file survives the merge");
+        assert_eq!(moves[0].from_rel_path, "sources/src-absorb/original.pdf");
+        assert!(
+            moves[0].to_rel_path.starts_with("sources/src-keep/"),
+            "the move must land under the keeper: {}",
+            moves[0].to_rel_path
+        );
+
         let merged = db
-            .with_connection(|connection| Ok(merge_sources(connection, "src-keep", "src-absorb")))
+            .with_connection(|connection| {
+                Ok(merge_sources(
+                    connection,
+                    "src-keep",
+                    "src-absorb",
+                    &moves,
+                ))
+            })
             .expect("the connection should be available")
             .expect("the merge should succeed");
 
@@ -966,9 +1182,21 @@ mod tests {
             count(
                 &db,
                 "SELECT COUNT(*) FROM source_files
-                  WHERE source_id = 'src-keep' AND role = 'supplement' AND sha256 = 'hash-b'"
+                  WHERE source_id = 'src-keep' AND role = 'supplement' AND sha256 = 'hash-b'
+                    AND rel_path = 'sources/src-keep/original.pdf'"
             ),
-            1
+            0,
+            "the absorbed file must not keep the keeper's original name"
+        );
+        assert_eq!(
+            count(
+                &db,
+                "SELECT COUNT(*) FROM source_files
+                  WHERE source_id = 'src-keep' AND role = 'supplement' AND sha256 = 'hash-b'
+                    AND rel_path LIKE 'sources/src-keep/merged-%'"
+            ),
+            1,
+            "every moved file lives under the keeper"
         );
 
         // The absorbed row is soft-deleted and gone from search.
@@ -996,7 +1224,7 @@ mod tests {
         insert_file(&db, "file-1", "src-1", "original", "hash-a");
 
         let row = db
-            .with_connection(|connection| Ok(merge_sources(connection, "src-1", "src-1")))
+            .with_connection(|connection| Ok(merge_sources(connection, "src-1", "src-1", &[])))
             .expect("the connection should be available")
             .expect("a self-merge should succeed");
 
@@ -1018,7 +1246,7 @@ mod tests {
         insert_source(&db, "src-keep", Some("hash-a"), None);
 
         let error = db
-            .with_connection(|connection| Ok(merge_sources(connection, "src-keep", "missing")))
+            .with_connection(|connection| Ok(merge_sources(connection, "src-keep", "missing", &[])))
             .expect("the connection should be available")
             .expect_err("a missing source must fail");
         assert!(matches!(error, MergeError::NotFound(ref id) if id == "missing"));
@@ -1033,7 +1261,7 @@ mod tests {
         );
 
         let blank = db
-            .with_connection(|connection| Ok(merge_sources(connection, "", "src-keep")))
+            .with_connection(|connection| Ok(merge_sources(connection, "", "src-keep", &[])))
             .expect("the connection should be available")
             .expect_err("blank ids must fail");
         assert!(matches!(

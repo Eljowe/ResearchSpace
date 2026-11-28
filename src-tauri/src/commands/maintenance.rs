@@ -20,10 +20,10 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{Manager, State};
 
-use crate::db::maintenance::{delete_source_row, list_deleted_source_ids};
+use crate::db::maintenance::{delete_source_row, list_deleted_source_ids, live_file_refs};
 use crate::db::{Db, DbError};
 use crate::error::CommandError;
-use crate::store::Store;
+use crate::store::{paths, Store, SOURCES_DIR};
 
 /// `maintenance_deleted_summary` result; mirrors
 /// `maintenanceDeletedSummarySchema` in `src/services/contracts.ts`.
@@ -91,6 +91,82 @@ fn store_error(error: crate::store::StoreError) -> CommandError {
         .with_details(json!({ "reason": error.to_string() }))
 }
 
+/// Files a merge left under another source; repaired at startup and before a
+/// purge.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RepairReport {
+    pub repaired: usize,
+    pub missing: usize,
+}
+
+/// Copies each mislaid file under its owner and rewrites the row.
+///
+/// A library merged before the keeper rewrite stores a survivor's `rel_path` as
+/// `sources/<absorbed>/...`; purge would delete those bytes. The copy happens
+/// first, so an interrupted repair leaves unused bytes, never a row pointing at
+/// nothing. A row whose old file is already gone is counted as `missing`.
+pub(crate) fn repair_merged_file_paths(
+    db: &Db,
+    store: &Store,
+) -> Result<RepairReport, CommandError> {
+    let rows = db
+        .with_connection(crate::db::merge::mismatched_file_paths)
+        .map_err(database_error)?;
+
+    let mut report = RepairReport::default();
+    for row in rows {
+        let present = store
+            .resolve_stored(&row.rel_path)
+            .map(|path| path.is_file())
+            .unwrap_or(false);
+        if !present {
+            report.missing += 1;
+            continue;
+        }
+
+        let Ok((_, relative)) = paths::split_stored_path(&row.rel_path) else {
+            report.missing += 1;
+            continue;
+        };
+        let short: String = row.sha256.chars().take(16).collect();
+        let base = relative
+            .rsplit_once('/')
+            .map(|(_, name)| name.to_string())
+            .unwrap_or_else(|| relative.to_string());
+
+        let mut attempt = 0usize;
+        let destination = loop {
+            let candidate = match attempt {
+                0 => relative.to_string(),
+                1 => format!("merged-{short}-{base}"),
+                _ => format!("merged-{short}-{attempt}-{base}"),
+            };
+            let rel_path = format!("{SOURCES_DIR}/{}/{candidate}", row.source_id);
+            let row_taken = db
+                .with_connection(|connection| {
+                    crate::db::merge::file_path_taken(connection, &row.source_id, &rel_path)
+                })
+                .map_err(database_error)?;
+            let disk_taken = store.contains_file(&rel_path)?;
+            if !row_taken && !disk_taken {
+                break rel_path;
+            }
+            attempt += 1;
+        };
+
+        let from = store.resolve_stored(&row.rel_path)?;
+        let (owner, destination_relative) = paths::split_stored_path(&destination)?;
+        store.copy_from(owner, destination_relative, &from)?;
+        db.with_connection(|connection| {
+            crate::db::merge::set_file_rel_path(connection, &row.id, &destination)
+        })
+        .map_err(database_error)?;
+        report.repaired += 1;
+    }
+
+    Ok(report)
+}
+
 pub(crate) fn summary_into(db: &Db, store: &Store) -> Result<DeletedSummary, CommandError> {
     let ids = db
         .with_connection(list_deleted_source_ids)
@@ -123,6 +199,23 @@ pub(crate) fn purge_into(db: &Db, store: &Store) -> Result<PurgeResult, CommandE
     let mut failed = Vec::new();
 
     for id in ids {
+        // A live row that still names a file in this folder must not lose it.
+        let prefix = format!("{SOURCES_DIR}/{id}/");
+        let referenced = db
+            .with_connection(|connection| live_file_refs(connection, &prefix))
+            .map_err(database_error)?;
+        let still_used = referenced
+            .iter()
+            .any(|rel_path| !matches!(store.contains_file(rel_path), Ok(false)));
+        if still_used {
+            failed.push(PurgeFailure {
+                source_id: id,
+                message: "A live paper still uses a file in this paper's folder; nothing was deleted."
+                    .to_string(),
+            });
+            continue;
+        }
+
         let measured = match store.source_bytes(&id) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -238,6 +331,39 @@ mod tests {
                 })
                 .expect("the count should run")
         }
+
+        /// Inserts one `source_files` row pointing at an arbitrary stored path.
+        fn insert_file_row(&self, file_id: &str, source_id: &str, rel_path: &str, sha: &str) {
+            self.db
+                .with_connection(|connection| -> Result<(), DbError> {
+                    connection.execute(
+                        "INSERT INTO source_files (id, source_id, rel_path, sha256, bytes)
+                         VALUES (?1, ?2, ?3, ?4, 8)",
+                        rusqlite::params![file_id, source_id, rel_path, sha],
+                    )?;
+                    Ok(())
+                })
+                .expect("the file row should insert");
+        }
+
+        fn file_exists(&self, rel_path: &str) -> bool {
+            self.store
+                .resolve_stored(rel_path)
+                .map(|path| path.is_file())
+                .expect("the stored path should resolve")
+        }
+
+        fn rel_path_of(&self, file_id: &str) -> String {
+            self.db
+                .with_connection(|connection| {
+                    Ok(connection.query_row(
+                        "SELECT rel_path FROM source_files WHERE id = ?1",
+                        rusqlite::params![file_id],
+                        |row| row.get::<_, String>(0),
+                    )?)
+                })
+                .expect("the file row should be readable")
+        }
     }
 
     #[test]
@@ -290,5 +416,73 @@ mod tests {
         assert_eq!(again.bytes_freed, 0);
         assert!(again.failed.is_empty());
         assert_eq!(env.source_count("src-live"), 1, "still untouched");
+    }
+
+    #[test]
+    fn purge_refuses_a_folder_a_live_row_still_names() {
+        let env = PurgeEnv::new("maintenance-purge-refused");
+        env.seed("src-gone", b"%PDF-1.7 survivor", true);
+        env.seed("src-live", b"%PDF-1.7 keeper", false);
+        // The pre-fix merge state: a live row still names the deleted folder.
+        env.insert_file_row(
+            "file-moved",
+            "src-live",
+            "sources/src-gone/original.pdf",
+            "hash-moved",
+        );
+
+        let result = purge_into(&env.db, &env.store).expect("the purge should run");
+
+        assert_eq!(result.purged, 0, "the referenced folder must be kept");
+        assert_eq!(result.failed.len(), 1, "the refusal is reported: {result:?}");
+        assert_eq!(result.failed[0].source_id, "src-gone");
+        assert!(
+            env.file_exists("sources/src-gone/original.pdf"),
+            "a live row's file must not be deleted"
+        );
+        assert_eq!(
+            env.source_count("src-gone"),
+            1,
+            "the row stays for a later purge"
+        );
+    }
+
+    #[test]
+    fn repair_moves_a_merged_file_back_under_its_owner() {
+        let env = PurgeEnv::new("maintenance-repair");
+        env.seed("src-gone", b"%PDF-1.7 survivor", true);
+        env.seed("src-live", b"%PDF-1.7 keeper", false);
+        env.insert_file_row(
+            "file-moved",
+            "src-live",
+            "sources/src-gone/original.pdf",
+            "hash-moved",
+        );
+
+        let report =
+            repair_merged_file_paths(&env.db, &env.store).expect("the repair should run");
+
+        assert_eq!(report.repaired, 1);
+        assert_eq!(report.missing, 0);
+        let repaired = env.rel_path_of("file-moved");
+        assert!(
+            repaired.starts_with("sources/src-live/"),
+            "the row still names the absorbed folder: {repaired}"
+        );
+        assert!(
+            env.file_exists(&repaired),
+            "the bytes moved under the owner: {repaired}"
+        );
+
+        // A second pass is a no-op, and the purge can now finish.
+        let again = repair_merged_file_paths(&env.db, &env.store).expect("the rerun should work");
+        assert_eq!(again.repaired, 0);
+
+        let purged = purge_into(&env.db, &env.store).expect("the purge should run");
+        assert_eq!(purged.purged, 1);
+        assert!(
+            env.file_exists(&repaired),
+            "the repaired file survives the absorbed folder's purge"
+        );
     }
 }

@@ -21,6 +21,26 @@ pub fn list_deleted_source_ids(connection: &Connection) -> Result<Vec<String>, D
     Ok(ids)
 }
 
+/// Stored paths that a live source still references under `prefix`.
+///
+/// Purge uses this before removing one source's directory: a merged-away or
+/// repaired paper's bytes may still be named by a live row, and deleting them
+/// would destroy a paper the library still shows.
+pub fn live_file_refs(connection: &Connection, prefix: &str) -> Result<Vec<String>, DbError> {
+    let mut statement = connection.prepare(
+        "SELECT f.rel_path
+           FROM source_files f
+           JOIN sources s ON s.id = f.source_id
+          WHERE s.deleted_at IS NULL
+            AND substr(f.rel_path, 1, length(:prefix)) = :prefix
+          ORDER BY f.rel_path",
+    )?;
+    let paths = statement
+        .query_map(named_params! { ":prefix": prefix }, |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    Ok(paths)
+}
+
 /// Deletes one `sources` row; dependents cascade.
 ///
 /// Returns whether a row went, so a purge can tell a deleted source from one
