@@ -127,7 +127,8 @@ pub fn sources_fts_backfill(
     backfill_source_bodies(db.inner(), &store)
 }
 
-/// Validates the id and cap, stores the text, then updates only `source_fts`.
+/// Validates the id and cap, checks that the FTS row exists, stores the text,
+/// then updates only `source_fts`.
 pub(crate) fn set_source_body_into(
     db: &Db,
     store: &Store,
@@ -149,8 +150,11 @@ pub(crate) fn set_source_body_into(
     }
 
     let body = search::sanitize_body(text);
+
+    // The row check runs before any file is written, so an unknown id leaves no
+    // directory behind.
     let known = db
-        .with_connection(|connection| search::set_source_body(connection, source_id, &body))
+        .with_connection(|connection| search::has_source_body_row(connection, source_id))
         .map_err(database_error)?;
     if !known {
         return Err(CommandError::not_found(format!(
@@ -158,8 +162,24 @@ pub(crate) fn set_source_body_into(
         )));
     }
 
-    // Written after the FTS update, so an unknown id leaves no directory.
-    store.write(source_id, SOURCE_BODY_FILE, body.as_bytes())?;
+    // Durable copy first, index second: a crash between the two leaves the text
+    // on disk for the startup backfill to index, never an indexed body with no
+    // stored copy.
+    let rel_path = store.write(source_id, SOURCE_BODY_FILE, body.as_bytes())?;
+
+    let updated = db
+        .with_connection(|connection| search::set_source_body(connection, source_id, &body))
+        .map_err(database_error)?;
+    if !updated {
+        // The row was deleted between the check and the update; drop the copy
+        // this call wrote so the source directory does not linger.
+        if let Ok(copied) = store.resolve_stored(&rel_path) {
+            let _ = std::fs::remove_file(copied);
+        }
+        return Err(CommandError::not_found(format!(
+            "No source with id {source_id} has a search row."
+        )));
+    }
 
     Ok(SourceBodyResult { bytes: body.len() })
 }

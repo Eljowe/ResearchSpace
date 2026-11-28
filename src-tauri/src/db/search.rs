@@ -233,6 +233,20 @@ pub fn has_source_body(connection: &Connection) -> Result<bool, DbError> {
     Ok(exists)
 }
 
+/// Whether `source_fts` has a row for `source_id`.
+///
+/// The write command checks this before it touches the store, so an unknown id
+/// never creates a directory; the durable copy is then written before the
+/// index update, so a crash between the two leaves text the backfill can index.
+pub fn has_source_body_row(connection: &Connection, source_id: &str) -> Result<bool, DbError> {
+    let exists = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM source_fts WHERE source_id = ?1)",
+        params![source_id],
+        |row| row.get(0),
+    )?;
+    Ok(exists)
+}
+
 /// Replaces one source's extraction text in `source_fts`.
 ///
 /// Returns `false` when no row has that id, which the command reports as
@@ -667,5 +681,25 @@ mod tests {
                 .expect("the body check should run"),
             "a soft-deleted source must not keep the hint hidden"
         );
+    }
+
+    #[test]
+    fn has_source_body_row_reports_the_index_row_without_a_write() {
+        let (_temp, db) = open("search-has-row");
+        insert_source(&db, "src-1", "A title", "Doe, Jane", "");
+
+        db.with_connection(|connection| {
+            assert!(has_source_body_row(connection, "src-1")?);
+            assert!(!has_source_body_row(connection, "missing")?);
+
+            // A missing row is not created by the check itself.
+            connection.execute("DELETE FROM source_fts WHERE source_id = 'src-1'", [])?;
+            assert!(
+                !has_source_body_row(connection, "src-1")?,
+                "a source without an index row must report false"
+            );
+            Ok(())
+        })
+        .expect("the row check should run");
     }
 }
