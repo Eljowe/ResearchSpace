@@ -16,3 +16,37 @@ export class OcrError extends Error {
     this.code = code;
   }
 }
+
+/**
+ * A readable detail for an arbitrary rejection.
+ *
+ * tesseract.js's browser worker rejects `createWorker` with `event.message`,
+ * which is `undefined` for an `ErrorEvent` that carries no message. Rendering
+ * that value with `String()` produced the unhelpful `OCR runtime failed to
+ * start: undefined`; this names the absence instead and still prints whatever
+ * an object or string rejection did provide.
+ */
+export function errorDetail(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message.trim() !== '' ? error.message : error.name;
+  }
+  if (typeof error === 'string') {
+    return error.trim() !== '' ? error : 'the runtime reported no detail';
+  }
+  if (typeof error === 'object' && error !== null) {
+    const record = error as { message?: unknown; type?: unknown };
+    if (typeof record.message === 'string' && record.message.trim() !== '') return record.message;
+    if (typeof record.type === 'string' && record.type.trim() !== '') {
+      return `${record.type} event with no message`;
+    }
+    try {
+      const json = JSON.stringify(error);
+      if (typeof json === 'string' && json !== '{}') return json;
+      if (json === '{}') return 'the runtime reported no detail';
+    } catch {
+      return 'an unprintable error value';
+    }
+  }
+  if (error === undefined) return 'the runtime reported no detail';
+  return String(error);
+}

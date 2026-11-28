@@ -1,26 +1,29 @@
 /**
  * The renderer-facing OCR engine (M8-01).
  *
- * `createOcrEngine` owns exactly one transport — a dedicated web worker in the
- * browser, the in-process recogniser where no `Worker` global exists (Node
- * tests, and the planned `eval:ocr`) — and serialises recognitions through it.
- * tesseract keeps one API instance, so concurrent calls would cross their
- * output; the queue is the contract, not an optimisation.
+ * `createOcrEngine` owns exactly one transport — the in-process recogniser,
+ * which runs on this thread in the browser and in Node — and serialises
+ * recognitions through it. tesseract.js creates its own dedicated worker, so
+ * the engine keeps a queue rather than a worker of its own: wrapping tesseract
+ * in a second worker makes the tesseract worker nested, and the packaged
+ * WebView2 cannot resolve the asset URLs of a worker spawned from a dedicated
+ * worker (BL-OCR). tesseract keeps one API instance, so concurrent calls would
+ * cross their output; the queue is the contract, not an optimisation.
  *
  * Failure rules:
- *  - a worker `error`/`messageerror`, a malformed message, or a worker that
- *    cannot be constructed rejects the active job, drains the queue and makes
- *    every later call fail with the same `OcrError`; no promise is left hanging.
+ *  - a start-up or recognition failure rejects the active job, drains the
+ *    queue and makes every later call fail with the same `OcrError`; no promise
+ *    is left hanging.
  *  - `dispose()` rejects everything pending with `E_OCR_DISPOSED`, terminates
- *    the worker and refuses later work.
+ *    the recogniser and refuses later work.
  *  - an aborted job is rejected at once with `E_OCR_ABORTED`. tesseract cannot
- *    cancel mid-page, so the worker finishes that page and its result is
+ *    cancel mid-page, so the recogniser finishes that page and its result is
  *    discarded before the next queued job starts.
  */
 
-import type { OcrBitmap, OcrPageResult, OcrProgress, OcrWorkerRequest } from '../../lib/ocr/types';
-import { OcrError } from './errors';
-import { ocrBitmapSchema, ocrWorkerResponseSchema } from './protocol';
+import type { OcrBitmap, OcrPageResult, OcrProgress } from '../../lib/ocr/types';
+import { errorDetail, OcrError } from './errors';
+import { ocrBitmapSchema } from './protocol';
 import { createOcrRecognizer } from './recognize';
 
 /** `public/ocr/` is the copied runtime; sync-ocr-assets.mjs fills it. */
@@ -62,124 +65,17 @@ interface Job {
   settled: boolean;
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function asOcrError(error: unknown): OcrError {
   if (error instanceof OcrError) return error;
-  return new OcrError('E_OCR_WORKER', messageOf(error), { cause: error });
+  return new OcrError('E_OCR_WORKER', errorDetail(error), { cause: error });
 }
 
 /**
- * Browser transport: one worker, one message per job. The worker is created on
- * first use so the engine constructor stays cheap.
+ * The recogniser runs on this thread. tesseract's own worker does the
+ * recognition; this transport only serialises calls and keeps the engine
+ * constructor cheap by starting the recogniser on first use.
  */
-function createWorkerTransport(
-  langs: readonly string[],
-  assetBase: string,
-  handlers: OcrTransportHandlers,
-): OcrTransport {
-  let worker: Worker;
-  try {
-    worker = new Worker(new URL('../../workers/ocr.worker.ts', import.meta.url), {
-      type: 'module',
-    });
-  } catch (error) {
-    throw new OcrError('E_OCR_WORKER', `OCR worker could not be created: ${messageOf(error)}`, {
-      cause: error,
-    });
-  }
-
-  const pending = new Map<
-    number,
-    { resolve: (result: OcrPageResult) => void; reject: (error: OcrError) => void }
-  >();
-  let dead = false;
-
-  const failAll = (error: OcrError): void => {
-    if (dead) return;
-    dead = true;
-    for (const entry of pending.values()) entry.reject(error);
-    pending.clear();
-    handlers.onFatal(error);
-  };
-
-  worker.onmessage = (event: MessageEvent<unknown>) => {
-    const parsed = ocrWorkerResponseSchema.safeParse(event.data);
-    if (!parsed.success) {
-      failAll(
-        new OcrError(
-          'E_OCR_WORKER',
-          `OCR worker sent an unreadable message: ${parsed.error.issues[0]?.message ?? 'unknown'}`,
-        ),
-      );
-      return;
-    }
-
-    const message = parsed.data;
-    if (message.type === 'progress') {
-      handlers.onProgress({ status: message.status, progress: message.progress });
-      return;
-    }
-
-    const entry = pending.get(message.id);
-    if (entry === undefined) return; // a result for a job the engine already rejected
-    pending.delete(message.id);
-    if (message.type === 'error') {
-      entry.reject(new OcrError(message.error.code, message.error.message));
-    } else {
-      entry.resolve(message.result);
-    }
-  };
-  worker.onerror = (event: ErrorEvent) => {
-    failAll(new OcrError('E_OCR_WORKER', event.message || 'OCR worker failed'));
-  };
-  worker.onmessageerror = () => {
-    failAll(new OcrError('E_OCR_WORKER', 'OCR worker message could not be deserialised'));
-  };
-
-  const init: OcrWorkerRequest = { type: 'init', langs, assetBase };
-  worker.postMessage(init);
-
-  return {
-    recognize(id, bitmap) {
-      if (dead) {
-        return Promise.reject(new OcrError('E_OCR_WORKER', 'OCR worker is not running'));
-      }
-      return new Promise<OcrPageResult>((resolve, reject) => {
-        pending.set(id, { resolve, reject });
-        try {
-          const request: OcrWorkerRequest = { type: 'recognize', id, bitmap };
-          worker.postMessage(request);
-        } catch (error) {
-          pending.delete(id);
-          reject(
-            new OcrError('E_OCR_WORKER', `OCR request could not be sent: ${messageOf(error)}`),
-          );
-        }
-      });
-    },
-
-    dispose() {
-      dead = true;
-      const error = new OcrError('E_OCR_DISPOSED', 'the OCR engine has been disposed');
-      for (const entry of pending.values()) entry.reject(error);
-      pending.clear();
-      worker.onmessage = null;
-      worker.onerror = null;
-      worker.onmessageerror = null;
-      worker.terminate();
-    },
-  };
-}
-
-/**
- * Environment without `Worker`: the recogniser runs on this thread. Used by
- * Node tests and evals; correct but blocking, so it is never chosen in a
- * webview.
- */
-function createDirectTransport(
+function createRecognizerTransport(
   langs: readonly string[],
   assetBase: string,
   handlers: OcrTransportHandlers,
@@ -246,10 +142,7 @@ export function createOcrEngine(options: OcrEngineOptions = {}): OcrEngine {
       onProgress: (progress) => options.logger?.(progress),
       onFatal,
     };
-    transport =
-      typeof Worker === 'undefined'
-        ? createDirectTransport(langs, assetBase, handlers)
-        : createWorkerTransport(langs, assetBase, handlers);
+    transport = createRecognizerTransport(langs, assetBase, handlers);
     return transport;
   };
 

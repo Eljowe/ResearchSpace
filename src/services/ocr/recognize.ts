@@ -4,9 +4,10 @@
  * `createOcrRecognizer` is the actual engine: it loads the worker, core and
  * traineddata from one local directory, feeds tesseract an encoded PNG built
  * from raw RGBA, and maps tesseract's JSON tree onto `OcrPageResult`. It runs
- * unchanged in a web worker (via `workers/ocr.worker.ts`), in the renderer when
- * no `Worker` global exists (Node tests and the planned OCR eval), and in Node
- * with a filesystem asset base.
+ * on the renderer's main thread in the browser and in Node with a filesystem
+ * asset base. tesseract.js creates its own dedicated worker, so this module is
+ * never wrapped in a second worker: a tesseract worker nested inside one could
+ * not resolve its asset URLs in the packaged app (BL-OCR).
  *
  * The paths are always explicit. tesseract.js defaults to jsdelivr for the
  * worker, core and traineddata; passing `workerPath`, `corePath` and `langPath`
@@ -30,7 +31,7 @@ import type {
   OcrProgress,
   OcrWord,
 } from '../../lib/ocr/types';
-import { OcrError } from './errors';
+import { errorDetail, OcrError } from './errors';
 import { resolveOcrAssetPaths } from './paths';
 
 export interface OcrRecognizerOptions {
@@ -51,19 +52,12 @@ export interface OcrRecognizer {
 const DEFAULT_LANGS = ['eng'];
 
 /**
- * True inside a dedicated web worker. tesseract.js takes its browser worker and
- * core paths only there; in Node those come from the package and a browser
- * `workerPath` would be handed to `worker_threads` as a file path.
+ * True on a browser main thread (the webview), where tesseract.js needs its
+ * explicit browser worker and core paths. In Node those come from the package,
+ * and a browser `workerPath` would be handed to `worker_threads` as a file path.
  */
-function isWebWorker(): boolean {
-  // `WorkerGlobalScope` is a lib.webworker global, absent from lib.dom's types,
-  // so read it through the runtime global with an explicit shape.
-  const globals = globalThis as unknown as { WorkerGlobalScope?: unknown };
-  return typeof globals.WorkerGlobalScope !== 'undefined';
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+function isBrowserRuntime(): boolean {
+  return typeof window !== 'undefined';
 }
 
 const rawBboxSchema = z.object({
@@ -182,7 +176,7 @@ export async function createOcrRecognizer(options: OcrRecognizerOptions): Promis
     // it; without this handler tesseract throws from its message callback.
     errorHandler: () => undefined,
   };
-  if (isWebWorker()) {
+  if (isBrowserRuntime()) {
     workerOptions.workerPath = paths.workerPath;
     workerOptions.corePath = paths.corePath;
     workerOptions.workerBlobURL = false;
@@ -197,9 +191,11 @@ export async function createOcrRecognizer(options: OcrRecognizerOptions): Promis
   try {
     worker = await Tesseract.createWorker(langs.join('+'), Tesseract.OEM.LSTM_ONLY, workerOptions);
   } catch (error) {
-    throw new OcrError('E_OCR_ASSET', `OCR runtime failed to start: ${messageOf(error)}`, {
-      cause: error,
-    });
+    throw new OcrError(
+      'E_OCR_ASSET',
+      `OCR runtime failed to start: ${errorDetail(error)} (worker ${paths.workerPath})`,
+      { cause: error },
+    );
   }
 
   let disposed = false;
@@ -223,7 +219,9 @@ export async function createOcrRecognizer(options: OcrRecognizerOptions): Promis
       try {
         ({ data } = await worker.recognize(image, {}, { text: true, blocks: true }));
       } catch (error) {
-        throw new OcrError('E_OCR_RECOGNIZE', `OCR failed: ${messageOf(error)}`, { cause: error });
+        throw new OcrError('E_OCR_RECOGNIZE', `OCR failed: ${errorDetail(error)}`, {
+          cause: error,
+        });
       }
 
       return toPageResult(data, bitmap, langs, performance.now() - started);

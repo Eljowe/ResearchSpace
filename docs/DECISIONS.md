@@ -127,7 +127,7 @@ Architecture Decision Records. Statuses: `accepted`, `deferred`, `superseded`. D
 
 ## ADR-014: No job runner in v1
 
-**Context.** ADR-010 chose one SQLite job queue with Rust and renderer consumers, but no runner or writer exists. Brief generation runs synchronously in the renderer with visible phases, PDF extraction and OCR run in renderer workers, and import queues live in the dialog. Shipping a runner now would duplicate those paths before a consumer needs it.
+**Context.** ADR-010 chose one SQLite job queue with Rust and renderer consumers, but no runner or writer exists. Brief generation runs synchronously in the renderer with visible phases, PDF extraction runs in a renderer worker and OCR on the renderer's main thread (tesseract.js runs its own worker), and import queues live in the dialog. Shipping a runner now would duplicate those paths before a consumer needs it.
 
 **Decision.** v1 ships without the `jobs` runner. ADR-010 stays the target design; the `jobs` table and kind column remain reserved, and no code may pretend to enqueue.
 
