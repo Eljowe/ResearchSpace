@@ -11,6 +11,7 @@ import {
   QUOTE_MIN_CHARS,
   QUOTE_MIN_WORDS,
 } from '../../../src/lib/text/quoteBounds';
+import type { SectionRole } from '../../../src/lib/text/sections';
 import { wordCount } from '../../../src/lib/text/sentences';
 
 /** A brief candidate shape the salvage pass can repair. */
@@ -39,6 +40,7 @@ function report(overrides: Partial<SalvageReport> = {}): SalvageReport {
   return {
     inputClaims: 10,
     keptClaims: 10,
+    retaggedClaims: 0,
     droppedSections: 0,
     droppedClaims: 0,
     widenedQuotes: 0,
@@ -242,6 +244,46 @@ describe('salvageBriefCandidate', () => {
     expect(salvage.warnings).toContain(
       '2 invalid tag, term, question or metric items were dropped.',
     );
+  });
+
+  it('re-tags a result with no outcome as a claim and keeps its evidence', () => {
+    const grounding = 'We analysed 12 models in total across the shared benchmark suite.';
+    const result = salvageBriefCandidate(
+      candidate([
+        section('s1', [
+          {
+            id: 'c1',
+            text: 'The study analyses twelve models.',
+            kind: 'result',
+            metric: 'models',
+            value: '12',
+            comparison: 'prior work',
+            quotes: [{ text: grounding }],
+          },
+        ]),
+      ]),
+      {
+        sectionIds: ['s1'],
+        groundingText: grounding,
+        sectionRoles: new Map<string, SectionRole>([['s1', 'introduction']]),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const { brief, report: salvage } = result.value;
+    const kept = brief.sections[0]?.claims[0];
+
+    expect(kept?.kind).toBe('claim');
+    expect(kept?.metric).toBeUndefined();
+    expect(kept?.value).toBeUndefined();
+    expect(kept?.comparison).toBeUndefined();
+    expect(kept?.quotes).toEqual([{ text: grounding }]);
+    expect(salvage.retaggedClaims).toBe(1);
+    expect(salvage.droppedClaims).toBe(0);
+    expect(salvage.warnings).toContain('Section s1: 1 result claim re-tagged as claim.');
+    // The evidence survived, so the repair is not a loss and needs no retry.
+    expect(isLittleLoss(salvage)).toBe(true);
   });
 });
 

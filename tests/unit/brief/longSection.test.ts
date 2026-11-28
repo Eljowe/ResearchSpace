@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { validateLongSection } from '../../../src/lib/brief/longSection';
+import {
+  validateLongSection,
+  type ValidateLongSectionOptions,
+} from '../../../src/lib/brief/longSection';
 import type { BriefValidationError } from '../../../src/lib/brief/validate';
 import { quoteWithWords } from './fixtures';
 
@@ -32,8 +35,11 @@ function validCandidate(): Record<string, unknown> {
   };
 }
 
-function failures(raw: unknown): BriefValidationError[] {
-  const result = validateLongSection(raw, OPTIONS);
+function failures(
+  raw: unknown,
+  options: ValidateLongSectionOptions = OPTIONS,
+): BriefValidationError[] {
+  const result = validateLongSection(raw, options);
   if (result.ok) throw new Error('expected validation to fail');
   return result.error;
 }
@@ -96,6 +102,41 @@ describe('validateLongSection', () => {
 
     const errors = failures(candidate);
     expect(errors.map((error) => error.code)).toContain('E_BRIEF_NUMBER');
+  });
+
+  it('applies the strict result rule when the section role is introduction or method', () => {
+    const base = validCandidate();
+    base['claims'] = [
+      {
+        text: 'Sparse routing reduces compute per token.',
+        kind: 'result',
+        quotes: [{ text: 'Sparse routing reduces the compute needed per token by 40 percent.' }],
+      },
+    ];
+
+    const strict = validateLongSection(base, { ...OPTIONS, sectionRole: 'introduction' });
+    expect(strict.ok).toBe(false);
+    if (!strict.ok) expect(strict.error.map((error) => error.code)).toEqual(['E_BRIEF_KIND']);
+
+    // Results and abstract sections keep the wider marker, as does no role.
+    for (const sectionRole of ['results', 'abstract'] as const) {
+      expect(validateLongSection(base, { ...OPTIONS, sectionRole }).ok).toBe(true);
+    }
+    expect(validateLongSection(base, OPTIONS).ok).toBe(true);
+  });
+
+  it('rejects a Finnish comparison word alone in a method section', () => {
+    const candidate = validCandidate();
+    candidate['claims'] = [
+      {
+        text: 'Tarkkuus parani lähtötasoon nähden.',
+        kind: 'result',
+        quotes: [{ text: 'Tarkkuus oli korkeampi kuin aiempi lähtötaso.' }],
+      },
+    ];
+
+    const errors = failures(candidate, { ...OPTIONS, sectionRole: 'method' });
+    expect(errors.map((error) => error.code)).toEqual(['E_BRIEF_KIND']);
   });
 
   it('rejects an unknown claim kind', () => {

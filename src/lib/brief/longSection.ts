@@ -12,6 +12,7 @@
  */
 
 import { z } from 'zod';
+import type { SectionRole } from '../text/sections';
 import { SUMMARY_MAX_WORDS, boundedWords, claimSchema, type BriefSection } from './schema';
 import {
   parseJsonCandidate,
@@ -40,6 +41,12 @@ export interface ValidateLongSectionOptions {
    * this section's claims, exactly as the hosted path does for a whole brief.
    */
   groundingText?: string;
+  /**
+   * Detected role of this section. An `introduction` or `method` section needs
+   * an explicit outcome phrase before a claim may be tagged `result`; an
+   * absent role keeps the wider pre-role marker.
+   */
+  sectionRole?: SectionRole | undefined;
 }
 
 /**
@@ -69,7 +76,7 @@ export function validateLongSection(
     })),
   };
 
-  const issues = sectionSemanticIssues(section, options.groundingText);
+  const issues = sectionSemanticIssues(section, options.groundingText, options.sectionRole);
   if (issues.length > 0) return { ok: false, error: issues };
   return { ok: true, value: section };
 }

@@ -296,6 +296,50 @@ describe('generateBrief', () => {
     expect(result.error.issues.length).toBeGreaterThan(0);
   });
 
+  it('re-tags a result in an introduction as a claim without a second call', async () => {
+    const quote = 'We analysed 12 models in total across the benchmark';
+    const candidate: Brief = {
+      ...validBrief(),
+      sections: [
+        {
+          sectionId: 's1',
+          summary: 'The introduction motivates the study and its scale.',
+          claims: [
+            {
+              id: 'c1',
+              text: 'The study analyses twelve models.',
+              kind: 'result',
+              metric: 'models',
+              value: '12',
+              quotes: [{ text: quote }],
+            },
+          ],
+        },
+      ],
+    };
+    const { provider, requests } = scriptedProvider([
+      { text: briefText(candidate), usage: { inputTokens: 100, outputTokens: 20 } },
+    ]);
+
+    const result = await generateBrief(provider, {
+      source,
+      sections: [
+        { id: 's1', role: 'introduction', charStart: 0, charEnd: quote.length, text: quote },
+      ],
+      groundingText: quote,
+    });
+
+    // The label was wrong, not the evidence: one call is enough.
+    expect(requests).toHaveLength(1);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const claim = result.value.brief.sections[0]?.claims[0];
+    expect(claim?.kind).toBe('claim');
+    expect(claim?.metric).toBeUndefined();
+    expect(claim?.value).toBeUndefined();
+    expect(result.value.brief.warnings).toContain('Section s1: 1 result claim re-tagged as claim.');
+  });
+
   it('returns E_LLM_TRUNCATED without retrying when the first answer is cut off', async () => {
     const { provider, requests } = scriptedProvider([
       {

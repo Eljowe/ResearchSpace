@@ -15,6 +15,7 @@
  * local per-section path both pass (see `ValidateBriefOptions`).
  */
 
+import type { SectionRole } from '../text/sections';
 import { briefSchema, STUDY_TYPES, type Brief, type BriefSection, type Claim } from './schema';
 
 export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
@@ -49,6 +50,14 @@ export interface ValidateBriefOptions {
    * tags, so the strict rules would reject a correct answer.
    */
   groundingText?: string;
+  /**
+   * Detected role per section id, from `src/lib/text/sections.ts`. A `result`
+   * in an `introduction` or `method` section must name an explicit reported
+   * outcome; elsewhere the wider marker (digits, percentages, comparisons)
+   * still applies. Missing roles keep the pre-role rule, so old callers and
+   * hand-built sections validate unchanged.
+   */
+  sectionRoles?: ReadonlyMap<string, SectionRole>;
 }
 
 /** The zod-issue shape the mapping needs; exported so other candidate schemas reuse it. */
@@ -105,10 +114,54 @@ function errorMessage(error: unknown): string {
  * every trigger `classifyMockKind` uses, so a deterministic document-mode
  * brief never fails the v4 kind rule: digits, a percentage, a comparison, an
  * explicit "we find/show/observe/report/measured", or a results sentence that
- * reports its finding.
+ * reports its finding. The Finnish markers mirror the English ones ("prosenttia",
+ * "verrattuna", "korkeampi kuin").
+ *
+ * `\b` treats only ASCII word characters as word characters, so it fails after
+ * `ä`/`ö`; every alternative that can end in a Finnish letter uses a Unicode
+ * lookaround instead.
  */
-const OUTCOME_MARKER =
-  /\d|percent|compared (?:with|to)|(?:higher|lower|better|worse|more|fewer|less|greater) than|outperform(?:s|ed)?|\bwe (?:find|found|show|showed|observe|observed|report|reported|measure|measured|demonstrate|demonstrated)\b|\b(?:results?|ablations?|experiments?|evaluations?|analyses?|findings?) (?:show|showed|indicate|indicated|find|found|reveal|revealed)\b|\bfound that\b/i;
+const WORD_START = '(?<![\\p{L}\\p{N}])';
+const WORD_END = '(?![\\p{L}\\p{N}])';
+
+/** An explicit first-person or results-reporting outcome phrase, English or Finnish. */
+const EXPLICIT_OUTCOME_SOURCE = [
+  `${WORD_START}we (?:find|found|show|showed|observe|observed|report|reported|measure|measured|demonstrate|demonstrated)${WORD_END}`,
+  `${WORD_START}(?:results?|ablations?|experiments?|evaluations?|analyses?|findings?) (?:show|showed|indicate|indicated|find|found|reveal|revealed)${WORD_END}`,
+  `${WORD_START}found that${WORD_END}`,
+  `${WORD_START}(?:havaitsimme|havaittiin|havaitaan|osoittavat|osoittaa|osoitti|raportoimme|mittasimme|totesimme|todettiin)${WORD_END}`,
+  `${WORD_START}tulokset osoittavat${WORD_END}`,
+  `${WORD_START}tutkimus osoitti${WORD_END}`,
+].join('|');
+
+/**
+ * The wider outcome marker: an explicit phrase, a number, a percentage, a
+ * comparison, or a Finnish comparison word. A digit alone is enough here, but
+ * not in an `introduction` or `method` section (see `claimSemanticIssues`).
+ */
+const OUTCOME_MARKER = new RegExp(
+  [
+    EXPLICIT_OUTCOME_SOURCE,
+    '\\d',
+    'percent',
+    'compared (?:with|to)',
+    '(?:higher|lower|better|worse|more|fewer|less|greater) than',
+    'outperform(?:s|ed)?',
+    `${WORD_START}prosenttia${WORD_END}`,
+    `${WORD_START}prosenttiyksikköä${WORD_END}`,
+    `${WORD_START}verrattuna${WORD_END}`,
+    `${WORD_START}(?:korkeampi|matalampi|parempi|huonompi)${WORD_END}`,
+  ].join('|'),
+  'iu',
+);
+
+const EXPLICIT_OUTCOME_MARKER = new RegExp(EXPLICIT_OUTCOME_SOURCE, 'iu');
+
+/** Roles where a digit, list index or attachment label cannot make a result. */
+const STRICT_RESULT_ROLES: ReadonlySet<SectionRole> = new Set<SectionRole>([
+  'introduction',
+  'method',
+]);
 
 /** Numbers in a text, with `,` tolerated as the decimal mark (v4 rule). */
 const NUMBER_TOKEN = /\d+(?:[.,]\d+)?/g;
@@ -157,21 +210,37 @@ export function tagIsGrounded(tag: string, groundingText: string): boolean {
 
 /**
  * The v4 rules for one claim: a result must report an outcome, and a stated
- * metric or value must be quoted. `base` is the claim's path.
+ * metric or value must be quoted. `base` is the claim's path. In an
+ * `introduction` or `method` section the only accepted outcome is an explicit
+ * reported-outcome phrase, so a digit, list index or attachment label cannot
+ * turn a statement into a result.
  */
-function claimSemanticIssues(claim: Claim, base: readonly PropertyKey[]): BriefValidationError[] {
+function claimSemanticIssues(
+  claim: Claim,
+  base: readonly PropertyKey[],
+  role: SectionRole | undefined,
+): BriefValidationError[] {
   const issues: BriefValidationError[] = [];
 
-  if (claim.kind === 'result' && !claim.quotes.some((quote) => OUTCOME_MARKER.test(quote.text))) {
-    issues.push(
-      makeError(
-        'E_BRIEF_KIND',
-        [...base, 'kind'],
-        'a result must report an outcome (a number, a percentage, a comparison, or ' +
-          '"we find/show/observe/report"); re-tag it as "claim" or quote the sentence ' +
-          'that reports the outcome',
-      ),
-    );
+  if (claim.kind === 'result') {
+    const strict = role !== undefined && STRICT_RESULT_ROLES.has(role);
+    const marker = strict ? EXPLICIT_OUTCOME_MARKER : OUTCOME_MARKER;
+    if (!claim.quotes.some((quote) => marker.test(quote.text))) {
+      issues.push(
+        makeError(
+          'E_BRIEF_KIND',
+          [...base, 'kind'],
+          strict
+            ? `a result in a${role === 'introduction' ? 'n' : ''} ${role} section must ` +
+                'explicitly report this work\'s own outcome (for example "we find", ' +
+                '"we show", "we observe", "we report"); a digit alone is not enough. ' +
+                'Re-tag it as "claim" or quote the sentence that reports the outcome'
+            : 'a result must report an outcome (a number, a percentage, a comparison, or ' +
+                '"we find/show/observe/report"); re-tag it as "claim" or quote the sentence ' +
+                'that reports the outcome',
+        ),
+      );
+    }
   }
 
   const stated = suppliedNumbers(claim);
@@ -200,9 +269,12 @@ function claimSemanticIssues(claim: Claim, base: readonly PropertyKey[]): BriefV
 export function sectionSemanticIssues(
   section: BriefSection,
   groundingText: string | undefined,
+  sectionRole?: SectionRole | undefined,
 ): BriefValidationError[] {
   if (groundingText === undefined) return [];
-  return section.claims.flatMap((claim, index) => claimSemanticIssues(claim, ['claims', index]));
+  return section.claims.flatMap((claim, index) =>
+    claimSemanticIssues(claim, ['claims', index], sectionRole),
+  );
 }
 
 /**
@@ -211,13 +283,20 @@ export function sectionSemanticIssues(
  * the grounding text. Returns every issue; an empty list means the brief is
  * semantically sound (shape rules are checked separately).
  */
-function semanticIssues(brief: Brief, groundingText: string | undefined): BriefValidationError[] {
+function semanticIssues(
+  brief: Brief,
+  groundingText: string | undefined,
+  sectionRoles: ReadonlyMap<string, SectionRole> | undefined,
+): BriefValidationError[] {
   if (groundingText === undefined) return [];
 
   const issues: BriefValidationError[] = [];
   brief.sections.forEach((section, sectionIndex) => {
+    const role = sectionRoles?.get(section.sectionId);
     section.claims.forEach((claim, claimIndex) => {
-      issues.push(...claimSemanticIssues(claim, ['sections', sectionIndex, 'claims', claimIndex]));
+      issues.push(
+        ...claimSemanticIssues(claim, ['sections', sectionIndex, 'claims', claimIndex], role),
+      );
     });
   });
 
@@ -331,7 +410,7 @@ export function validateBriefCandidate(
   });
 
   // Reported together with the section issues so one retry can fix everything.
-  failures.push(...semanticIssues(parsed.data, options.groundingText));
+  failures.push(...semanticIssues(parsed.data, options.groundingText, options.sectionRoles));
 
   if (failures.length > 0) return { ok: false, error: failures };
   return { ok: true, value: parsed.data };

@@ -5,6 +5,7 @@ import {
   type BriefValidationError,
 } from '../../../src/lib/brief/validate';
 import type { Brief, ClaimKind } from '../../../src/lib/brief/schema';
+import type { SectionRole } from '../../../src/lib/text/sections';
 import { quoteWithWords, SECTION_IDS, validBrief } from './fixtures';
 
 const options = { sectionIds: SECTION_IDS };
@@ -278,6 +279,98 @@ describe('validateBriefCandidate v4 semantics', () => {
     );
 
     expect(validateBriefCandidate(brief, { sectionIds: ['s1'] }).ok).toBe(true);
+  });
+});
+
+describe('validateBriefCandidate result kind by section role', () => {
+  function optionsFor(role: SectionRole | undefined) {
+    return {
+      sectionIds: ['s1'],
+      groundingText: GROUNDING,
+      ...(role === undefined ? {} : { sectionRoles: new Map<string, SectionRole>([['s1', role]]) }),
+    };
+  }
+
+  const cases: {
+    name: string;
+    role: SectionRole | undefined;
+    quote: string;
+    accepted: boolean;
+  }[] = [
+    {
+      name: 'rejects an introduction result whose only marker is a number',
+      role: 'introduction',
+      quote: 'We analysed 12 models in total across the benchmark',
+      accepted: false,
+    },
+    {
+      name: 'rejects a method result whose only marker is a count',
+      role: 'method',
+      quote: 'Each model uses 12 experts in the routing layer',
+      accepted: false,
+    },
+    {
+      name: 'accepts a method result that reports its own outcome',
+      role: 'method',
+      quote: 'We report that each model uses 12 experts per layer',
+      accepted: true,
+    },
+    {
+      name: 'accepts an introduction result that reports its own outcome',
+      role: 'introduction',
+      quote: 'We show that sparse attention improves throughput by 12%',
+      accepted: true,
+    },
+    {
+      name: 'keeps the wider marker in a results section',
+      role: 'results',
+      quote: 'Accuracy is 12 percent higher than the dense baseline',
+      accepted: true,
+    },
+    {
+      name: 'keeps the wider marker in an abstract section',
+      role: 'abstract',
+      quote: 'Models reach 12 percent accuracy on this benchmark',
+      accepted: true,
+    },
+    {
+      name: 'keeps the wider marker when no role was detected',
+      role: undefined,
+      quote: 'Models reach 12 percent accuracy on this benchmark',
+      accepted: true,
+    },
+    {
+      name: 'accepts a Finnish explicit outcome before an ä/ö word ending',
+      role: 'introduction',
+      quote: 'Havaitsimme selvästi, että ääni parani 5 prosenttiyksikköä',
+      accepted: true,
+    },
+    {
+      name: 'accepts a Finnish marker ending in ä',
+      role: 'results',
+      quote: 'Tarkkuus parani 5 prosenttiyksikköä verrattuna lähtötasoon',
+      accepted: true,
+    },
+    {
+      name: 'rejects a Finnish comparison word alone in a method section',
+      role: 'method',
+      quote: 'Tarkkuus oli korkeampi kuin aiempi lähtötaso',
+      accepted: false,
+    },
+  ];
+
+  it.each(cases)('$name', ({ role, quote, accepted }) => {
+    const brief = singleClaimBrief('result', quote);
+
+    const result = validateBriefCandidate(brief, optionsFor(role));
+
+    if (accepted) {
+      expect(result.ok).toBe(true);
+      return;
+    }
+    if (result.ok) throw new Error('expected validation to fail');
+    expect(result.error.map((error) => error.code)).toEqual(['E_BRIEF_KIND']);
+    expect(result.error[0]?.line).toMatch(/must explicitly report this work's own outcome/);
   });
 });
 

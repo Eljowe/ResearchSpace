@@ -38,6 +38,7 @@ import {
   type Result,
   type ValidateBriefOptions,
 } from '../../lib/brief/validate';
+import type { SectionRole } from '../../lib/text/sections';
 import { contextBudgetError, withUsage } from './errors';
 import type { CompletionRequest, CompletionResult, LlmProvider, TokenUsage } from './provider';
 import {
@@ -187,6 +188,22 @@ function withCitedQuotes(text: string, index: readonly LocalSentenceIndex[]): st
   } catch {
     return text;
   }
+}
+
+/**
+ * Section roles keyed by section id, for the validator's result-kind rule. A
+ * hand-built section carries no role, so the map can be empty and validation
+ * keeps its pre-role outcome marker. Mirrors `readonly BriefPromptSection[]`
+ * and also accepts the merged `BriefSection[]`, whose ids are the same.
+ */
+export function sectionRolesOf(
+  sections: readonly { id: string; role?: SectionRole | undefined }[],
+): ReadonlyMap<string, SectionRole> {
+  const roles = new Map<string, SectionRole>();
+  for (const section of sections) {
+    if (section.role !== undefined) roles.set(section.id, section.role);
+  }
+  return roles;
 }
 
 /**
@@ -348,6 +365,9 @@ export async function generateBrief(
   const validationOptions: ValidateBriefOptions = {
     sectionIds,
     ...(options.groundingText === undefined ? {} : { groundingText: options.groundingText }),
+    // A detected role sharpens the result-kind rule for introduction and method
+    // sections; an empty map (hand-built sections) keeps the wider marker.
+    sectionRoles: sectionRolesOf(options.sections),
   };
   const firstOutcome = settleAttempt(firstText, validationOptions);
 

@@ -13,8 +13,9 @@
  * - a claim left with no quote is dropped; quotes beyond the maximum are
  *   trimmed; a section with no claims is kept (the schema allows that),
  * - an unknown or duplicate section id drops that section,
- * - a duplicate claim id, an invalid kind, or a `result` whose quotes report no
- *   outcome drops that claim,
+ * - a duplicate claim id or an invalid kind drops that claim; a `result`
+ *   whose quotes report no outcome is re-tagged `claim` and kept (its
+ *   `metric`/`value`/`comparison` are dropped), with a warning,
  * - an unquoted `metric`/`value` drops those fields, not the claim,
  * - an ungrounded tag, an invalid term, question or overview is dropped,
  * - over-count arrays are trimmed and over-long prose is trimmed to its word
@@ -55,6 +56,7 @@ import {
   QUOTE_MIN_WORDS,
 } from '../text/quoteBounds';
 import { normalize, origRangeFor } from '../text/normalize';
+import type { SectionRole } from '../text/sections';
 import { wordCount } from '../text/sentences';
 import { validateLongSection } from './longSection';
 import {
@@ -74,12 +76,19 @@ export interface SalvageOptions {
    * can be widened, and a too-short quote is dropped instead.
    */
   groundingText?: string | undefined;
+  /**
+   * Detected role per section id. Passed to the semantic check so a `result`
+   * in an `introduction` or `method` section needs an explicit outcome phrase.
+   */
+  sectionRoles?: ReadonlyMap<string, SectionRole> | undefined;
 }
 
 /** What one section lost or had adjusted; its id prefixes the warning line. */
 export interface SectionRepair {
   sectionId: string;
   droppedClaims: number;
+  /** `result` claims kept by re-tagging them `claim` instead of dropping them. */
+  retaggedClaims: number;
   widenedQuotes: number;
   trimmedQuotes: number;
   droppedQuotes: number;
@@ -91,6 +100,8 @@ export interface SalvageReport {
   inputClaims: number;
   /** Claims in the salvaged brief. */
   keptClaims: number;
+  /** `result` claims kept by re-tagging them `claim` (their fields were dropped). */
+  retaggedClaims: number;
   droppedSections: number;
   droppedClaims: number;
   widenedQuotes: number;
@@ -127,6 +138,7 @@ interface SalvageState {
   seenSections: Set<string>;
   seenClaims: Set<string>;
   inputClaims: number;
+  retaggedClaims: number;
   droppedSections: number;
   droppedClaims: number;
   widenedQuotes: number;
@@ -415,6 +427,7 @@ function repairFor(state: SalvageState, sectionId: string): SectionRepair {
   const created: SectionRepair = {
     sectionId,
     droppedClaims: 0,
+    retaggedClaims: 0,
     widenedQuotes: 0,
     trimmedQuotes: 0,
     droppedQuotes: 0,
@@ -427,6 +440,11 @@ function repairFor(state: SalvageState, sectionId: string): SectionRepair {
 function dropClaim(state: SalvageState, sectionId: string): void {
   state.droppedClaims += 1;
   repairFor(state, sectionId).droppedClaims += 1;
+}
+
+function retagClaim(state: SalvageState, sectionId: string): void {
+  state.retaggedClaims += 1;
+  repairFor(state, sectionId).retaggedClaims += 1;
 }
 
 function dropQuote(state: SalvageState, sectionId: string): void {
@@ -510,9 +528,10 @@ function optionalBounded(raw: unknown, maxChars: number, state: SalvageState): s
 }
 
 /**
- * One claim after repair, or null when it has to be dropped. A `result` with
- * no outcome and an unknown kind drop the claim; an unquoted number drops only
- * the `metric` and `value`, so the claim and its evidence survive.
+ * One claim after repair, or null when it has to be dropped. An unknown kind
+ * drops the claim; a `result` with no outcome is re-tagged `claim` (dropping
+ * its `metric`/`value`/`comparison`), and an unquoted number drops only the
+ * `metric` and `value`, so the claim and its evidence survive.
  */
 function sanitizeClaim(raw: unknown, state: SalvageState, sectionId: string): Claim | null {
   if (!isRecord(raw)) {
@@ -577,10 +596,17 @@ function sanitizeClaim(raw: unknown, state: SalvageState, sectionId: string): Cl
       summary: '',
       claims: [candidate],
     });
-    let issues = sectionSemanticIssues(probe(claim), state.options.groundingText);
+    const role = state.options.sectionRoles?.get(sectionId);
+    let issues = sectionSemanticIssues(probe(claim), state.options.groundingText, role);
     if (issues.some((issue) => issue.code === 'E_BRIEF_KIND')) {
-      dropClaim(state, sectionId);
-      return null;
+      // A result whose quotes report no outcome is kept as a claim instead of
+      // being dropped: the evidence survived, only the label was wrong. The
+      // result-only fields go with the retag, because they make no sense on a
+      // claim. Retagging is not a loss, so `isLittleLoss` still skips the paid
+      // retry for this repair alone.
+      retagClaim(state, sectionId);
+      claim = { id: claim.id, text: claim.text, kind: 'claim', quotes: claim.quotes };
+      issues = sectionSemanticIssues(probe(claim), state.options.groundingText, role);
     }
     if (issues.some((issue) => issue.code === 'E_BRIEF_NUMBER')) {
       // The offending item is the unquoted field, not the claim.
@@ -589,7 +615,7 @@ function sanitizeClaim(raw: unknown, state: SalvageState, sectionId: string): Cl
       claim = { ...claim };
       delete claim.metric;
       delete claim.value;
-      issues = sectionSemanticIssues(probe(claim), state.options.groundingText);
+      issues = sectionSemanticIssues(probe(claim), state.options.groundingText, role);
     }
     if (issues.length > 0) {
       dropClaim(state, sectionId);
@@ -768,6 +794,7 @@ function sanitizeQuestions(raw: unknown, state: SalvageState): string[] {
 function hasRepair(repair: SectionRepair): boolean {
   return (
     repair.droppedClaims > 0 ||
+    repair.retaggedClaims > 0 ||
     repair.widenedQuotes > 0 ||
     repair.trimmedQuotes > 0 ||
     repair.droppedQuotes > 0 ||
@@ -783,6 +810,12 @@ function describeRepair(repair: SectionRepair): string {
   const parts: string[] = [];
   if (repair.droppedClaims > 0) {
     parts.push(`${repair.droppedClaims} claim${repair.droppedClaims === 1 ? '' : 's'} dropped`);
+  }
+  if (repair.retaggedClaims > 0) {
+    parts.push(
+      `${repair.retaggedClaims} result claim${repair.retaggedClaims === 1 ? '' : 's'} ` +
+        `re-tagged as claim${repair.retaggedClaims === 1 ? '' : 's'}`,
+    );
   }
   if (repair.widenedQuotes > 0) {
     parts.push(
@@ -861,6 +894,7 @@ function unchangedReport(brief: Brief): SalvageReport {
   return {
     inputClaims: claims,
     keptClaims: claims,
+    retaggedClaims: 0,
     droppedSections: 0,
     droppedClaims: 0,
     widenedQuotes: 0,
@@ -886,6 +920,7 @@ function reportFor(
   const changed =
     state.droppedSections > 0 ||
     state.droppedClaims > 0 ||
+    state.retaggedClaims > 0 ||
     state.widenedQuotes > 0 ||
     state.trimmedQuotes > 0 ||
     state.droppedQuotes > 0 ||
@@ -895,6 +930,7 @@ function reportFor(
   return {
     inputClaims: state.inputClaims,
     keptClaims: countClaims(keptBrief),
+    retaggedClaims: state.retaggedClaims,
     droppedSections: state.droppedSections,
     droppedClaims: state.droppedClaims,
     widenedQuotes: state.widenedQuotes,
@@ -930,6 +966,7 @@ function createState(options: SalvageOptions): SalvageState {
     seenSections: new Set(),
     seenClaims: new Set(),
     inputClaims: 0,
+    retaggedClaims: 0,
     droppedSections: 0,
     droppedClaims: 0,
     widenedQuotes: 0,
@@ -1023,7 +1060,11 @@ export function salvageBriefCandidate(
  */
 export function salvageSectionCandidate(
   raw: unknown,
-  options: { sectionId: string; groundingText?: string | undefined },
+  options: {
+    sectionId: string;
+    groundingText?: string | undefined;
+    sectionRole?: SectionRole | undefined;
+  },
 ): Result<SalvagedSection, BriefValidationError[]> {
   const parsed =
     typeof raw === 'string' ? parseJsonCandidate(raw) : { ok: true as const, value: raw };
@@ -1073,6 +1114,9 @@ export function salvageSectionCandidate(
   const salvaged = salvageBriefCandidate(synthetic, {
     sectionIds: [options.sectionId],
     ...(options.groundingText === undefined ? {} : { groundingText: options.groundingText }),
+    ...(options.sectionRole === undefined
+      ? {}
+      : { sectionRoles: new Map([[options.sectionId, options.sectionRole]]) }),
   });
   if (!salvaged.ok) return { ok: false, error: salvaged.error };
 

@@ -32,7 +32,7 @@ import {
 } from '../../lib/brief/validate';
 import { validateLongSection } from '../../lib/brief/longSection';
 import { withoutBackMatter } from '../../lib/text/sections';
-import { buildBriefRetryTurn, generateBrief, type BriefUsage } from '../llm/brief';
+import { buildBriefRetryTurn, generateBrief, sectionRolesOf, type BriefUsage } from '../llm/brief';
 import { withUsage } from '../llm/errors';
 import type { CompletionRequest, CompletionResult, LlmProvider, TokenUsage } from '../llm/provider';
 import {
@@ -141,7 +141,11 @@ interface SectionOutcome {
  * the strict failure, so a retry still names every broken rule.
  */
 function settleSection(text: string, section: BriefPromptSection): SectionOutcome {
-  const options = { sectionId: section.id, groundingText: section.text };
+  const options = {
+    sectionId: section.id,
+    groundingText: section.text,
+    ...(section.role === undefined ? {} : { sectionRole: section.role }),
+  };
   const strict = validateLongSection(text, options);
   if (strict.ok) return { section: strict.value, issues: [], report: null };
 
@@ -318,6 +322,9 @@ export async function generateLongBrief(
   const mergeOptions = {
     sectionIds: sections.map((section) => section.sectionId),
     groundingText: synthesisGrounding,
+    // The role came from the detected heading, not from the model's answer, so
+    // the merge check applies the same strict rule the section check did.
+    sectionRoles: sectionRolesOf(options.sections),
   };
   const validated = validateBriefCandidate(brief, mergeOptions);
   if (!validated.ok) {

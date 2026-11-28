@@ -50,8 +50,13 @@ import {
 } from '../../lib/brief/validate';
 import type { TruncationEntry } from '../../lib/brief/truncation';
 import { wordCount } from '../../lib/text/sentences';
-import { withoutBackMatter } from '../../lib/text/sections';
-import { generateBrief, type BriefGenerationError, type BriefUsage } from '../llm/brief';
+import { withoutBackMatter, type SectionRole } from '../../lib/text/sections';
+import {
+  generateBrief,
+  sectionRolesOf,
+  type BriefGenerationError,
+  type BriefUsage,
+} from '../llm/brief';
 import {
   LOCAL_SYNTHESIS_MAX_OUTPUT_TOKENS,
   buildLocalSynthesisPrompt,
@@ -214,7 +219,11 @@ function mergeCandidate(base: Brief, extras: LocalSynthesis): Brief {
 function validateMergedBrief(
   base: Brief,
   extras: LocalSynthesis,
-  options: { sectionIds: readonly string[]; groundingText: string },
+  options: {
+    sectionIds: readonly string[];
+    groundingText: string;
+    sectionRoles: ReadonlyMap<string, SectionRole>;
+  },
 ): Result<Brief, BriefValidationError[]> {
   const candidates: Brief[] = [mergeCandidate(base, extras)];
   if (extras.tags !== undefined)
@@ -351,7 +360,14 @@ export async function generateLocalBrief(
     ...(keptWarnings.length === 0 ? {} : { warnings: keptWarnings }),
   };
 
-  const validated = validateMergedBrief(brief, synthesis, { sectionIds, groundingText });
+  const validated = validateMergedBrief(brief, synthesis, {
+    sectionIds,
+    groundingText,
+    // The detected role of each section, so the merge check keeps the strict
+    // result-kind rule for introduction and method sections. The per-section
+    // call already saw the same role through its own single-section prompt.
+    sectionRoles: sectionRolesOf(sections),
+  });
   if (!validated.ok) {
     return {
       ok: false,
