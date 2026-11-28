@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 /** The dev server port: 5173 is held by another local project. */
-const PORT = 5273;
+export const PORT = 5273;
 
 /**
  * Browser-mode e2e (TASKS M2-12): the Vite dev server with the mocked Tauri IPC.
@@ -15,6 +15,9 @@ const PORT = 5273;
  */
 export default defineConfig({
   testDir: 'tests/e2e',
+  // Warm the dev server's lazy route chunks before the first spec: a cold
+  // transform costs more than the specs' first-paint allowance (see the file).
+  globalSetup: './tests/e2e/global-setup.ts',
   fullyParallel: false,
   workers: 1,
   timeout: 60_000,
