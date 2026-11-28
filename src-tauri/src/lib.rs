@@ -43,6 +43,10 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             let database = db::Db::open(data_dir.join(db::DB_FILE_NAME))?;
             let store = store::Store::open(&data_dir)?;
+            // Downloads are staged under `<data_dir>/tmp`; a crash can leave one
+            // behind. Clear old ones best effort: a file that cannot be removed
+            // must not keep the app from starting.
+            let _ = store.clean_temp(Duration::from_secs(24 * 60 * 60));
             // A merge used to leave the survivor's file under the absorbed
             // source; move those bytes back before anything can purge them.
             match commands::maintenance::repair_merged_file_paths(&database, &store) {

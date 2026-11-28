@@ -9,9 +9,12 @@ pub mod atomic;
 pub mod extraction;
 pub mod paths;
 
-pub use paths::{source_dir, source_file, split_stored_path, validate_segment, SOURCES_DIR};
+pub use paths::{
+    source_dir, source_file, split_stored_path, validate_segment, SOURCES_DIR, TEMP_DIR,
+};
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use thiserror::Error;
 
@@ -33,6 +36,28 @@ pub enum StoreError {
     Io(#[from] std::io::Error),
 }
 
+/// A file staged under `<root>/tmp` that is removed when it goes out of scope.
+///
+/// Used for downloaded bytes on their way into the store: the temp file exists
+/// only for the duration of one import, and a dropped guard removes it even
+/// when the import fails part way.
+pub struct StagedFile {
+    path: PathBuf,
+}
+
+impl StagedFile {
+    /// Absolute path of the staged file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// Writer for one app data directory. Cheap to construct per command.
 pub struct Store {
     root: PathBuf,
@@ -51,6 +76,59 @@ impl Store {
     /// The canonical app data directory this store writes under.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Creates and returns `<root>/tmp`, the staging directory.
+    pub fn temp_dir(&self) -> Result<PathBuf, StoreError> {
+        let directory = paths::temp_dir(&self.root)?;
+        std::fs::create_dir_all(&directory)?;
+        Ok(directory)
+    }
+
+    /// Writes `bytes` to `<root>/tmp/<name>` and returns the removal guard.
+    ///
+    /// `name` is guarded like any other file name, so a caller cannot stage a
+    /// file outside the app data directory.
+    pub fn stage(&self, name: &str, bytes: &[u8]) -> Result<StagedFile, StoreError> {
+        let path = paths::temp_file(&self.root, name)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let staged = StagedFile { path };
+        std::fs::write(staged.path(), bytes)?;
+        Ok(staged)
+    }
+
+    /// Removes staging files older than `max_age`; returns how many went.
+    ///
+    /// Best effort by design: called once at startup, where a leftover file is
+    /// the result of a crash and a file that cannot be read or removed must not
+    /// stop the app from starting. Directories are left alone.
+    pub fn clean_temp(&self, max_age: Duration) -> usize {
+        let Ok(entries) = std::fs::read_dir(self.root.join(TEMP_DIR)) else {
+            return 0;
+        };
+
+        let now = SystemTime::now();
+        let mut removed = 0;
+        for entry in entries.flatten() {
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            let Ok(modified) = metadata.modified() else {
+                continue;
+            };
+            let Ok(age) = now.duration_since(modified) else {
+                continue;
+            };
+            if age > max_age && std::fs::remove_file(entry.path()).is_ok() {
+                removed += 1;
+            }
+        }
+        removed
     }
 
     /// Writes `bytes` to `sources/<id>/<relative>` atomically.
@@ -297,6 +375,81 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
             .collect();
         assert!(leftovers.is_empty(), "the temp file should be removed");
+    }
+
+    #[test]
+    fn stages_bytes_under_tmp_and_removes_them_on_drop() {
+        let (temp, store) = store("store-stage");
+        let staged = store
+            .stage("download.pdf", b"%PDF-1.7 staged")
+            .expect("the file should stage");
+
+        assert_eq!(
+            staged.path().parent(),
+            Some(store.temp_dir().expect("tmp should exist").as_path()),
+            "staged files live under the store's own tmp/"
+        );
+        assert_eq!(
+            std::fs::read(staged.path()).expect("the staged file should be readable"),
+            b"%PDF-1.7 staged"
+        );
+
+        drop(staged);
+        assert!(
+            !temp.path().join("tmp").join("download.pdf").exists(),
+            "the guard removes the staged file"
+        );
+        // The directory itself stays for the next import.
+        assert!(store.temp_dir().expect("tmp should exist").is_dir());
+    }
+
+    #[test]
+    fn stage_refuses_a_name_that_leaves_tmp() {
+        let (temp, store) = store("store-stage-name");
+
+        for name in ["../escape.pdf", "nested/download.pdf", "a/b.pdf", ""] {
+            assert!(
+                store.stage(name, b"x").is_err(),
+                "accepted staged name {name:?}"
+            );
+        }
+        assert!(!temp.path().join("escape.pdf").exists());
+    }
+
+    #[test]
+    fn cleans_only_stale_files_from_tmp() {
+        let (temp, store) = store("store-clean-temp");
+        let directory = store.temp_dir().expect("tmp should exist");
+        let stale = directory.join("stale.pdf");
+        let fresh = directory.join("fresh.pdf");
+        std::fs::write(&stale, b"old").expect("the stale file should exist");
+        std::fs::write(&fresh, b"new").expect("the fresh file should exist");
+
+        // Backdate one file beyond the threshold; the other stays current.
+        let old = SystemTime::now() - Duration::from_secs(60 * 60);
+        std::fs::File::options()
+            .write(true)
+            .open(&stale)
+            .expect("the stale file should open")
+            .set_modified(old)
+            .expect("the mtime should be settable");
+
+        let removed = store.clean_temp(Duration::from_secs(30 * 60));
+
+        assert_eq!(removed, 1, "only the stale file is removed");
+        assert!(!stale.exists(), "the stale file is gone");
+        assert!(fresh.exists(), "a recent staging file is left alone");
+        assert!(
+            temp.path().join("sources").is_dir(),
+            "cleanup never touches the sources tree"
+        );
+    }
+
+    #[test]
+    fn cleaning_missing_tmp_is_a_no_op() {
+        let (_temp, store) = store("store-clean-absent");
+
+        assert_eq!(store.clean_temp(Duration::ZERO), 0);
     }
 
     #[test]

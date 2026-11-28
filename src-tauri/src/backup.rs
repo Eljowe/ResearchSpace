@@ -921,6 +921,34 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_copies_sources_and_ignores_the_staging_directory() {
+        let env = Env::new("backup-ignores-tmp");
+        env.seed("Original title", b"%PDF-1.7 original bytes");
+
+        // A crashed import's staged download sits beside `sources/`.
+        let staged = env
+            .data
+            .path()
+            .join(crate::store::TEMP_DIR)
+            .join("download.pdf");
+        fs::create_dir_all(staged.parent().expect("the staging file has a parent"))
+            .expect("tmp/ should exist");
+        fs::write(&staged, b"%PDF-1.7 staged bytes").expect("the staged file should exist");
+
+        let destination = TempDir::new("backup-ignores-tmp-destination");
+        let info = create_backup(&env.db, env.data.path(), destination.path())
+            .expect("the backup should be created");
+        let archive = path_of(&info);
+
+        assert_eq!(info.sources, 1, "only real sources count");
+        assert!(
+            !archive.join(crate::store::TEMP_DIR).exists(),
+            "staging files are not part of a backup"
+        );
+        assert!(staged.is_file(), "the backup leaves the staging file alone");
+    }
+
+    #[test]
     fn rejects_a_corrupt_archive_without_touching_live_data() {
         let env = Env::new("backup-corrupt");
         env.seed("Original title", b"%PDF-1.7 original bytes");

@@ -13,6 +13,12 @@ use super::StoreError;
 /// Directory holding one subdirectory per source under the app data dir.
 pub const SOURCES_DIR: &str = "sources";
 
+/// Directory holding short-lived staging files inside the app data directory.
+///
+/// Downloads are written here before the normal import path copies them into
+/// `sources/`, so no temporary file ever lands outside the app's own folder.
+pub const TEMP_DIR: &str = "tmp";
+
 /// Longest accepted id or file-name segment.
 pub const MAX_SEGMENT_LEN: usize = 128;
 
@@ -114,6 +120,21 @@ pub fn split_stored_path(rel_path: &str) -> Result<(&str, &str), StoreError> {
     validate_segment(id, "source id")?;
     validate_relative_path(relative)?;
     Ok((id, relative))
+}
+
+/// `<root>/tmp`, the staging directory. May not exist yet.
+pub fn temp_dir(root: &Path) -> Result<PathBuf, StoreError> {
+    let candidate = root.join(TEMP_DIR);
+    ensure_within(root, &candidate)?;
+    Ok(candidate)
+}
+
+/// `<root>/tmp/<name>`; the name passes the same guard as a file name.
+pub fn temp_file(root: &Path, name: &str) -> Result<PathBuf, StoreError> {
+    validate_file_name(name, "staged file name")?;
+    let candidate = temp_dir(root)?.join(name);
+    ensure_within(root, &candidate)?;
+    Ok(candidate)
 }
 
 /// `<root>/sources/<id>`.
@@ -222,6 +243,28 @@ mod tests {
 
         let nested = source_file(root, "src-1", "text/pages.json").expect("a nested path is safe");
         assert!(nested.starts_with(root.join("sources").join("src-1")));
+    }
+
+    #[test]
+    fn resolves_staging_files_under_the_temp_directory() {
+        let temp = TempDir::new("paths-temp");
+        let root = temp.path();
+
+        assert_eq!(
+            temp_dir(root).expect("the temp dir should resolve"),
+            root.join("tmp")
+        );
+        assert_eq!(
+            temp_file(root, "download.pdf").expect("a safe staged file should resolve"),
+            root.join("tmp").join("download.pdf")
+        );
+
+        for name in ["../escape.pdf", "nested/download.pdf", "..", "/abs.pdf", ""] {
+            assert!(
+                temp_file(root, name).is_err(),
+                "accepted staged name {name:?}"
+            );
+        }
     }
 
     #[test]

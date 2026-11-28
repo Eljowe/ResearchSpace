@@ -433,6 +433,33 @@ mod tests {
     }
 
     #[test]
+    fn purge_leaves_the_staging_directory_alone() {
+        let env = PurgeEnv::new("maintenance-purge-tmp");
+        env.seed("src-deleted", b"%PDF-1.7 gone", true);
+
+        let staged = env
+            .store
+            .root()
+            .join(crate::store::TEMP_DIR)
+            .join("download.pdf");
+        std::fs::create_dir_all(staged.parent().expect("the staging file has a parent"))
+            .expect("tmp/ should exist");
+        std::fs::write(&staged, b"%PDF-1.7 staged").expect("the staged file should exist");
+
+        let result = purge_into(&env.db, &env.store).expect("the purge should run");
+
+        assert_eq!(result.purged, 1);
+        assert_eq!(
+            result.bytes_freed, 13,
+            "only the source's own bytes are counted"
+        );
+        assert!(
+            staged.is_file(),
+            "a staging file is not library content and must survive a purge"
+        );
+    }
+
+    #[test]
     fn purge_refuses_a_folder_a_live_row_still_names() {
         let env = PurgeEnv::new("maintenance-purge-refused");
         env.seed("src-gone", b"%PDF-1.7 survivor", true);

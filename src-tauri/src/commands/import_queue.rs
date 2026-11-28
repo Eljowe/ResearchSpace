@@ -175,22 +175,23 @@ pub(crate) fn import_resolved_into(
     })
 }
 
-/// Writes the fetched bytes to a temporary `.pdf` and reuses the local import.
+/// Writes the fetched bytes to a staged `.pdf` inside the app data directory and
+/// reuses the local import.
 ///
-/// The temp file exists only for the duration of the call, so the hash, the
+/// The staged file exists only for the duration of the call, so the hash, the
 /// store copy, and the rollback behaviour are the ones `import_pdf` already
-/// guarantees.
+/// guarantees, and the `StagedFile` guard removes it afterwards. Nothing is
+/// written to the system temp directory, which may be outside the user's
+/// profile.
 fn import_pdf_bytes(db: &Db, store: &Store, bytes: &[u8]) -> Result<ImportResult, CommandError> {
-    let path = std::env::temp_dir().join(format!("researchspace-url-{}.pdf", Uuid::now_v7()));
-    std::fs::write(&path, bytes).map_err(|error| {
+    let name = format!("researchspace-url-{}.pdf", Uuid::now_v7());
+    let staged = store.stage(&name, bytes).map_err(|error| {
         CommandError::io(format!(
             "The downloaded PDF could not be written to a temporary file: {error}"
         ))
     })?;
 
-    let result = import_pdf_into(db, store, &path);
-    let _ = std::fs::remove_file(&path);
-    result
+    import_pdf_into(db, store, staged.path())
 }
 
 /// Applies citation metadata to an already imported source.
@@ -536,6 +537,37 @@ trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n";
         assert_eq!(env.counts(), (1, 1));
         assert_eq!(env.stored_bytes(&source_id), PDF_BYTES);
         assert_eq!(env.source(&source_id).0, "attention");
+    }
+
+    #[test]
+    fn stages_the_download_inside_the_app_data_folder_and_removes_it() {
+        let env = Env::new("url-staging");
+        let fetcher = ScriptedFetcher::new(
+            vec![fetched("application/pdf", Vec::new())],
+            vec![fetched("application/pdf", PDF_BYTES.to_vec())],
+        );
+
+        import_url_into(
+            &env.db,
+            &env.store,
+            "https://example.test/files/attention.pdf",
+            &fetcher,
+        )
+        .expect("the PDF should import");
+
+        let staging = env.store.temp_dir().expect("tmp/ should exist");
+        assert!(
+            staging.starts_with(env.store.root()),
+            "downloads stage under the app data folder, not the system temp dir"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&staging)
+            .expect("tmp/ should be readable")
+            .filter_map(Result::ok)
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "the staged file is removed after the import: {leftovers:?}"
+        );
     }
 
     #[test]
