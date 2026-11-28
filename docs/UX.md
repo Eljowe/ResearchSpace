@@ -263,6 +263,7 @@ Anchored passage (`?focus=<refId>`): when the ref carries an anchor, the same ru
 - `Ctrl+Shift+C` or the `Cite` button opens the citation picker: search library, choose paper, optionally choose an annotation/claim quote, insert `[@key]` or `[@key, p. 4]`. The passage is stored in `note_refs`.
 - References section is generated at the bottom of the note from cited keys; it is not editable text.
 - Backlinks panel lists papers and passages referencing this note; "Open" jumps to the anchored PDF passage.
+- A note opened by `?note=` from search or a reader rail opens even when it is filed in another project than the active one: the editor shows it with a `Filed in “<project>”.` notice and a `Switch to “<project>”` action, which changes the active project and reloads the list there. An archived owner is named as archived and offers no switch. The notice can be dismissed; opening or creating a note in the active project clears it.
 
 ## 10. Search
 

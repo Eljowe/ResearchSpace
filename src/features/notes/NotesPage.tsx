@@ -4,11 +4,12 @@ import { namedDocumentTitle, useDocumentTitle } from '../../app/documentTitle';
 import { useShellMode } from '../../app/useShellMode';
 import { PlusIcon } from '../../components/Icons';
 import { describeError } from '../../lib/errors';
-import { type NoteRecord } from '../../services/contracts';
-import { createNote, deleteNote, listNotes } from '../../services/notes';
-import { activeProjectOf, useProjects } from '../projects/projectStore';
+import { type NoteRecord, type ProjectRecord } from '../../services/contracts';
+import { createNote, deleteNote, getNote, listNotes } from '../../services/notes';
+import { activeProjectOf, setActiveProject, useProjects } from '../projects/projectStore';
 import { NoteEditor } from './NoteEditor';
 import { loadCitationSources } from './api';
+import { findNoteProject } from './noteProjects';
 import type { CitationSource, CitationSourcesStatus } from './citationPickerModel';
 import './notes.css';
 
@@ -71,6 +72,11 @@ export default function Notes() {
 
   const [notes, setNotes] = useState<NoteRecord[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  /** A `?note=` from another project, kept open with the project it belongs to. */
+  const [filedElsewhere, setFiledElsewhere] = useState<{
+    project: ProjectRecord;
+    noteId: string;
+  } | null>(null);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -133,13 +139,63 @@ export default function Notes() {
 
   const retrySources = useCallback(() => setSourcesToken((token) => token + 1), []);
 
+  /**
+   * The project a note is filed in when the active project's list cannot show
+   * it. Only a ready store can answer: while projects load the list is
+   * unscoped, so the note is already present and there is nothing to look up.
+   */
+  const resolveFiledElsewhere = useCallback(
+    async (noteId: string): Promise<ProjectRecord | null> => {
+      if (projects.status !== 'ready' || projectId === undefined) return null;
+      try {
+        return await findNoteProject(noteId, projects.projects);
+      } catch {
+        // The active list is still usable; an unresolved note stays unopened.
+        return null;
+      }
+    },
+    [projectId, projects],
+  );
+
+  /** Opens a `?note=` that the active project's list does not carry. */
+  const openFiledElsewhere = useCallback(
+    async (noteId: string, baseNotes: NoteRecord[]): Promise<boolean> => {
+      const project = await resolveFiledElsewhere(noteId);
+      if (project === null) return false;
+      try {
+        const note = await getNote(noteId);
+        setNotes(
+          baseNotes.some((row) => row.id === note.id) ? baseNotes : [...baseNotes, note],
+        );
+        setActiveId(note.id);
+        setFiledElsewhere({ project, noteId: note.id });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [resolveFiledElsewhere],
+  );
+
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
     try {
       const loaded = await listNotes(projectId);
+      const wanted = noteParamRef.current;
+
+      // A search hit or a reader rail can address a note filed in another
+      // project. Open it there rather than dropping the selection; the notice
+      // names the project and offers the switch.
+      if (wanted !== null && !loaded.some((note) => note.id === wanted)) {
+        if (await openFiledElsewhere(wanted, loaded)) {
+          setLoadError(null);
+          return;
+        }
+      }
+
       setNotes(loaded);
+      setFiledElsewhere(null);
       setActiveId((current) => {
-        const wanted = noteParamRef.current;
         if (wanted !== null) {
           return loaded.some((note) => note.id === wanted) ? wanted : null;
         }
@@ -153,18 +209,31 @@ export default function Notes() {
     } finally {
       setLoading(false);
     }
-  }, [projectId]);
+  }, [openFiledElsewhere, projectId]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   // A later `?note=` navigation (from the library inspector or a reader rail)
-  // preselects the note without forcing the list to reload.
+  // preselects the note without forcing the list to reload. When it names a
+  // note filed in another project, open it with the notice instead of ignoring
+  // the param.
   useEffect(() => {
-    if (noteParam === null) return;
-    if (notesRef.current.some((note) => note.id === noteParam)) setActiveId(noteParam);
-  }, [noteParam]);
+    if (noteParam === null || loading) return;
+    if (notesRef.current.some((note) => note.id === noteParam)) {
+      setActiveId(noteParam);
+      setFiledElsewhere(null);
+      return;
+    }
+    let cancelled = false;
+    void openFiledElsewhere(noteParam, notesRef.current).then((opened) => {
+      if (!cancelled && opened) setLoadError(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [noteParam, loading, openFiledElsewhere]);
 
   // A search hit and a library backlink both address a note as `?note=<id>`.
   // Once the list has rendered that row, scroll it into the pane and move
@@ -195,6 +264,7 @@ export default function Notes() {
       const created = await createNote(projectId === undefined ? {} : { projectId });
       setNotes((current) => [created, ...current]);
       setActiveId(created.id);
+      setFiledElsewhere(null);
       setListOpen(false);
       setBanner(null);
     } catch (caught) {
@@ -231,6 +301,7 @@ export default function Notes() {
     const remaining = notes.filter((candidate) => candidate.id !== note.id);
     setNotes(remaining);
     setActiveId((current) => (current === note.id ? (remaining[0]?.id ?? null) : current));
+    if (filedElsewhere?.noteId === note.id) setFiledElsewhere(null);
     setBanner(null);
     setUndoNote(note);
 
@@ -267,6 +338,11 @@ export default function Notes() {
     },
     [],
   );
+
+  const switchToFiledProject = (): void => {
+    if (filedElsewhere === null) return;
+    void setActiveProject(filedElsewhere.project.id);
+  };
 
   // Only the drawer form needs a toggle; above 900 the list is always a column,
   // so the control is not rendered at all rather than hidden.
@@ -367,6 +443,7 @@ export default function Notes() {
               aria-pressed={note.id === activeId}
               onClick={() => {
                 setActiveId(note.id);
+                setFiledElsewhere(null);
                 // The query param is the opened note, so a reload of this URL
                 // keeps the row even when it is not the newest in the list.
                 setSearchParams({ note: note.id }, { replace: true });
@@ -389,6 +466,27 @@ export default function Notes() {
       </aside>
 
       <section className="notes__editor" aria-label="Note editor">
+        {filedElsewhere !== null ? (
+          <div className="notes__filed-notice" role="status">
+            <span>
+              {`Filed in “${filedElsewhere.project.name}”`}
+              {filedElsewhere.project.archivedAt === null ? '.' : ' (archived).'}
+            </span>
+            {filedElsewhere.project.archivedAt === null ? (
+              <button type="button" className="btn btn--sm" onClick={switchToFiledProject}>
+                {`Switch to “${filedElsewhere.project.name}”`}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn--sm btn--ghost"
+              onClick={() => setFiledElsewhere(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null}
+
         {banner !== null ? (
           <div className="note-editor__banner" role="alert">
             <span>{banner}</span>

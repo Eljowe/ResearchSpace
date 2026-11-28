@@ -143,7 +143,8 @@ input.notes__title-input:focus-visible {
 
 .note-editor__draft,
 .note-editor__error,
-.note-editor__banner {
+.note-editor__banner,
+.notes__filed-notice {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -159,6 +160,11 @@ input.notes__title-input:focus-visible {
 }
 
 .note-editor__draft {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.notes__filed-notice {
   border-color: var(--accent-line);
   background: var(--accent-soft);
 }
