@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createModalStack } from '../../../src/features/library/modalStack';
+import {
+  createModalStack,
+  dialogStack,
+  subscribeDialogOpen,
+} from '../../../src/features/library/modalStack';
 
 describe('createModalStack', () => {
   it('starts empty', () => {
@@ -73,5 +77,61 @@ describe('createModalStack', () => {
     expect(stack.closeTop()).toBe(true);
     expect(outer).toHaveBeenCalledTimes(1);
     expect(stack.size()).toBe(0);
+  });
+
+  it('reports only the empty-to-open and open-to-empty transitions', () => {
+    const changes: boolean[] = [];
+    const stack = createModalStack((open) => changes.push(open));
+
+    const releaseFirst = stack.push(() => undefined);
+    stack.push(() => undefined);
+    releaseFirst();
+    expect(changes).toEqual([true]);
+
+    stack.closeTop();
+    expect(changes).toEqual([true, false]);
+
+    // An empty close has nothing to report.
+    expect(stack.closeTop()).toBe(false);
+    expect(changes).toEqual([true, false]);
+  });
+});
+
+describe('subscribeDialogOpen', () => {
+  it('notifies subscribers when the shared dialog stack becomes non-empty, then empty', () => {
+    const changes: boolean[] = [];
+    const unsubscribe = subscribeDialogOpen((open) => changes.push(open));
+
+    const release = dialogStack.push(() => undefined);
+    try {
+      dialogStack.push(() => undefined);
+      release();
+      expect(changes).toEqual([true]);
+
+      dialogStack.closeTop();
+      expect(changes).toEqual([true, false]);
+    } finally {
+      release();
+      unsubscribe();
+      // Leave the module stack as the tests found it.
+      while (dialogStack.closeTop()) {
+        // drain
+      }
+    }
+
+    expect(dialogStack.size()).toBe(0);
+  });
+
+  it('stops notifying after unsubscribe', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeDialogOpen(listener);
+    unsubscribe();
+
+    const release = dialogStack.push(() => undefined);
+    try {
+      expect(listener).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
   });
 });

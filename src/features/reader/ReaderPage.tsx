@@ -7,6 +7,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
 } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
@@ -113,6 +114,8 @@ import { AnnotationInspector } from './AnnotationInspector';
 import { planAnnotationReanchor } from './annotationReanchor';
 import { applyAnnotationReanchor } from './annotationReanchorApply';
 import {
+  annotationAccessibleLabel,
+  annotationColorSpec,
   annotationCountsBySection,
   annotationsForSource,
   compareAnnotations,
@@ -121,6 +124,7 @@ import {
 } from './annotationModel';
 import { SelectionToolbar, type CiteNoteChoice, type CiteSaved } from './SelectionToolbar';
 import { appendCiteMarker, citeNoteBody, citeNoteTitle, recentCiteNotes } from './citeModel';
+import { refSourceForPaper } from './readerNotesModel';
 import { providerLabelForId } from './briefAckModel';
 import { generateDisabledReason, providerChipLabel, briefPromptTitle } from './briefPaneModel';
 import { briefPaperDetailsChanged } from './briefView';
@@ -175,7 +179,7 @@ import {
 import { useBriefHeadSplit } from './useBriefHeadSplit';
 import { ReaderNotesPanel } from './ReaderNotesPanel';
 import { ShortcutSheet } from './ShortcutSheet';
-import { claimStep, shouldIgnoreShortcut } from './shortcuts';
+import { claimStep, isInteractiveTarget, shouldIgnoreShortcut } from './shortcuts';
 import {
   readerDocumentView,
   shouldReadStoredPdf,
@@ -264,6 +268,15 @@ const STUB_GENERATE_REASON = generateDisabledReason({
   sectionCount: 0,
 });
 
+/** One annotation's sentence-level paint in the stub article. */
+interface StubAnnotationMark {
+  color: AnnotationColor;
+  fill: string;
+  outline: string;
+  label: string;
+  selected: boolean;
+}
+
 /** Copy for a locally picked file, which has no library row to write against. */
 const DETACHED_TITLE = 'This PDF is not in your library.';
 const DETACHED_NOTICE = 'Annotations and briefs are disabled until you import it.';
@@ -271,6 +284,13 @@ const DETACHED_ANNOTATION_REASON =
   'Annotations are disabled because this PDF is not in your library. Import it first.';
 
 const pageParamSchema = z.coerce.number().int().positive();
+
+/**
+ * How long a jump pulse keeps its spans in the DOM. The CSS animation is
+ * 1200 ms; removing the nodes afterwards is what makes the pulse transient
+ * even when `prefers-reduced-motion` turns the animation off.
+ */
+const PULSE_MS = 1200;
 
 /** The notes margin starts closed; the toggle remembers the choice. */
 const NOTES_OPEN_KEY = 'researchSpace.reader.notesOpen';
@@ -314,7 +334,7 @@ function prefersReducedMotion(): boolean {
 function ReaderArticle() {
   const { sourceId } = useParams();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const focusRefId = searchParams.get('focus');
   const refParam = searchParams.get('ref');
   const initialPage = useMemo(() => {
@@ -370,6 +390,72 @@ function ReaderArticle() {
   const focusJumpDoneRef = useRef<string | null>(null);
   /** Stub-mode equivalent of the anchored rects: the sentences to pulse. */
   const [stubFocus, setStubFocus] = useState<{ start: number; end: number } | null>(null);
+
+  /* ------------------------------------------------------- evidence highlight */
+
+  /**
+   * The claim whose quote is highlighted. Null means no evidence highlight is
+   * up; it is only ever set by an explicit claim activation (click, `j`/`k`),
+   * never on load or after generation (UX section 7).
+   */
+  const [activeClaimId, setActiveClaimId] = useState<string | null>(null);
+  /** Bumped on a jump so the pulse spans remount and animate once. */
+  const [pulseKey, setPulseKey] = useState(0);
+  /** Scroll offset and claim to return to when the highlight is dismissed. */
+  const savedJumpRef = useRef<{ scrollTop: number; claimId: string } | null>(null);
+  /** Whether the "Back to brief" control is showing; the ref above holds the data. */
+  const [jumpReturnVisible, setJumpReturnVisible] = useState(false);
+  const [announcement, setAnnouncement] = useState('');
+
+  /**
+   * Dismisses an open `?focus=` passage. The route param is the source of the
+   * highlight, so it is removed with `replace`: the jump-to-passage entry stays
+   * in history, and the same link works again from the note.
+   */
+  const dismissFocusHighlight = useCallback(() => {
+    setStubFocus(null);
+    setFocusRef(null);
+    if (!searchParams.has('focus')) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('focus');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  /**
+   * Clears whichever evidence highlight is up (active claim and/or cited
+   * passage). `restoreScroll` returns to the offset saved before a claim jump,
+   * and is only passed when that saved jump is still valid.
+   */
+  const clearEvidenceHighlight = useCallback(
+    (options?: { restoreScroll?: boolean }) => {
+      const saved = savedJumpRef.current;
+      savedJumpRef.current = null;
+      setJumpReturnVisible(false);
+      setActiveClaimId(null);
+      setPulseKey(0);
+      dismissFocusHighlight();
+      if (options?.restoreScroll === true && saved !== null) {
+        viewerRef.current?.setScrollTop(saved.scrollTop);
+        document.querySelector<HTMLElement>(`[data-claim-id="${saved.claimId}"]`)?.focus();
+        setAnnouncement('Returned to your previous reading position.');
+      }
+    },
+    [dismissFocusHighlight],
+  );
+
+  /** A manual scroll or pane change invalidates the saved return offset. */
+  const dropSavedJump = useCallback(() => {
+    savedJumpRef.current = null;
+    setJumpReturnVisible(false);
+  }, []);
+
+  // The pulse is a moment, not a state: drop its spans once the animation has
+  // run, so nothing is left visible under reduced motion (base.css).
+  useEffect(() => {
+    if (pulseKey === 0) return undefined;
+    const timer = window.setTimeout(() => setPulseKey(0), PULSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [pulseKey]);
 
   // The rail line is source-side: how many notes cite this paper.
   useEffect(() => {
@@ -491,9 +577,8 @@ function ReaderArticle() {
   }, [effectiveSourceId]);
 
   const clickedRefSource = useMemo<NoteRefSource | null>(
-    () =>
-      sourceOverview === null ? null : { id: sourceOverview.id, citeKey: sourceOverview.citeKey },
-    [sourceOverview],
+    () => refSourceForPaper(sourceOverview, effectiveSourceId),
+    [effectiveSourceId, sourceOverview],
   );
 
   /** `/reader` and the sample id keep the offline demo; every other id is real. */
@@ -767,6 +852,13 @@ function ReaderArticle() {
   const [citeSaving, setCiteSaving] = useState(false);
   const [citeError, setCiteError] = useState<ReaderErrorView | null>(null);
   const [citeSaved, setCiteSaved] = useState<CiteSaved | null>(null);
+  /**
+   * The confirmation flag read by the selectionchange listener. State updates
+   * and effect re-subscription are async, but `handleCiteConfirm` clears the
+   * native selection synchronously; the ref is set in the same tick so the
+   * queued selectionchange cannot dismiss the "Cited in ..." panel.
+   */
+  const citeSavedRef = useRef(false);
   const [pendingDelete, setPendingDelete] = useState<{
     annotation: AnnotationRecord;
     deletedAt: number;
@@ -899,12 +991,22 @@ function ReaderArticle() {
     jump();
   }, [documentView, focusRef, pdfState]);
 
-  const handleTextSelected = useCallback((snapshot: TextSelectionSnapshot) => {
-    setSelection(snapshot);
-    setSelectionError(null);
-    setCiteSaved(null);
-    setCiteError(null);
-  }, []);
+  /**
+   * A fresh selection starts a new annotation, so it also dismisses whatever
+   * evidence highlight was up and invalidates the saved return offset (item 2
+   * of the highlight lifecycle).
+   */
+  const handleTextSelected = useCallback(
+    (snapshot: TextSelectionSnapshot) => {
+      clearEvidenceHighlight();
+      setSelection(snapshot);
+      setSelectionError(null);
+      citeSavedRef.current = false;
+      setCiteSaved(null);
+      setCiteError(null);
+    },
+    [clearEvidenceHighlight],
+  );
 
   /**
    * The stub article has selectable text too, so the same toolbar (and the same
@@ -936,13 +1038,103 @@ function ReaderArticle() {
     });
   }, [handleTextSelected]);
 
+  /**
+   * Close the selection toolbar with its cite sub-flow and drop the native
+   * selection, so the browser's own highlight does not stay painted over the
+   * text. Every dismissal path (Close, Escape, an outside press, scrolling)
+   * goes through here.
+   */
+  const dismissSelection = useCallback(() => {
+    setSelection(null);
+    setSelectionError(null);
+    citeSavedRef.current = false;
+    setCiteSaved(null);
+    setCiteError(null);
+    const native = window.getSelection();
+    if (native !== null && !native.isCollapsed) native.removeAllRanges();
+  }, []);
+
+  /**
+   * The toolbar belongs to the selection it was opened for. Pressing elsewhere,
+   * moving the document (scroll, page or zoom keys, a window resize) or losing
+   * the selection dismisses it instead of leaving it floating over text that is
+   * no longer where it pointed. A press, key or focus change inside the toolbar
+   * is ignored: the note composer's textarea and the cite controls may collapse
+   * the native selection when they take focus, and that must not close them.
+   */
+  useEffect(() => {
+    if (selection === null) return undefined;
+
+    const isInsideToolbar = (target: EventTarget | null): boolean =>
+      target instanceof Element && target.closest('.selection-toolbar') !== null;
+
+    const handlePointerDown = (event: PointerEvent): void => {
+      if (isInsideToolbar(event.target)) return;
+      // A press on a page starts a new selection; the release reports it again.
+      dismissSelection();
+    };
+
+    const handleScroll = (event: Event): void => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest('.selection-toolbar') !== null) return;
+      if (target.matches('.pdf-scroll, .reader-doc__scroll')) dismissSelection();
+    };
+
+    const handleSelectionChange = (): void => {
+      // A saved citation clears the native selection while its confirmation
+      // stays open; that is not the reader losing the selection.
+      if (citeSavedRef.current) return;
+      const active = document.activeElement;
+      if (active instanceof Element && active.closest('.selection-toolbar') !== null) return;
+      const native = window.getSelection();
+      if (native === null || native.isCollapsed) dismissSelection();
+    };
+
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (isInsideToolbar(event.target)) return;
+      // Escape is owned by the window handler, so the documented order (find,
+      // shortcut sheet, selection toolbar, selected annotation, flyout,
+      // evidence highlight, panes) wins instead of this bubble listener
+      // dismissing the selection before the sheet or Find is reached.
+      // Page and zoom keys move the document under a fixed toolbar.
+      if (
+        event.key === 'PageDown' ||
+        event.key === 'PageUp' ||
+        event.key === '+' ||
+        event.key === '-' ||
+        event.key === '0'
+      ) {
+        dismissSelection();
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('scroll', handleScroll, true);
+    window.addEventListener('resize', dismissSelection);
+    document.addEventListener('selectionchange', handleSelectionChange);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('scroll', handleScroll, true);
+      window.removeEventListener('resize', dismissSelection);
+      document.removeEventListener('selectionchange', handleSelectionChange);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [dismissSelection, selection]);
+
   const handleCreateAnnotation = useCallback(
     async (color: AnnotationColor, kind: 'highlight' | 'note', body?: string) => {
       if (selection === null) return;
       // A locally picked file is not the routed paper; its quotes must never be
       // written under that paper's source id.
       if (detached) return;
-      const docIndex = pdfState.status === 'ready' ? pdfState.docIndex : null;
+      const docIndex =
+        pdfState.status === 'ready'
+          ? pdfState.docIndex
+          : documentView === 'stub'
+            ? STUB.index
+            : null;
       if (docIndex === null) {
         setSelectionError(
           readerNotice('Anchoring a selection needs the extracted text layer for this PDF.'),
@@ -981,6 +1173,7 @@ function ReaderArticle() {
         });
         setAnnotationRows((previous) => [...previous, record].sort(compareAnnotations));
         setSelectedAnnotationId(record.id);
+        clearEvidenceHighlight();
         setSelection(null);
         setSelectionError(null);
         window.getSelection()?.removeAllRanges();
@@ -995,7 +1188,7 @@ function ReaderArticle() {
         setSelectionBusy(false);
       }
     },
-    [effectiveSourceId, pdfState, selection, detached],
+    [effectiveSourceId, pdfState, selection, detached, documentView, clearEvidenceHighlight],
   );
 
   /** Why citing cannot start now; the composer shows this instead of guessing. */
@@ -1017,6 +1210,7 @@ function ReaderArticle() {
 
   const handleCiteOpen = useCallback(() => {
     setCiteError(null);
+    citeSavedRef.current = false;
     setCiteSaved(null);
 
     if (projectId === undefined) {
@@ -1124,6 +1318,7 @@ function ReaderArticle() {
           },
         });
 
+        citeSavedRef.current = true;
         setCiteSaved({ noteId, noteTitle });
         window.getSelection()?.removeAllRanges();
         handleBacklinksChanged();
@@ -1165,6 +1360,26 @@ function ReaderArticle() {
     },
     [],
   );
+
+  /**
+   * A route change reuses this page for another paper. A selection, its cite
+   * flow and an undo toast belong to the paper they started on, so they are
+   * settled before the next paper's rows render. A pending delete is committed,
+   * never silently dropped, and Undo can no longer restore a row into the
+   * previous paper's list.
+   */
+  const previousSourceIdRef = useRef(effectiveSourceId);
+  useEffect(() => {
+    if (previousSourceIdRef.current === effectiveSourceId) return;
+    previousSourceIdRef.current = effectiveSourceId;
+
+    dismissSelection();
+    const pending = pendingDeleteRef.current;
+    if (pending !== null) {
+      setPendingDelete(null);
+      void flushPendingDelete(pending);
+    }
+  }, [dismissSelection, effectiveSourceId, flushPendingDelete]);
 
   const handleDeleteAnnotation = useCallback(
     (annotation: AnnotationRecord) => {
@@ -1231,8 +1446,17 @@ function ReaderArticle() {
     [],
   );
 
+  const handleDeselectAnnotation = useCallback(() => {
+    setSelectedAnnotationId(null);
+    setAnnouncement('Annotation deselected.');
+  }, []);
+
   const handleAnnotationSelect = useCallback(
     (annotation: AnnotationRecord) => {
+      // Selecting a user annotation dismisses the evidence highlight and drops
+      // the saved return offset, so the two paints are never mistaken for each
+      // other (UX section 7).
+      clearEvidenceHighlight();
       setSelectedAnnotationId(annotation.id);
       const rects = annotation.anchor?.rects ?? annotation.rects;
       const rect = rects[0];
@@ -1251,15 +1475,19 @@ function ReaderArticle() {
       setPulseKey((key) => key + 1);
       setAnnouncement(`Jumped to page ${page}.`);
     },
-    [pdfState],
+    [clearEvidenceHighlight, pdfState],
   );
 
-  const handleLocateManually = useCallback((annotation: AnnotationRecord) => {
-    setSelectedAnnotationId(annotation.id);
-    setAnnouncement(
-      `Annotation on page ${annotation.page} could not be located; find it on that page.`,
-    );
-  }, []);
+  const handleLocateManually = useCallback(
+    (annotation: AnnotationRecord) => {
+      clearEvidenceHighlight();
+      setSelectedAnnotationId(annotation.id);
+      setAnnouncement(
+        `Annotation on page ${annotation.page} could not be located; find it on that page.`,
+      );
+    },
+    [clearEvidenceHighlight],
+  );
 
   const annotationPaints = useMemo(
     () =>
@@ -1275,39 +1503,60 @@ function ReaderArticle() {
   );
 
   /**
-   * A click on a highlight selects it exactly as a rail row does, so the
-   * inspector editor and its Delete action are one click away. It does not
-   * jump: the passage is already under the pointer, and a multi-page
-   * annotation would otherwise move the reader to its first page.
+   * The stub article has no page geometry, so its annotations are painted per
+   * sentence instead of per rectangle. A stored char range covers the sentences
+   * it overlaps; a seeded row whose range is empty is resolved from its quote
+   * against `STUB.index`, the same index the cite flow uses. An annotation the
+   * index cannot find paints nothing rather than guessing.
    */
-  const handleHighlightSelect = useCallback(
-    (id: string) => {
-      const annotation = annotations.find((row) => row.id === id);
-      if (annotation === undefined) return;
-      setSelectedAnnotationId(id);
-      // A colour filter can hide the row this selection needs; show every row
-      // again rather than selecting something the rail cannot display.
-      setAnnotationFilter((current) =>
-        current === 'all' || current === annotation.color ? current : 'all',
-      );
-      setAnnouncement(`Selected the annotation on page ${annotation.page}.`);
-    },
-    [annotations],
-  );
+  const stubAnnotationMarks = useMemo(() => {
+    const marks = new Map<number, StubAnnotationMark[]>();
+    if (documentView !== 'stub') return marks;
+
+    for (const annotation of annotations) {
+      const anchor = annotation.anchor;
+      const quote = anchor?.quote ?? '';
+      let start = anchor?.charStart ?? null;
+      let end = anchor?.charEnd ?? null;
+      if (start === null || end === null || end <= start) {
+        const resolved = quote.trim().length === 0 ? null : resolveQuote(STUB.index, quote);
+        if (resolved === null) continue;
+        start = resolved.charStart;
+        end = resolved.charEnd;
+      }
+
+      const spec = annotationColorSpec(annotation.color);
+      const label = annotationAccessibleLabel(annotation.page, quote);
+      const mark: StubAnnotationMark = {
+        color: annotation.color,
+        fill: spec.fill,
+        outline: spec.outline,
+        label,
+        selected: annotation.id === selectedAnnotationId,
+      };
+      for (const sentence of STUB.sentences) {
+        if (start >= sentence.end || end <= sentence.start) continue;
+        const existing = marks.get(sentence.start);
+        if (existing === undefined) {
+          marks.set(sentence.start, [mark]);
+        } else {
+          // Two annotations can overlap one sentence; keep every colour so the
+          // later one does not silently erase the earlier one.
+          existing.push(mark);
+        }
+      }
+    }
+    return marks;
+  }, [annotations, documentView, selectedAnnotationId]);
 
   /* ------------------------------------------------------------ brief state */
 
   const [briefState, setBriefState] = useState<BriefState>({ status: 'empty' });
-  const [activeClaimId, setActiveClaimId] = useState<string | null>(null);
   const [regeneratingSectionId, setRegeneratingSectionId] = useState<string | null>(null);
   /** A section regeneration that stopped before calling the provider. */
   const [regenerateFailure, setRegenerateFailure] = useState<BriefRegenerateFailure | null>(null);
   /** The monthly budget read with the provider; 0 means no check. */
   const budgetUsdRef = useRef(0);
-  const [pulseKey, setPulseKey] = useState(0);
-  const [announcement, setAnnouncement] = useState('');
-  /** Scroll offset and claim to return to when Esc cancels a jump. */
-  const savedJumpRef = useRef<{ scrollTop: number; claimId: string } | null>(null);
   /** Set by `j`/`k` so the new brief row scrolls into view after it re-renders. */
   const claimRowScrollRef = useRef(false);
   /** Ignore a late pipeline result once a newer run or PDF replaced it. */
@@ -1323,6 +1572,7 @@ function ReaderArticle() {
     setDetached(false);
     briefRunRef.current += 1;
     savedJumpRef.current = null;
+    setJumpReturnVisible(false);
     setBriefState({ status: 'empty' });
     setPaperFingerprint(null);
     setActiveClaimId(null);
@@ -1438,6 +1688,24 @@ function ReaderArticle() {
    * leaves whatever the user chose alone (they have the toggle).
    */
   const [briefOpen, setBriefOpen] = useState(() => window.innerWidth >= READER_BREAKPOINTS.overlay);
+  /**
+   * Closing the brief dismisses the evidence highlight: its context is gone
+   * from the screen, so an outline left behind would be unexplained. A claim
+   * jump that closes a floating pane on a narrow window sets the keep flag
+   * first, because that close exists to reveal the jump target.
+   */
+  const briefWasOpenRef = useRef(briefOpen);
+  const keepHighlightOnBriefCloseRef = useRef(false);
+  useEffect(() => {
+    if (briefWasOpenRef.current && !briefOpen) {
+      if (keepHighlightOnBriefCloseRef.current) {
+        keepHighlightOnBriefCloseRef.current = false;
+      } else {
+        clearEvidenceHighlight();
+      }
+    }
+    briefWasOpenRef.current = briefOpen;
+  }, [briefOpen, clearEvidenceHighlight]);
   /** The glyph-mode annotations flyout; not persisted. */
   const [annotationsOpen, setAnnotationsOpen] = useState(false);
   /**
@@ -1584,6 +1852,51 @@ function ReaderArticle() {
     setAnnotationsOpen((open) => !open);
   }, [annotationsOpen, shellMode]);
 
+  /**
+   * Reveal the inspector that owns the selection. In the glyph modes that is
+   * the annotations flyout, which yields the brief slot exactly as the toolbar
+   * toggle does; in full mode it is the rail, expanded when it was collapsed.
+   * A highlight clicked on the page must never select into nothing.
+   */
+  const revealAnnotationInspector = useCallback(() => {
+    if (shellMode !== 'full') {
+      if (!annotationsOpen) setBriefOpen(false);
+      setAnnotationsOpen(true);
+      return;
+    }
+    setPaneState((previous) => {
+      if (!previous.railCollapsed) return previous;
+      const next = { ...previous, railCollapsed: false };
+      writePaneState(next);
+      return next;
+    });
+  }, [annotationsOpen, shellMode]);
+
+  /**
+   * A click on a highlight selects it exactly as a rail row does, so the
+   * inspector editor and its Delete action are one click away. It does not
+   * jump: the passage is already under the pointer, and a multi-page
+   * annotation would otherwise move the reader to its first page.
+   */
+  const handleHighlightSelect = useCallback(
+    (id: string) => {
+      const annotation = annotations.find((row) => row.id === id);
+      if (annotation === undefined) return;
+      setSelectedAnnotationId(id);
+      // A colour filter can hide the row this selection needs; show every row
+      // again rather than selecting something the rail cannot display.
+      setAnnotationFilter((current) =>
+        current === 'all' || current === annotation.color ? current : 'all',
+      );
+      revealAnnotationInspector();
+      // Selecting a user annotation dismisses the evidence highlight so the
+      // two paints are never mistaken for each other.
+      clearEvidenceHighlight();
+      setAnnouncement(`Selected the annotation on page ${annotation.page}.`);
+    },
+    [annotations, clearEvidenceHighlight, revealAnnotationInspector],
+  );
+
   const handleToggleBrief = useCallback(() => {
     const open = !briefOpen;
     if (open) lastAuxPaneOpened.current = 'brief';
@@ -1595,6 +1908,28 @@ function ReaderArticle() {
     setBriefOpen(fitted.brief);
     setNotesOpen(fitted.notes);
   }, [auxiliaryFitInput, briefOpen, notesOpen]);
+
+  /**
+   * The toolbar toggles own their panes and stay mounted while a pane is
+   * hidden, so they are where focus goes when a pane closes from its own Close
+   * button or Escape. Without this the focused element unmounts and focus drops
+   * to `<body>`, losing the keyboard position.
+   */
+  const notesToggleRef = useRef<HTMLButtonElement>(null);
+  const annotationsToggleRef = useRef<HTMLButtonElement>(null);
+  const focusPaneToggle = useCallback((target: RefObject<HTMLButtonElement | null>): void => {
+    window.requestAnimationFrame(() => target.current?.focus());
+  }, []);
+
+  const closeNotes = useCallback(() => {
+    setNotesOpen(false);
+    focusPaneToggle(notesToggleRef);
+  }, [focusPaneToggle]);
+
+  const closeAnnotations = useCallback(() => {
+    setAnnotationsOpen(false);
+    focusPaneToggle(annotationsToggleRef);
+  }, [focusPaneToggle]);
 
   const handleToggleNotes = useCallback(() => {
     const open = !notesOpen;
@@ -1744,27 +2079,23 @@ function ReaderArticle() {
     () => stubBriefSections.flatMap((section) => section.entries),
     [stubBriefSections],
   );
-  const [activeId, setActiveId] = useState<string | null>(() => entries[0]?.claim.id ?? null);
+  // No claim is active on mount: the stub highlights only after the reader
+  // picks one with a click or `j`/`k` (UX section 7).
+  const [activeId, setActiveId] = useState<string | null>(null);
   const activeEntry = entries.find((entry) => entry.claim.id === activeId) ?? null;
   const grounded = entries.filter((entry) => entry.resolved !== null).length;
 
-  // The first claim is active on mount; scrolling to it would push the
-  // document title under the pane's top edge before the reader has looked at
-  // it. Only a later pick moves the document.
-  const claimScrollReady = useRef(false);
-
+  // Closing the brief clears the stub highlight too, as it does for a PDF.
+  const stubBriefWasOpenRef = useRef(briefOpen);
   useEffect(() => {
-    if (pdfState.status !== 'idle') return;
-    if (!claimScrollReady.current) {
-      claimScrollReady.current = true;
-      return;
-    }
-    const target = document.querySelector<HTMLElement>('[data-claim-highlight="true"]');
-    target?.scrollIntoView({
-      block: 'nearest',
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-    });
-  }, [activeId, pdfState.status]);
+    if (stubBriefWasOpenRef.current && !briefOpen) setActiveId(null);
+    stubBriefWasOpenRef.current = briefOpen;
+  }, [briefOpen]);
+
+  // Starting a selection on the stub text clears the claim highlight.
+  useEffect(() => {
+    if (selection !== null) setActiveId(null);
+  }, [selection]);
 
   const activeResolved = activeEntry?.resolved ?? null;
   const activeQuote = activeEntry?.claim.quotes[0];
@@ -1796,6 +2127,7 @@ function ReaderArticle() {
       briefRunRef.current += 1;
       const briefRun = briefRunRef.current;
       savedJumpRef.current = null;
+      setJumpReturnVisible(false);
       setBriefState({ status: 'empty' });
       setActiveClaimId(null);
       setRegeneratingSectionId(null);
@@ -1949,7 +2281,9 @@ function ReaderArticle() {
                     result: restored,
                     ...(selection.status === 'outdated' ? { outdated: true } : {}),
                   });
-                  setActiveClaimId(restored.brief.sections[0]?.claims[0]?.id ?? null);
+                  // No claim is active on restore: the highlight appears only
+                  // after the user activates a claim (UX section 7).
+                  setActiveClaimId(null);
                 }
               }
             }
@@ -2142,6 +2476,11 @@ function ReaderArticle() {
       );
       setOcrBriefStale(briefReadyRef.current);
 
+      // The page geometry changed under every highlight, so the brief and
+      // cited-passage outlines are dropped rather than left on stale rects.
+      // Annotation rows are re-anchored below.
+      clearEvidenceHighlight();
+
       // The page text changed, so the stored FTS body is replaced. Same best
       // effort handling and size-only logging as the load path.
       if (!detached && isTauriRuntime()) {
@@ -2186,7 +2525,7 @@ function ReaderArticle() {
           });
       }
     },
-    [detached, effectiveSourceId],
+    [detached, effectiveSourceId, clearEvidenceHighlight],
   );
 
   const ocr = useOcrRun(
@@ -2268,26 +2607,35 @@ function ReaderArticle() {
     briefState.status === 'ready' &&
     briefPaperDetailsChanged(briefState.result.brief, paperFingerprint);
 
-  /** First quote of the active claim; the shipped jump simplification. */
-  const activeAnchor = useMemo(() => {
-    if (briefState.status !== 'ready' || activeClaimId === null) return null;
-    const [first] = anchorsForClaim(briefState.result.anchors, activeClaimId);
-    return first ?? null;
+  /**
+   * Every anchor of the active claim. A claim can carry several quotes (and
+   * each anchor several rects), and the highlight must show all of them; only
+   * the jump centres on one anchor, because a claim spanning pages has no
+   * single union worth centring on.
+   */
+  const activeAnchors = useMemo(() => {
+    if (briefState.status !== 'ready' || activeClaimId === null) return [];
+    return anchorsForClaim(briefState.result.anchors, activeClaimId);
   }, [activeClaimId, briefState]);
 
   const briefHighlightAnchor = useMemo(() => {
-    if (activeAnchor === null || activeAnchor.rects.length === 0) return null;
-    return { rects: activeAnchor.rects };
-  }, [activeAnchor]);
+    const rects = activeAnchors.flatMap((anchor) => anchor.rects);
+    if (rects.length === 0) return null;
+    return { rects };
+  }, [activeAnchors]);
 
-  /** An anchored `?focus=` wins over the brief highlight while it is open. */
-  const highlightAnchor = useMemo(() => {
+  /**
+   * The active claim wins over an open `?focus=` passage: activating a claim is
+   * a newer, explicit request, so it replaces the cited highlight rather than
+   * being hidden under it.
+   */
+  const focusHighlightAnchor = useMemo(() => {
     const anchor = focusRef?.anchor;
-    if (anchor !== null && anchor !== undefined && anchor.rects.length > 0) {
-      return { rects: anchor.rects };
-    }
-    return briefHighlightAnchor;
-  }, [briefHighlightAnchor, focusRef]);
+    if (anchor === null || anchor === undefined || anchor.rects.length === 0) return null;
+    return { rects: anchor.rects };
+  }, [focusRef]);
+
+  const highlightAnchor = briefHighlightAnchor ?? focusHighlightAnchor;
 
   // `j`/`k` move the active claim and the document highlight through
   // `activeClaimId`; only those keys pull the brief row itself into view.
@@ -2418,7 +2766,8 @@ function ReaderArticle() {
       }
 
       setBriefState({ status: 'ready', result });
-      setActiveClaimId(result.brief.sections[0]?.claims[0]?.id ?? null);
+      // Generation does not activate a claim: the highlight is on demand only.
+      setActiveClaimId(null);
     },
     [
       detached,
@@ -2587,14 +2936,9 @@ function ReaderArticle() {
       }
 
       setBriefState({ status: 'ready', result });
-      const claimIds = new Set(
-        result.brief.sections.flatMap((next) => next.claims.map((claim) => claim.id)),
-      );
-      setActiveClaimId((previous) =>
-        previous !== null && claimIds.has(previous)
-          ? previous
-          : (result.brief.sections[0]?.claims[0]?.id ?? null),
-      );
+      // A section regeneration changes the claim list, so nothing stays
+      // highlighted afterwards, exactly as after a full generation (UX 7).
+      setActiveClaimId(null);
     },
     [
       briefState,
@@ -2611,12 +2955,22 @@ function ReaderArticle() {
   );
 
   /**
-   * Claim click: highlight it, centre its first quote and pulse the rects.
-   * The previous offset is saved so Esc can undo the jump.
+   * Highlights one claim and centres its quote. Every anchor of the claim is
+   * painted; the jump itself uses the union of the first anchor's rects, so a
+   * multi-line quote centres as one block (UX section 7).
    */
-  const handleClaimActivate = useCallback(
+  const jumpToClaim = useCallback(
     (claimId: string) => {
       setActiveClaimId(claimId);
+
+      // A floating brief would cover the passage on a narrow window, so the
+      // jump closes it; Back to brief (and `b`) reopen it. The keep flag stops
+      // that close from dismissing the highlight it was made to reveal.
+      if (briefOpen && !auxiliaryPanesInline(shellMode)) {
+        keepHighlightOnBriefCloseRef.current = true;
+        setBriefOpen(false);
+      }
+
       if (briefState.status !== 'ready') return;
 
       const index = briefClaims.findIndex((claim) => claim.id === claimId);
@@ -2626,18 +2980,23 @@ function ReaderArticle() {
       if (viewer === null) return;
 
       const [anchor] = anchorsForClaim(briefState.result.anchors, claimId);
-      const rect = anchor?.rects[0];
-      if (anchor === undefined || anchor.page === null || rect === undefined) {
+      const rects = anchor?.rects ?? [];
+      if (anchor === undefined || anchor.page === null || rects.length === 0) {
         savedJumpRef.current = null;
+        setJumpReturnVisible(false);
+        setPulseKey((key) => key + 1);
         setAnnouncement(announcementFor(index, { page: null }));
         return;
       }
 
+      const top = Math.min(...rects.map((rect) => rect.y));
+      const bottom = Math.max(...rects.map((rect) => rect.y + rect.h));
       const metrics = viewer.getJumpMetrics(anchor.page);
       savedJumpRef.current = { scrollTop: viewer.getScrollTop(), claimId };
+      setJumpReturnVisible(true);
       viewer.setScrollTop(
         jumpScrollTarget({
-          rectTopOnPage: rect.y,
+          rectTopOnPage: (top + bottom) / 2,
           pageTop: metrics.pageTop,
           scale: metrics.scale,
           viewportHeight: metrics.viewportHeight,
@@ -2646,19 +3005,42 @@ function ReaderArticle() {
       setPulseKey((key) => key + 1);
       setAnnouncement(announcementFor(index, { page: anchor.page }));
     },
-    [briefClaims, briefState],
+    [briefClaims, briefOpen, briefState, shellMode],
   );
 
-  /** Esc after a jump: back to the old offset and focus on the claim row. */
-  const restoreJump = useCallback((): boolean => {
-    const saved = savedJumpRef.current;
-    if (saved === null) return false;
-    savedJumpRef.current = null;
-    viewerRef.current?.setScrollTop(saved.scrollTop);
-    document.querySelector<HTMLElement>(`[data-claim-id="${saved.claimId}"]`)?.focus();
-    setAnnouncement('Returned to your previous reading position.');
-    return true;
-  }, []);
+  /**
+   * A claim row is a toggle: activating it highlights and jumps, activating the
+   * already active claim clears the highlight without moving the document.
+   */
+  const handleClaimActivate = useCallback(
+    (claimId: string) => {
+      if (claimId === activeClaimId) {
+        clearEvidenceHighlight();
+        return;
+      }
+      jumpToClaim(claimId);
+    },
+    [activeClaimId, clearEvidenceHighlight, jumpToClaim],
+  );
+
+  /**
+   * "Back to brief" after a claim jump: restore the saved offset, reopen the
+   * brief when it was closed, and put focus on its heading. The highlight goes
+   * with it, since its claim is what the pane shows.
+   */
+  const handleBackToBriefJump = useCallback(() => {
+    lastAuxPaneOpened.current = 'brief';
+    const fitted = fitAuxiliaryPanes({ brief: true, notes: notesOpen }, auxiliaryFitInput, 'brief');
+    setBriefOpen(fitted.brief);
+    setNotesOpen(fitted.notes);
+    clearEvidenceHighlight({ restoreScroll: true });
+
+    window.requestAnimationFrame(() => {
+      briefPaneRef.current?.querySelector<HTMLElement>('[data-brief-focus]')?.focus({
+        preventScroll: true,
+      });
+    });
+  }, [auxiliaryFitInput, clearEvidenceHighlight, notesOpen]);
 
   /* -------------------------------------------------------- reading status */
 
@@ -2921,6 +3303,13 @@ function ReaderArticle() {
 
   /* -------------------------------------------------------------- keyboard */
 
+  /**
+   * True when the stub document is on screen and a sentence is highlighted.
+   * The stub has no PDF scroll geometry, so its highlight lives in `activeId`
+   * rather than the evidence state above.
+   */
+  const stubHighlightVisible = pdfState.status !== 'ready' && activeId !== null;
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented) return;
@@ -2943,6 +3332,28 @@ function ReaderArticle() {
         return;
       }
 
+      /*
+       * Tab reaches the selection toolbar from the document instead of tabbing
+       * through every control in between. The native selection is never
+       * touched, so the quote the toolbar acts on stays painted. A field keeps
+       * its own Tab, a dialog or the toolbar itself owns its keys, find keeps
+       * its bar, and Shift+Tab always retreats normally.
+       */
+      if (event.key === 'Tab' && selection !== null && !event.shiftKey) {
+        if (shouldIgnoreShortcut(event.target)) return;
+        if (
+          event.target instanceof Element &&
+          event.target.closest('[role="dialog"], .selection-toolbar') !== null
+        ) {
+          return;
+        }
+        const action = document.querySelector<HTMLElement>('.selection-toolbar .btn');
+        if (action === null) return;
+        event.preventDefault();
+        action.focus();
+        return;
+      }
+
       if (shouldIgnoreShortcut(event.target)) return;
 
       if (event.key === '?') {
@@ -2961,20 +3372,34 @@ function ReaderArticle() {
 
       if (event.key === 'Escape' && selection !== null) {
         event.preventDefault();
-        setSelection(null);
-        setSelectionError(null);
+        dismissSelection();
+        return;
+      }
+
+      // A selected highlight is cleared before the flyout it lives in closes:
+      // the first Escape drops the outline and editor, the second closes the
+      // panel. A field keeps its own Escape first (the guard below returns).
+      if (event.key === 'Escape' && selectedAnnotationId !== null) {
+        event.preventDefault();
+        handleDeselectAnnotation();
         return;
       }
 
       if (event.key === 'Escape' && annotationsFlyoutOpen) {
         event.preventDefault();
-        setAnnotationsOpen(false);
+        closeAnnotations();
         return;
       }
 
       if (event.key === 'Escape') {
-        if (restoreJump()) {
+        // One Escape with a live evidence highlight clears it. The scroll is
+        // restored only while the saved jump is still valid (no manual scroll,
+        // selection, annotation or pane change since); otherwise it stays put.
+        if (activeClaimId !== null || focusHighlightAnchor !== null || stubHighlightVisible) {
           event.preventDefault();
+          setActiveId(null);
+          setStubFocus(null);
+          clearEvidenceHighlight({ restoreScroll: savedJumpRef.current !== null });
           return;
         }
         if (briefOpen) {
@@ -2984,7 +3409,7 @@ function ReaderArticle() {
         }
         if (notesOpen) {
           event.preventDefault();
-          setNotesOpen(false);
+          closeNotes();
           return;
         }
       }
@@ -3029,9 +3454,12 @@ function ReaderArticle() {
         }
 
         if (event.key === 'Enter') {
+          // A focused button or link already handles Enter itself; the window
+          // handler must not fire it a second time.
+          if (isInteractiveTarget(event.target)) return;
           if (activeClaimId === null) return;
           event.preventDefault();
-          handleClaimActivate(activeClaimId);
+          jumpToClaim(activeClaimId);
           return;
         }
 
@@ -3041,16 +3469,20 @@ function ReaderArticle() {
       if (event.key === 'j' || event.key === 'k') {
         if (entries.length === 0) return;
         event.preventDefault();
+        // Activating a claim outranks an open cited-passage highlight.
+        setStubFocus(null);
         setActiveId((previous) => {
           const index = entries.findIndex((entry) => entry.claim.id === previous);
-          const offset = event.key === 'j' ? 1 : -1;
-          const nextClaimIndex = (index + offset + entries.length) % entries.length;
+          const nextClaimIndex = claimStep(index, event.key === 'j' ? 'j' : 'k', entries.length);
           return entries[nextClaimIndex]?.claim.id ?? previous;
         });
         return;
       }
 
-      if (event.key === 'Enter' && activeId !== null) {
+      if (event.key === 'Enter') {
+        // Let a focused row or link handle Enter itself.
+        if (isInteractiveTarget(event.target)) return;
+        if (activeId === null) return;
         event.preventDefault();
         const highlighted = document.querySelector<HTMLElement>('[data-claim-highlight="true"]');
         highlighted?.scrollIntoView({
@@ -3058,14 +3490,6 @@ function ReaderArticle() {
           behavior: prefersReducedMotion() ? 'auto' : 'smooth',
         });
         return;
-      }
-
-      if (event.key === 'Escape') {
-        const claim =
-          activeId === null
-            ? null
-            : document.querySelector<HTMLElement>(`[data-claim-id="${activeId}"]`);
-        claim?.focus();
       }
     };
 
@@ -3077,19 +3501,26 @@ function ReaderArticle() {
     annotationsFlyoutOpen,
     briefClaims,
     briefOpen,
+    clearEvidenceHighlight,
+    closeAnnotations,
+    closeNotes,
     closeFind,
+    dismissSelection,
     entries,
     findOpen,
-    handleClaimActivate,
+    focusHighlightAnchor,
     handleToggleBrief,
     handleToggleNotes,
+    handleDeselectAnnotation,
+    jumpToClaim,
     notesOpen,
     openFind,
     openNoteComposer,
     pdfState.status,
-    restoreJump,
+    selectedAnnotationId,
     selection,
     shortcutsOpen,
+    stubHighlightVisible,
   ]);
 
   const handleDocumentKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
@@ -3163,6 +3594,7 @@ function ReaderArticle() {
       inlineHeight={annotationsHeight}
       onFilterColor={setAnnotationFilter}
       onSelect={handleAnnotationSelect}
+      onDeselect={handleDeselectAnnotation}
       onUpdate={handleUpdateAnnotation}
       onDelete={handleDeleteAnnotation}
       onLocateManually={handleLocateManually}
@@ -3224,6 +3656,7 @@ function ReaderArticle() {
           <button
             type="button"
             className="btn btn--ghost btn--sm"
+            ref={notesToggleRef}
             aria-expanded={notesOpen}
             aria-controls="reader-notes"
             onClick={handleToggleNotes}
@@ -3234,6 +3667,7 @@ function ReaderArticle() {
             <button
               type="button"
               className="btn btn--ghost btn--sm"
+              ref={annotationsToggleRef}
               aria-expanded={annotationsOpen}
               aria-controls="reader-annotations"
               onClick={handleToggleAnnotations}
@@ -3354,7 +3788,14 @@ function ReaderArticle() {
                           className={isActive ? 'claim claim--active' : 'claim'}
                           aria-pressed={isActive}
                           data-claim-id={entry.claim.id}
-                          onClick={() => setActiveId(entry.claim.id)}
+                          onClick={() => {
+                            // A claim row is a toggle; the cited passage never
+                            // outranks an activated claim.
+                            setStubFocus(null);
+                            setActiveId((previous) =>
+                              previous === entry.claim.id ? null : entry.claim.id,
+                            );
+                          }}
                         >
                           <span className="claim__marker">[{entry.number}]</span>
                           <span className="claim__body">
@@ -3707,12 +4148,7 @@ function ReaderArticle() {
               onCiteOpen={handleCiteOpen}
               onHighlight={(color) => void handleCreateAnnotation(color, 'highlight')}
               onNote={(body) => void handleCreateAnnotation('yellow', 'note', body)}
-              onDismiss={() => {
-                setSelection(null);
-                setSelectionError(null);
-                setCiteSaved(null);
-                setCiteError(null);
-              }}
+              onDismiss={dismissSelection}
             />
           )}
           {focusRefId !== null &&
@@ -3738,6 +4174,34 @@ function ReaderArticle() {
               {noteRefError}
             </div>
           ) : null}
+          {jumpReturnVisible ? (
+            <div
+              className="library-notice reader-jump-return"
+              role="status"
+              style={{
+                margin: '8px 12px 0',
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <span>Jumped to the highlighted passage.</span>
+              <span className="form-row">
+                <button type="button" className="btn btn--sm" onClick={handleBackToBriefJump}>
+                  Back to brief
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => clearEvidenceHighlight()}
+                >
+                  Dismiss highlight
+                </button>
+              </span>
+            </div>
+          ) : null}
           {pdfState.status === 'ready' ? (
             <PdfViewer
               key={`pdf-${pdfEpoch}`}
@@ -3750,6 +4214,7 @@ function ReaderArticle() {
               selectedAnnotationId={selectedAnnotationId}
               onSelectAnnotation={handleHighlightSelect}
               onTextSelected={handleTextSelected}
+              onUserScroll={dropSavedJump}
               pulseKey={pulseKey > 0 ? pulseKey : undefined}
               initialPage={initialPage}
               memoryKey={`researchSpace.reader.scroll.${sourceId ?? pdfState.fileName}`}
@@ -3813,11 +4278,20 @@ function ReaderArticle() {
                             range !== undefined && findSentenceMarks.all.has(range.start);
                           const isCurrentFind =
                             range !== undefined && findSentenceMarks.current.has(range.start);
+                          const annotationMarks =
+                            range === undefined ? [] : (stubAnnotationMarks.get(range.start) ?? []);
+                          const shownMark =
+                            annotationMarks.find((mark) => mark.selected) ??
+                            annotationMarks[annotationMarks.length - 1];
                           return (
                             <span
                               key={`${paragraph.id}-${index}`}
                               className={[
                                 'doc__sentence',
+                                annotationMarks.length > 0 ? 'doc__sentence--annotated' : '',
+                                shownMark?.selected === true
+                                  ? 'doc__sentence--annotated-selected'
+                                  : '',
                                 isActive ? 'doc__sentence--active' : '',
                                 isCited ? 'doc__sentence--focus' : '',
                                 isFound ? 'doc__sentence--find' : '',
@@ -3829,12 +4303,25 @@ function ReaderArticle() {
                               data-cited-passage={isCited ? 'true' : undefined}
                               data-found={isFound ? 'true' : undefined}
                               data-stub-start={range?.start}
+                              data-stub-annotation={
+                                annotationMarks.length === 0
+                                  ? undefined
+                                  : annotationMarks.map((mark) => mark.color).join(' ')
+                              }
+                              style={
+                                shownMark === undefined
+                                  ? undefined
+                                  : ({
+                                      '--stub-annotation-fill': shownMark.fill,
+                                      '--stub-annotation-outline': shownMark.outline,
+                                    } as CSSProperties)
+                              }
                               title={
                                 isActive
                                   ? 'Highlighted by the active claim'
                                   : isCited
                                     ? 'Highlighted by the cited passage'
-                                    : undefined
+                                    : shownMark?.label
                               }
                             >
                               {sentence}
@@ -3919,7 +4406,7 @@ function ReaderArticle() {
             sourceId={effectiveSourceId}
             source={clickedRefSource}
             projectId={projectId}
-            onClose={() => setNotesOpen(false)}
+            onClose={closeNotes}
             onBacklinksChanged={handleBacklinksChanged}
           />
         ) : null}

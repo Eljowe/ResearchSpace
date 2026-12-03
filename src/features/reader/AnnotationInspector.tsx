@@ -31,6 +31,8 @@ export interface AnnotationInspectorProps {
   inlineHeight?: number;
   onFilterColor: (color: AnnotationColor | 'all') => void;
   onSelect: (annotation: AnnotationRecord) => void;
+  /** Clears the selected annotation; Escape in the comment editor uses it. */
+  onDeselect?: () => void;
   onUpdate: (id: string, patch: { color?: AnnotationColor; body?: string }) => void;
   onDelete: (annotation: AnnotationRecord) => void;
   onLocateManually: (annotation: AnnotationRecord) => void;
@@ -61,6 +63,7 @@ export function AnnotationInspector({
   inlineHeight,
   onFilterColor,
   onSelect,
+  onDeselect,
   onUpdate,
   onDelete,
   onLocateManually,
@@ -298,74 +301,74 @@ export function AnnotationInspector({
             const active = annotation.id === selectedId;
 
             return (
-              <button
-                key={annotation.id}
-                type="button"
-                role="listitem"
-                className={active ? 'section-item section-item--active' : 'section-item'}
-                aria-label={orphaned ? `${label}. Locate manually.` : label}
-                aria-current={active ? 'true' : undefined}
-                data-annotation-row={annotation.id}
-                onClick={() => (orphaned ? onLocateManually(annotation) : onSelect(annotation))}
-                style={{
-                  alignItems: 'flex-start',
-                  flexDirection: 'column',
-                  gap: 2,
-                  padding: '5px 8px',
-                  minWidth: 0,
-                }}
-              >
-                <span
+              <div key={annotation.id} role="listitem" style={{ display: 'grid', minWidth: 0 }}>
+                <button
+                  type="button"
+                  className={active ? 'section-item section-item--active' : 'section-item'}
+                  aria-label={orphaned ? `${label}. Locate manually.` : label}
+                  aria-current={active ? 'true' : undefined}
+                  data-annotation-row={annotation.id}
+                  onClick={() => (orphaned ? onLocateManually(annotation) : onSelect(annotation))}
                   style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    width: '100%',
+                    alignItems: 'flex-start',
+                    flexDirection: 'column',
+                    gap: 2,
+                    padding: '5px 8px',
                     minWidth: 0,
                   }}
                 >
                   <span
-                    aria-hidden="true"
                     style={{
-                      flex: '0 0 auto',
-                      width: 8,
-                      height: 8,
-                      borderRadius: '50%',
-                      background: spec.dot,
-                    }}
-                  />
-                  <span className="mono" style={{ color: 'var(--muted-2)', fontSize: 9.5 }}>
-                    p. {annotation.page}
-                  </span>
-                  <span
-                    style={{
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      flex: 1,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      width: '100%',
                       minWidth: 0,
                     }}
                   >
-                    {excerpt(quote, 8) || excerpt(annotation.bodyMd, 8) || 'Annotation'}
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        flex: '0 0 auto',
+                        width: 8,
+                        height: 8,
+                        borderRadius: '50%',
+                        background: spec.dot,
+                      }}
+                    />
+                    <span className="mono" style={{ color: 'var(--muted-2)', fontSize: 9.5 }}>
+                      p. {annotation.page}
+                    </span>
+                    <span
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        flex: 1,
+                        minWidth: 0,
+                      }}
+                    >
+                      {excerpt(quote, 8) || excerpt(annotation.bodyMd, 8) || 'Annotation'}
+                    </span>
                   </span>
-                </span>
-                {excerpt(annotation.bodyMd, 12) === '' ? null : (
-                  <span
-                    className="field__hint"
-                    style={{
-                      margin: 0,
-                      textAlign: 'left',
-                      minWidth: 0,
-                      overflowWrap: 'anywhere',
-                    }}
-                  >
-                    {excerpt(annotation.bodyMd, 12)}
-                  </span>
-                )}
-                {orphaned ? (
-                  <span style={{ color: 'var(--warning)', fontSize: 10 }}>Locate manually</span>
-                ) : null}
-              </button>
+                  {excerpt(annotation.bodyMd, 12) === '' ? null : (
+                    <span
+                      className="field__hint"
+                      style={{
+                        margin: 0,
+                        textAlign: 'left',
+                        minWidth: 0,
+                        overflowWrap: 'anywhere',
+                      }}
+                    >
+                      {excerpt(annotation.bodyMd, 12)}
+                    </span>
+                  )}
+                  {orphaned ? (
+                    <span style={{ color: 'var(--warning)', fontSize: 10 }}>Locate manually</span>
+                  ) : null}
+                </button>
+              </div>
             );
           })}
         </div>
@@ -428,6 +431,16 @@ export function AnnotationInspector({
             rows={3}
             value={draft}
             onChange={(event) => handleDraftChange(event.target.value)}
+            onKeyDown={(event) => {
+              // The window handler skips keys from fields, so Escape is handled
+              // here: flush the pending comment and drop the selection, which
+              // also removes the page outline and editor (UX section 8).
+              if (event.key !== 'Escape') return;
+              event.preventDefault();
+              event.stopPropagation();
+              flushDraft();
+              onDeselect?.();
+            }}
             style={{ resize: 'vertical', minHeight: 56 }}
           />
           <span className="field__hint" style={{ margin: 0 }}>

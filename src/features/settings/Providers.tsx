@@ -10,7 +10,12 @@ import {
 import { KeyIcon } from '../../components/Icons';
 import { estimateMonthlySpend, formatBudgetUsd } from '../../lib/brief/budget';
 import { PRICING_AS_OF, modelPriceFor } from '../../lib/brief/pricing';
-import { IpcError, type LlmKeyStatus, type MonthUsage } from '../../services/contracts';
+import {
+  IpcError,
+  type LlmKeyStatus,
+  type LlmSettings,
+  type MonthUsage,
+} from '../../services/contracts';
 import { PROVIDERS } from '../../services/llm/registry';
 import type { ProviderId } from '../../services/llm/provider';
 import { isTauriRuntime } from '../../services/ipc';
@@ -21,11 +26,17 @@ import {
   getLlmSettings,
   saveKey,
   saveLlmSettings,
+  subscribeLlmSettings,
 } from '../../services/settings';
 import { monthlyUsage } from '../../services/brief/generate';
 import { testConnection, type ConnectionTestOutcome } from '../../services/llm/testConnection';
 import LocalModelCard from './LocalModelCard';
 import { CUSTOM_MODEL_VALUE, modelFieldState, modelOptions } from './modelChoice';
+import {
+  draftMatchesSavedConnection,
+  isDraftDirty,
+  type LlmSettingsDraft,
+} from './llmSettingsSync';
 import { approxModelDownloadBytes } from './localSetupModel';
 import { connectionLine, connectionTone } from './testConnectionModel';
 
@@ -90,6 +101,10 @@ export default function Providers(): JSX.Element {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<ErrorInfo | null>(null);
+  /** The last settings the store confirmed; the form compares against these. */
+  const [savedSettings, setSavedSettings] = useState<LlmSettings | null>(null);
+  /** Settings written elsewhere (the top-bar model menu) while the form is dirty. */
+  const [externalSettings, setExternalSettings] = useState<LlmSettings | null>(null);
 
   const [testing, setTesting] = useState(false);
   const [testOutcome, setTestOutcome] = useState<ConnectionTestOutcome | null>(null);
@@ -99,6 +114,7 @@ export default function Providers(): JSX.Element {
   const [keyBusy, setKeyBusy] = useState(false);
   const [keyNotice, setKeyNotice] = useState<string | null>(null);
   const [keyError, setKeyError] = useState<ErrorInfo | null>(null);
+  const [keyFailedAction, setKeyFailedAction] = useState<'save' | 'delete' | 'status' | null>(null);
   const [keyConfirming, setKeyConfirming] = useState(false);
 
   const deleteTriggerRef = useRef<HTMLButtonElement>(null);
@@ -107,6 +123,14 @@ export default function Providers(): JSX.Element {
   const deleteReturnFocus = useRef(false);
   /** Bumped whenever the tested pair changes, so a late result is discarded. */
   const connectionRunRef = useRef(0);
+  /** The form as of this render, readable from the settings subscription. */
+  const draftRef = useRef<LlmSettingsDraft>({
+    provider: 'mock',
+    model: '',
+    baseUrl: '',
+    budget: '0',
+  });
+  const draftDirtyRef = useRef(false);
 
   const [usage, setUsage] = useState<MonthUsage | null>(null);
   const [usageStatus, setUsageStatus] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
@@ -115,6 +139,14 @@ export default function Providers(): JSX.Element {
   const modelHintBase = useId();
   const browserMode = !isTauriRuntime();
   const selected = PROVIDERS.find((metadata) => metadata.id === provider);
+
+  const draft: LlmSettingsDraft = { provider, model, baseUrl, budget };
+  const formDirty = savedSettings !== null && isDraftDirty(draft, savedSettings);
+  // `Test connection` resolves the saved pair, never the form's unsaved edits.
+  const connectionStale =
+    savedSettings === null || !draftMatchesSavedConnection(draft, savedSettings);
+  draftRef.current = draft;
+  draftDirtyRef.current = formDirty;
 
   /**
    * This month's stored brief usage. The service caches the read once per
@@ -145,25 +177,58 @@ export default function Providers(): JSX.Element {
     void loadUsage();
   }, [loadUsage]);
 
+  /** Copies stored settings into the form and clears the save feedback. */
+  const applySettings = useCallback((settings: LlmSettings): void => {
+    setProvider(settings.provider);
+    setModel(settings.model);
+    setBaseUrl(settings.baseUrl ?? '');
+    setBudget(String(settings.monthlyBudgetUsd));
+    setCustomMode(false);
+    setSaved(false);
+    setSaveError(null);
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
       const settings = await getLlmSettings();
-      setProvider(settings.provider);
-      setModel(settings.model);
-      setBaseUrl(settings.baseUrl ?? '');
-      setBudget(String(settings.monthlyBudgetUsd));
+      setSavedSettings(settings);
+      applySettings(settings);
       setLoading(false);
     } catch (error) {
       setLoadError(describeError(error));
       setLoading(false);
     }
-  }, []);
+  }, [applySettings]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The screen stays mounted while the top-bar model menu saves a new pair.
+  // Adopt a write the form does not contradict; while the form is dirty, keep
+  // the edits and offer the new settings instead of overwriting them. A write
+  // that matches the form is our own save (or an identical write), so it only
+  // refreshes the baseline.
+  useEffect(
+    () =>
+      subscribeLlmSettings((incoming) => {
+        setSavedSettings(incoming);
+        if (!isDraftDirty(draftRef.current, incoming)) {
+          setExternalSettings(null);
+          applySettings(incoming);
+          return;
+        }
+        if (draftDirtyRef.current) {
+          setExternalSettings(incoming);
+          return;
+        }
+        setExternalSettings(null);
+        applySettings(incoming);
+      }),
+    [applySettings],
+  );
 
   // Local tags feed the model selector. Only Local reads the server; browser
   // mode and every other provider have none.
@@ -188,12 +253,13 @@ export default function Providers(): JSX.Element {
   }, [provider, browserMode]);
 
   // A result belongs to the provider and model it ran against; changing either
-  // makes it stale, so it disappears rather than describing a different pair.
+  // (or the base URL) makes it stale, so it disappears rather than describing a
+  // different pair.
   useEffect(() => {
     connectionRunRef.current += 1;
     setTestOutcome(null);
     setTesting(false);
-  }, [provider, model]);
+  }, [provider, model, baseUrl]);
 
   /**
    * The local card reports its tags after every successful read; keep the
@@ -214,10 +280,12 @@ export default function Providers(): JSX.Element {
 
   const refreshKeyStatus = useCallback(async (id: ProviderId) => {
     setKeyError(null);
+    setKeyFailedAction(null);
     try {
       setKeyStatus(await getKeyStatus(id));
     } catch (error) {
       setKeyError(describeError(error));
+      setKeyFailedAction('status');
     }
   }, []);
 
@@ -309,10 +377,9 @@ export default function Providers(): JSX.Element {
         baseUrl: baseUrl.trim(),
         monthlyBudgetUsd: budgetValue,
       });
-      setProvider(stored.provider);
-      setModel(stored.model);
-      setBaseUrl(stored.baseUrl ?? '');
-      setBudget(String(stored.monthlyBudgetUsd));
+      setSavedSettings(stored);
+      setExternalSettings(null);
+      applySettings(stored);
       setSaved(true);
     } catch (error) {
       setSaveError(describeError(error));
@@ -347,6 +414,7 @@ export default function Providers(): JSX.Element {
 
     setKeyBusy(true);
     setKeyError(null);
+    setKeyFailedAction(null);
     setKeyNotice(null);
     try {
       const status = await saveKey(provider, keyInput);
@@ -355,6 +423,7 @@ export default function Providers(): JSX.Element {
       setKeyNotice('Key saved. It is checked on your first brief.');
     } catch (error) {
       setKeyError(describeError(error));
+      setKeyFailedAction('save');
     } finally {
       setKeyBusy(false);
     }
@@ -363,6 +432,7 @@ export default function Providers(): JSX.Element {
   async function handleKeyDelete(): Promise<void> {
     setKeyBusy(true);
     setKeyError(null);
+    setKeyFailedAction(null);
     setKeyNotice(null);
     try {
       setKeyStatus(await deleteKey(provider));
@@ -372,9 +442,17 @@ export default function Providers(): JSX.Element {
       setKeyConfirming(false);
     } catch (error) {
       setKeyError(describeError(error));
+      setKeyFailedAction('delete');
     } finally {
       setKeyBusy(false);
     }
+  }
+
+  /** Retry the key action that failed, not just the status read. */
+  function retryKeyAction(): void {
+    if (keyFailedAction === 'save') void handleKeySave();
+    else if (keyFailedAction === 'delete') void handleKeyDelete();
+    else void refreshKeyStatus(provider);
   }
 
   const keyStatusText = keyStatus.present
@@ -443,6 +521,40 @@ export default function Providers(): JSX.Element {
               The draft brief is generated by the selected provider. Grounding is checked locally
               either way.
             </p>
+
+            {externalSettings !== null ? (
+              <div
+                role="status"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  marginTop: 12,
+                  padding: '9px 12px',
+                  border: '1px solid var(--accent-line)',
+                  borderRadius: 'var(--radius-md)',
+                  background: 'var(--accent-soft)',
+                }}
+              >
+                <p style={{ margin: 0, fontSize: 11.5, lineHeight: 1.45 }}>
+                  {`The model was changed elsewhere to ${externalSettings.provider}${
+                    externalSettings.model.length > 0 ? `, ${externalSettings.model}` : ''
+                  }.`}{' '}
+                  Save to keep this form, or use the new settings.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => {
+                    applySettings(externalSettings);
+                    setExternalSettings(null);
+                  }}
+                >
+                  Use new settings
+                </button>
+              </div>
+            ) : null}
 
             <div className="provider-grid" role="radiogroup" aria-label="LLM provider">
               {PROVIDERS.map((metadata) => {
@@ -593,10 +705,18 @@ export default function Providers(): JSX.Element {
                 type="button"
                 className="btn btn--sm"
                 onClick={() => void handleTestConnection()}
-                disabled={testing}
+                disabled={testing || connectionStale}
+                aria-describedby={connectionStale ? 'llm-test-hint' : undefined}
               >
                 {testing ? 'Testing…' : 'Test connection'}
               </button>
+              {connectionStale ? (
+                <p className="field__hint" id="llm-test-hint" style={{ margin: 0 }}>
+                  {savedSettings === null
+                    ? 'Test connection checks the saved settings; wait for them to load.'
+                    : 'Save to test: the form differs from the saved provider, model, or base URL.'}
+                </p>
+              ) : null}
               {testOutcome !== null ? (
                 <p
                   className="key-meta"
@@ -794,9 +914,7 @@ export default function Providers(): JSX.Element {
                   {keyNotice}
                 </p>
               ) : null}
-              {keyError !== null ? (
-                <ErrorNotice error={keyError} onRetry={() => void refreshKeyStatus(provider)} />
-              ) : null}
+              {keyError !== null ? <ErrorNotice error={keyError} onRetry={retryKeyAction} /> : null}
             </section>
           ) : null}
         </>

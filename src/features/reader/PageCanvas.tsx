@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import type { AnchorRect, LayoutItem } from '../../lib/anchor/types';
 import {
   buildTextLayerItems,
@@ -8,6 +8,13 @@ import {
 import type { ExtractionResult } from '../../services/pdf/schema';
 import { AnchorOverlay } from './AnchorOverlay';
 import { AnnotationLayer, type AnnotationPaint } from './AnnotationLayer';
+import {
+  annotationsAtPoint,
+  cycleAnnotationHit,
+  isPlainClick,
+  pressPointFrom,
+  type PointerPoint,
+} from './annotationModel';
 import { selectTextLayerItems } from './textLayer';
 
 export interface PageSize {
@@ -44,8 +51,6 @@ export interface PageCanvasProps {
   selectedAnnotationId?: string | null | undefined;
   /** Selects a highlight clicked or activated on the page. */
   onSelectAnnotation?: ((id: string) => void) | undefined;
-  /** Reports a text selection ending inside this page. */
-  onTextSelected?: ((selection: TextSelectionSnapshot) => void) | undefined;
   onMeasured?: (pageNumber: number, dims: PageSize) => void;
 }
 
@@ -74,7 +79,6 @@ export function PageCanvas({
   annotations,
   selectedAnnotationId,
   onSelectAnnotation,
-  onTextSelected,
   onMeasured,
 }: PageCanvasProps) {
   const pageRef = useRef<HTMLDivElement>(null);
@@ -83,6 +87,15 @@ export function PageCanvas({
   const [renderError, setRenderError] = useState<string | null>(null);
   const [textError, setTextError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
+  /** The annotation under the pointer; the hit rects cannot track hover themselves. */
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  /**
+   * The press behind the current gesture, in client/CSS pixels so it shares a
+   * coordinate space with the click release; a click ending a drag must not
+   * select.
+   */
+  const press = useRef<PointerPoint | null>(null);
+  const painted = annotations ?? [];
 
   useEffect(() => {
     const controller = new AbortController();
@@ -144,41 +157,82 @@ export function PageCanvas({
   );
 
   /**
-   * Report a finished selection only when it ends inside this page. A selection
-   * spanning two pages still reports its full text; the page number is the
-   * resolver's ranking hint, never an acceptance rule.
+   * The selection release is handled by the viewer's scroll box, not each page:
+   * a selection that starts here and ends on the next page (or over the gap
+   * between pages) still reports, exactly once, from where it started.
    */
-  const handleSelectionEnd = useCallback(() => {
-    if (onTextSelected === undefined) return;
+
+  /** The pointer in page points, so the pure hit test needs no DOM. */
+  const pointFrom = (event: { clientX: number; clientY: number }): PointerPoint | null => {
     const element = pageRef.current;
-    const selection = window.getSelection();
-    if (element === null || selection === null || selection.isCollapsed) return;
-    if (selection.rangeCount === 0) return;
+    if (element === null) return null;
+    const box = element.getBoundingClientRect();
+    const ratio = scale > 0 ? scale : 1;
+    return { x: (event.clientX - box.left) / ratio, y: (event.clientY - box.top) / ratio };
+  };
 
-    const text = selection.toString().trim();
-    if (text.length === 0) return;
+  const hitIds = (point: PointerPoint): string[] =>
+    annotationsAtPoint(painted, point).map((annotation) => annotation.id);
 
-    const range = selection.getRangeAt(0);
-    if (!element.contains(range.commonAncestorContainer)) return;
+  /**
+   * The press is stored in client/CSS pixels, the same space as the click
+   * release that `isPlainClick` compares it against; page points only feed the
+   * hit test.
+   */
+  const handlePointerDown = (event: PointerEvent<HTMLDivElement>): void => {
+    press.current = event.button === 0 ? pressPointFrom(event) : null;
+  };
 
-    const box = range.getBoundingClientRect();
-    onTextSelected({
-      text,
-      page: pageNumber,
-      rect: { left: box.left, top: box.top, width: box.width, height: box.height },
-    });
-  }, [onTextSelected, pageNumber]);
+  const handlePointerMove = (event: PointerEvent<HTMLDivElement>): void => {
+    if (painted.length === 0) return;
+    const point = pointFrom(event);
+    const next = point === null ? null : (hitIds(point)[0] ?? null);
+    setHoveredId((previous) => (previous === next ? previous : next));
+  };
+
+  /**
+   * Highlights are hit-tested here rather than by their paint, so the text
+   * layer keeps the pointer and a drag starting on a highlight still selects
+   * the words under it. A plain click (no drag, no live text selection) picks
+   * the topmost highlight under the point, and a repeated click on an overlap
+   * cycles down the stack.
+   */
+  const handleClick = (event: MouseEvent<HTMLDivElement>): void => {
+    const start = press.current;
+    press.current = null;
+    if (painted.length === 0) return;
+
+    const target = event.target;
+    if (
+      target instanceof Element &&
+      target.closest('button, a, input, textarea, select') !== null
+    ) {
+      return;
+    }
+    if (start !== null && !isPlainClick(start, { x: event.clientX, y: event.clientY })) {
+      return;
+    }
+    const native = window.getSelection();
+    if (native !== null && !native.isCollapsed) return;
+
+    const point = pointFrom(event);
+    if (point === null) return;
+    const next = cycleAnnotationHit(hitIds(point), selectedAnnotationId ?? null);
+    if (next !== null) onSelectAnnotation?.(next);
+  };
 
   return (
     <div
       ref={pageRef}
-      className="pdf-page"
+      className={hoveredId === null ? 'pdf-page' : 'pdf-page pdf-page--over-highlight'}
       data-page={pageNumber}
       role="region"
       aria-label={`Page ${pageNumber}`}
       style={{ width, height }}
-      onMouseUp={handleSelectionEnd}
-      onKeyUp={handleSelectionEnd}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={() => setHoveredId(null)}
+      onClick={handleClick}
     >
       <canvas ref={canvasRef} className="pdf-page__canvas" />
 
@@ -203,13 +257,20 @@ export function PageCanvas({
         </div>
       ) : null}
 
+      {/*
+        Paint order is stacking order: evidence first, user annotations above
+        it, find marks (a later sibling in `PageSlot`) on top. Every layer stays
+        pointer-events: none, so reordering does not change any hit target; the
+        annotation rects are hit-tested from this page's click handler.
+      */}
+      <AnchorOverlay rects={rects} scale={scale} pulseKey={pulseKey} />
       <AnnotationLayer
-        annotations={annotations ?? []}
+        annotations={painted}
         scale={scale}
         selectedId={selectedAnnotationId}
+        hoveredId={hoveredId}
         onSelect={onSelectAnnotation}
       />
-      <AnchorOverlay rects={rects} scale={scale} pulseKey={pulseKey} />
 
       {renderError !== null ? (
         <div className="pdf-page__error" role="alert">

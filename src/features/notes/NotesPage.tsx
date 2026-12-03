@@ -257,6 +257,14 @@ export default function Notes() {
     );
   }, [notes, query]);
 
+  /** Mirrors the note the editor shows into `?note=`; null clears it. */
+  const showNoteInUrl = useCallback(
+    (id: string | null): void => {
+      setSearchParams(id === null ? {} : { note: id }, { replace: true });
+    },
+    [setSearchParams],
+  );
+
   const create = useCallback(async (): Promise<void> => {
     try {
       const created = await createNote(projectId === undefined ? {} : { projectId });
@@ -265,10 +273,11 @@ export default function Notes() {
       setFiledElsewhere(null);
       setListOpen(false);
       setBanner(null);
+      showNoteInUrl(created.id);
     } catch (caught) {
       setBanner(errorText(caught));
     }
-  }, [projectId]);
+  }, [projectId, showNoteInUrl]);
 
   const handleSaved = useCallback((saved: NoteRecord): void => {
     setNotes((current) => sortNotes(current.map((note) => (note.id === saved.id ? saved : note))));
@@ -297,8 +306,10 @@ export default function Notes() {
     }
 
     const remaining = notes.filter((candidate) => candidate.id !== note.id);
+    const nextActiveId = activeId === note.id ? (remaining[0]?.id ?? null) : activeId;
     setNotes(remaining);
-    setActiveId((current) => (current === note.id ? (remaining[0]?.id ?? null) : current));
+    setActiveId(nextActiveId);
+    if (nextActiveId !== activeId) showNoteInUrl(nextActiveId);
     if (filedElsewhere?.noteId === note.id) setFiledElsewhere(null);
     setBanner(null);
     setUndoNote(note);
@@ -322,6 +333,7 @@ export default function Notes() {
     if (restored !== null) {
       setNotes((current) => sortNotes([...current, restored]));
       setActiveId(restored.id);
+      showNoteInUrl(restored.id);
     }
   };
 

@@ -46,6 +46,9 @@ export function CitationPicker({ sources, body, onInsert, onClose }: CitationPic
   const [pendingDuplicate, setPendingDuplicate] = useState<PendingDuplicate | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const baseId = useId();
   const inputId = `citation-search-${baseId}`;
   const listId = `citation-results-${baseId}`;
@@ -58,6 +61,34 @@ export function CitationPicker({ sources, body, onInsert, onClose }: CitationPic
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
+
+  // A click outside the picker dismisses it. The opening click happened before
+  // this listener existed, so it cannot close the picker on its first frame.
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent): void => {
+      if (
+        rootRef.current !== null &&
+        event.target instanceof Node &&
+        !rootRef.current.contains(event.target)
+      ) {
+        closeRef.current();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, []);
+
+  /**
+   * Escape from anywhere inside the picker: the first press dismisses the
+   * duplicate confirmation, the next (or a lone press) closes the picker and
+   * the editor takes focus back through `closePicker`.
+   */
+  const onPickerKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    if (pendingDuplicate !== null) setPendingDuplicate(null);
+    else onClose();
+  };
 
   const updateQuery = (value: string): void => {
     setQuery(value);
@@ -116,11 +147,6 @@ export function CitationPicker({ sources, body, onInsert, onClose }: CitationPic
         event.preventDefault();
         submitActive();
         break;
-      case 'Escape':
-        event.preventDefault();
-        if (pendingDuplicate !== null) setPendingDuplicate(null);
-        else onClose();
-        break;
       default:
         break;
     }
@@ -130,15 +156,25 @@ export function CitationPicker({ sources, body, onInsert, onClose }: CitationPic
     if (event.key === 'Enter') {
       event.preventDefault();
       submitActive();
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      if (pendingDuplicate !== null) setPendingDuplicate(null);
-      else onClose();
     }
   };
 
   return (
-    <div className="citation-picker" role="dialog" aria-label="Insert a citation">
+    <div
+      ref={rootRef}
+      className="citation-picker"
+      role="dialog"
+      aria-label="Insert a citation"
+      onKeyDown={onPickerKeyDown}
+    >
+      <div className="citation-picker__head">
+        <p className="notes__label" style={{ margin: 0 }}>
+          Insert a citation
+        </p>
+        <button type="button" className="btn btn--sm btn--ghost" onClick={onClose}>
+          Close
+        </button>
+      </div>
       <div className="citation-picker__search">
         <label className="notes__label" htmlFor={inputId}>
           Search sources to cite

@@ -320,6 +320,13 @@ input.notes__title-input:focus-visible {
   width: 100%;
 }
 
+.citation-picker__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .citation-picker__list {
   display: flex;
   flex-direction: column;

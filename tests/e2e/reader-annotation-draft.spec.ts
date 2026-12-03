@@ -68,3 +68,29 @@ test('a pending comment is not written back once its annotation is deleted', asy
 
   expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
 });
+
+test('switching papers settles the undo toast instead of applying it to the next paper', async ({
+  page,
+}) => {
+  const errors = trackPageErrors(page);
+  const { inspector, rows } = await openInspector(page);
+
+  await rows.nth(0).click();
+  await inspector.getByRole('button', { name: 'Delete' }).click();
+  await expect(rows).toHaveCount(1);
+  const toast = page.getByText(/Annotation deleted/);
+  await expect(toast).toBeVisible();
+
+  // A same-instance route change: the reader is reused for the next paper.
+  await page.evaluate(() => {
+    window.location.hash = '#/reader/src-002';
+  });
+
+  // The pending delete belongs to the paper it was made on, so the toast is
+  // gone before the next paper's rows render; Undo cannot reach the old row.
+  await expect(toast).toHaveCount(0);
+  await expect(page.locator('.reader__title')).not.toHaveText(/Sparse Routing/);
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
+
+  expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
+});

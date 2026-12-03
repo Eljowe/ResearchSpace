@@ -29,10 +29,12 @@ import { useShellMode } from './useShellMode';
 import SplashPage from '../features/splash/SplashPage';
 import { ProjectChip } from '../features/projects/ProjectSwitcher';
 import { ModelSwitcher } from '../features/settings/ModelSwitcher';
+import { dialogStack } from '../features/library/modalStack';
 import { announceAppReady } from '../services/appReady';
 import { FOCUS_SEARCH_EVENT } from './searchFocus';
 import { getLlmSettings, subscribeLlmSettings } from '../services/settings';
 import { installWindowCloseFlush } from '../services/pendingSaves';
+import { errorLike, type ErrorLike } from '../lib/errors';
 import type { LlmSettings } from '../services/contracts';
 
 type Theme = 'dark' | 'light';
@@ -75,6 +77,8 @@ function Shell() {
   const [railCollapsed, setRailCollapsed] = useState(readRailCollapsed);
   const [query, setQuery] = useState('');
   const [llmSettings, setLlmSettings] = useState<LlmSettings | null>(null);
+  const [llmSettingsError, setLlmSettingsError] = useState<ErrorLike | null>(null);
+  const [llmSettingsToken, setLlmSettingsToken] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
   const railRef = useRef<HTMLElement>(null);
   const railToggleRef = useRef<HTMLButtonElement>(null);
@@ -100,17 +104,22 @@ function Shell() {
   useEffect(() => {
     let active = true;
     const apply = (settings: LlmSettings): void => {
-      if (active) setLlmSettings(settings);
+      if (!active) return;
+      setLlmSettings(settings);
+      setLlmSettingsError(null);
     };
-    getLlmSettings().then(apply, () => {
-      // An unreadable setting keeps the chip on the mock default it started with.
+    setLlmSettingsError(null);
+    getLlmSettings().then(apply, (caught: unknown) => {
+      // The pill must not say "Checking models…" forever: the menu turns this
+      // into a "Models unavailable" state with its own retry.
+      if (active) setLlmSettingsError(errorLike(caught));
     });
     const unsubscribe = subscribeLlmSettings(apply);
     return () => {
       active = false;
       unsubscribe();
     };
-  }, []);
+  }, [llmSettingsToken]);
 
   // Debounced editors register themselves with `pendingSaves`; this hook is the
   // one place that flushes them when the window closes or the page unloads.
@@ -148,9 +157,13 @@ function Shell() {
   }, []);
 
   // Ctrl+K and the reader's `/` both land here; the reader only asks for the
-  // focus through `FOCUS_SEARCH_EVENT`, so the logic is not copied.
+  // focus through `FOCUS_SEARCH_EVENT`, so the logic is not copied. A dialog
+  // owns the keyboard while it is open: importing a file and pressing Ctrl+K
+  // must not unmount the dialog (which cancels its queue) to focus a search box
+  // behind it.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || dialogStack.size() > 0) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         focusSearch();
@@ -277,7 +290,11 @@ function Shell() {
 
           <div className="topbar__right">
             <ProjectChip />
-            <ModelSwitcher settings={llmSettings} />
+            <ModelSwitcher
+              settings={llmSettings}
+              settingsError={llmSettingsError}
+              onRetrySettings={() => setLlmSettingsToken((token) => token + 1)}
+            />
           </div>
         </header>
 

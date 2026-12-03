@@ -1460,6 +1460,20 @@ button.topbar__status:hover {
   box-shadow: 0 0 0 1px var(--highlight-line);
 }
 
+/*
+ * A user annotation paints above the evidence wash (UX 5.3): the claim outline
+ * is deliberately thin and neutral, and it must never hide the colour the user
+ * chose for the same sentence.
+ */
+.doc__sentence--annotated {
+  background: var(--stub-annotation-fill);
+  box-shadow: inset 0 -1px 0 var(--stub-annotation-outline);
+}
+
+.doc__sentence--annotated-selected {
+  box-shadow: 0 0 0 1px var(--stub-annotation-outline);
+}
+
 .doc__pagefoot {
   margin-top: 28px;
   padding-top: 12px;
@@ -3159,11 +3173,18 @@ button.topbar__status:hover {
   pointer-events: none;
 }
 
+/*
+ * Evidence (a brief claim's or a cited passage's quoted sentence) is drawn as a
+ * thin accent outline over a very faint wash, not as a fill. A user highlight
+ * is a translucent colour wash; the accent is orange enough that a yellow
+ * highlight could otherwise be mistaken for it, and an outline cannot hide the
+ * user's colour underneath.
+ */
 .pdf-anchor {
   position: absolute;
   border-radius: 2px;
-  background: color-mix(in srgb, var(--highlight) 72%, transparent);
-  outline: 1px solid var(--highlight-line);
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+  border: 1.5px solid var(--highlight-line);
 }
 
 .pdf-page__error {
@@ -3671,9 +3692,13 @@ button.topbar__status:hover {
     animation: none;
   }
 
-  /* Keep the resolved rects visible; only the animation is dropped. */
+  /*
+   * Reduced motion replaces the moving pulse with a static 2 px outline. The
+   * component removes the pulse spans after 1200 ms, so this is a short
+   * emphasis, not a highlight that stays behind.
+   */
   .pdf-anchor--pulse {
-    background: color-mix(in srgb, var(--highlight) 80%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 22%, transparent);
     outline: 2px solid var(--highlight-line);
     animation: none;
   }

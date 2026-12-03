@@ -35,6 +35,12 @@ import {
   type ReaderNoteRow,
 } from './readerNotesModel';
 import {
+  clearReaderNoteDraft,
+  hasReaderNoteDraft,
+  readReaderNoteDraft,
+  writeReaderNoteDraft,
+} from './readerNoteDraft';
+import {
   clearReaderComposerDraft,
   readReaderComposerDraft,
   writeReaderComposerDraft,
@@ -95,6 +101,16 @@ export function ReaderNotesPanel({
   const [composerError, setComposerError] = useState<string | null>(null);
   const [composerSaving, setComposerSaving] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  /**
+   * The composer's newest text, readable after an awaited save. Typing while a
+   * save is in flight must keep what was typed: the save only clears the fields
+   * (and the draft) when they still hold the text it sent.
+   */
+  const composerLatest = useRef({ title: composerTitle, body: composerBody });
+  useEffect(() => {
+    composerLatest.current = { title: composerTitle, body: composerBody };
+  }, [composerBody, composerTitle]);
 
   const titleRef = useRef<HTMLInputElement>(null);
   const focusComposerOnOpen = useRef(false);
@@ -208,8 +224,16 @@ export function ReaderNotesPanel({
         );
       }
 
-      setComposerTitle('');
-      setComposerBody('');
+      // Only the text this save sent may be cleared: typing during the await
+      // leaves the composer (and its draft) alone.
+      if (
+        composerLatest.current.title === composerTitle &&
+        composerLatest.current.body === composerBody
+      ) {
+        setComposerTitle('');
+        setComposerBody('');
+        clearReaderComposerDraft(sourceId);
+      }
       setComposerHint(
         source === null
           ? 'Saved. This paper is not in the library, so the note could not be linked to it.'
@@ -398,6 +422,9 @@ export function ReaderNotesPanel({
                     >
                       <span className="reader-notes__row-title">{row.title}</span>
                       <span className="reader-notes__row-snippet">{row.snippet}</span>
+                      {hasReaderNoteDraft(row.noteId) ? (
+                        <span className="reader-notes__draft-flag">Unsaved draft</span>
+                      ) : null}
                     </button>
                     {expanded ? (
                       <ReaderNoteEditor
@@ -433,7 +460,9 @@ interface ReaderNoteEditorProps {
  * Inline editor for one margin note. Same contract as `NoteEditor`: a debounced
  * 800 ms save, Ctrl+Enter to flush, and a visible saved/failed state. Escape and
  * the Close button flush first, and unmounting the editor (closing the panel or
- * switching papers) also flushes the latest edit, so no edit is dropped.
+ * switching papers) also flushes the latest edit. Since a flush can fail after
+ * the editor is gone, every edit is also kept as a per-note draft that a reopen
+ * restores and retries (see `readerNoteDraft`).
  */
 function ReaderNoteEditor({
   note,
@@ -442,22 +471,53 @@ function ReaderNoteEditor({
   onRefsSynced,
   onClose,
 }: ReaderNoteEditorProps) {
-  const [title, setTitle] = useState(note.rawTitle);
-  const [body, setBody] = useState(note.body);
-  const [status, setStatus] = useState<SaveStatus>('idle');
+  /**
+   * A draft an earlier save did not take: the panel closed (or the paper
+   * switched) while the write failed, so the editor's unmount flush lost it.
+   * The newest text wins over the stored note; reopening shows it, flags it and
+   * retries the save. A draft identical to the stored note is stale and dropped.
+   */
+  const [mountedDraft] = useState(() => readReaderNoteDraft(note.noteId));
+  const restored =
+    mountedDraft !== null &&
+    (mountedDraft.title !== note.rawTitle || mountedDraft.body !== note.body)
+      ? mountedDraft
+      : null;
+
+  const [title, setTitle] = useState(restored?.title ?? note.rawTitle);
+  const [body, setBody] = useState(restored?.body ?? note.body);
+  const [status, setStatus] = useState<SaveStatus>(restored === null ? 'idle' : 'dirty');
   const [error, setError] = useState<string | null>(null);
   const [refsError, setRefsError] = useState<string | null>(null);
 
   const effectiveTitle = title.trim();
   const savedRef = useRef({ title: note.rawTitle.trim(), body: note.body });
   /** Latest field values, readable from click and unmount handlers. */
-  const latestRef = useRef({ title: note.rawTitle, body: note.body });
+  const latestRef = useRef({
+    title: restored?.title ?? note.rawTitle,
+    body: restored?.body ?? note.body,
+  });
   /** A save already sent for these values; guards against a duplicate flush. */
   const pendingRef = useRef<{ title: string; body: string } | null>(null);
   const sequence = useRef(0);
   const timerRef = useRef<number | null>(null);
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
+
+  // A stale draft equal to the stored note carries nothing to restore.
+  useEffect(() => {
+    if (mountedDraft !== null && restored === null) clearReaderNoteDraft(note.noteId);
+  }, [mountedDraft, note.noteId, restored]);
+
+  // Every keystroke updates this note's draft, so the text survives the editor
+  // unmounting before its save resolves. Reverting to the stored text clears it.
+  useEffect(() => {
+    if (body === savedRef.current.body && title.trim() === savedRef.current.title) {
+      clearReaderNoteDraft(note.noteId);
+      return;
+    }
+    writeReaderNoteDraft(note.noteId, title, body);
+  }, [body, note.noteId, title]);
 
   const persist = useCallback(
     async (nextTitle: string, nextBody: string, seq: number): Promise<boolean> => {
@@ -468,6 +528,11 @@ function ReaderNoteEditor({
         if (seq !== sequence.current) return true;
 
         savedRef.current = { title: saved.title ?? '', body: saved.body };
+        // Only the text this save sent may lose its draft; typing during the
+        // await keeps the newer draft for the next save.
+        if (latestRef.current.title.trim() === nextTitle && latestRef.current.body === nextBody) {
+          clearReaderNoteDraft(note.noteId);
+        }
         setError(null);
         setStatus('saved');
         onSavedRef.current(saved);
@@ -647,6 +712,13 @@ function ReaderNoteEditor({
         placeholder="Write in Markdown."
         spellCheck
       />
+
+      {restored !== null ? (
+        <p className="field__hint" role="status">
+          An unsaved draft was restored because an earlier save did not finish. It is saved again
+          automatically; Retry appears if it fails.
+        </p>
+      ) : null}
 
       <p className="field__hint">
         Changes save {MARGIN_AUTOSAVE_DELAY_MS / 1000} s after you stop typing. Ctrl+Enter saves

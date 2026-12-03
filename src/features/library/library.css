@@ -114,6 +114,27 @@
 
 /* ------------------------------------------------- inspector editor */
 
+/* The head carries the close button; Edit focuses the panel itself, so the
+ * panel shows the same focus ring a focused control does. */
+.library-inspector__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.library-inspector__close {
+  flex: 0 0 auto;
+  line-height: 1;
+}
+
+/* The panel only receives focus programmatically (a row's Edit), so a plain
+ * `:focus` ring is the guarantee that the reveal also shows where the focus is. */
+.library-inspector:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /*
  * The inspector is the only panel that grows with user data: a long title, a
  * long author list and the metadata form push it past the fold while the list

@@ -53,7 +53,7 @@ import { DuplicateDialog } from './DuplicateDialog';
 import ImportButton from './ImportButton';
 import ImportDialog from './ImportDialog';
 import { LibrarySkeletonRows } from './LibrarySkeleton';
-import MetadataForm from './MetadataForm';
+import MetadataForm, { type MetadataDraft } from './MetadataForm';
 import PaperRow, { ReadingStatusControl } from './PaperRow';
 import TagEditor from './TagEditor';
 import {
@@ -62,6 +62,7 @@ import {
   filterLibraryRows,
   LIBRARY_OVERSCAN,
   LIBRARY_ROW_HEIGHT,
+  libraryCommand,
   nextRowIndex,
   scopeSourcesToProject,
   settledRowScrollTop,
@@ -88,7 +89,9 @@ import {
   projectFilingProblem,
   type ImportJob,
 } from './importQueueModel';
-import { listenForPdfDrops } from './pdfDrop';
+import { listenForPdfDrops, skippedDropText } from './pdfDrop';
+import { dialogStack } from './modalStack';
+import { clearDraft, draftBase, readDraft, writeDraft, type DraftRecord } from './draftModel';
 import { addTag, distinctTags, normalizeTags } from './tagModel';
 import './library.css';
 
@@ -174,6 +177,29 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+/**
+ * Text entry keeps Escape for itself (a field's own revert), while a check and a
+ * row button do not: Escape on them still closes the inspector.
+ */
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target instanceof HTMLInputElement) {
+    return target.type !== 'checkbox' && target.type !== 'radio';
+  }
+  return target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable;
+}
+
+/**
+ * A control inside a row: the title link, the checkbox, Edit, the project menu.
+ * `Enter` and `o` belong to whatever has focus, so a focused control keeps them
+ * instead of opening the reader as well.
+ */
+const LIST_CONTROL_SELECTOR = 'a, button, input, select, textarea, summary, [role="button"]';
+
+function isListControlTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(LIST_CONTROL_SELECTOR) !== null;
+}
+
 function errorText(caught: unknown): string {
   return describeError(caught);
 }
@@ -187,6 +213,13 @@ function rowElement(container: HTMLElement | null, id: string): HTMLElement | nu
   if (container === null) return null;
   const rows = Array.from(container.querySelectorAll<HTMLElement>('tbody tr[data-row-id]'));
   return rows.find((row) => row.dataset.rowId === id) ?? null;
+}
+
+/** The row a key event came from, or null when the focus is outside the rows. */
+function focusedRowId(target: EventTarget | null): string | null {
+  if (!(target instanceof Element)) return null;
+  const row = target.closest<HTMLElement>('tr[data-row-id]');
+  return row?.dataset.rowId ?? null;
 }
 
 /** Which inline state the Add-by-DOI form shows under the input. */
@@ -272,6 +305,7 @@ export default function Library() {
   const [importOpen, setImportOpen] = useState(false);
   const [droppedPaths, setDroppedPaths] = useState<readonly string[]>([]);
   const [droppedFiles, setDroppedFiles] = useState<readonly File[]>([]);
+  const [droppedSkipped, setDroppedSkipped] = useState(0);
   const importTrigger = useRef<HTMLButtonElement>(null);
 
   // Tags are saved through `services/tags`; the overlay keeps the rows in step
@@ -317,6 +351,20 @@ export default function Library() {
   // row can be outside the mounted window until `revealRow`'s scroll settles,
   // so the request survives until the row exists.
   const pendingRowFocus = useRef<string | null>(null);
+
+  // The inspector is revealed (scrolled to and focused) only by a row's Edit
+  // action; j/k moves the selection without moving the page. Below 1800px the
+  // panel sits under a tall table, so selecting alone looked like nothing.
+  const inspectorRef = useRef<HTMLElement>(null);
+  const pendingInspectorReveal = useRef<string | null>(null);
+  const [inspectorRevealToken, setInspectorRevealToken] = useState(0);
+  // Set when a closed inspector held the focus, so the list takes it back.
+  const restoreListFocus = useRef(false);
+
+  // Unsaved inspector edits, one draft per source id. Refs because a draft is
+  // written on every keystroke and must not re-render the table.
+  const metadataDrafts = useRef(new Map<string, DraftRecord<MetadataDraft>>());
+  const tagDrafts = useRef(new Map<string, string>());
 
   // Bulk selection: the ids checked in the list plus the state of the last run.
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
@@ -366,9 +414,10 @@ export default function Library() {
   }, [setSearchParams]);
 
   const openImport = useCallback(
-    (paths: readonly string[] = [], files: readonly File[] = []): void => {
+    (paths: readonly string[] = [], files: readonly File[] = [], skipped = 0): void => {
       setDroppedPaths([...paths]);
       setDroppedFiles([...files]);
+      setDroppedSkipped(skipped);
       setImportOpen(true);
     },
     [],
@@ -378,6 +427,7 @@ export default function Library() {
     setImportOpen(false);
     setDroppedPaths([]);
     setDroppedFiles([]);
+    setDroppedSkipped(0);
     importTrigger.current?.focus();
   }, []);
 
@@ -499,8 +549,15 @@ export default function Library() {
     let unlisten: (() => void) | undefined;
 
     void listenForPdfDrops((outcome) => {
-      if (outcome.kind !== 'drop' || outcome.paths.length === 0) return;
-      openImport(outcome.paths);
+      if (outcome.kind !== 'drop') return;
+      if (outcome.paths.length > 0) {
+        openImport(outcome.paths, [], outcome.skipped);
+        return;
+      }
+      // A folder or a non-PDF was dropped and no dialog opens for it, so the
+      // page itself says why nothing happened (UX section 4).
+      const skippedMessage = skippedDropText(outcome.skipped);
+      if (skippedMessage !== null) setNotice(skippedMessage);
     })
       .then((off) => {
         if (cancelled) off();
@@ -549,6 +606,81 @@ export default function Library() {
     selectedId !== null && windowRows.some((row) => row.id === selectedId)
       ? selectedId
       : (windowRows[0]?.id ?? null);
+
+  /**
+   * Closing the inspector. Focus goes back to the list only when the panel held
+   * it; the row's own Edit button stays focused otherwise, so a toggle does not
+   * jump the page back to the top of a long list.
+   */
+  const closeInspector = useCallback((): void => {
+    const inspector = inspectorRef.current;
+    const active = document.activeElement;
+    restoreListFocus.current =
+      inspector !== null && active instanceof Node && inspector.contains(active);
+    setSelectedId(null);
+  }, []);
+
+  /** A row's Edit: select, then scroll the inspector into view and focus it. */
+  const handleRowEdit = useCallback(
+    (id: string): void => {
+      if (id === selectedId) {
+        closeInspector();
+        return;
+      }
+      pendingInspectorReveal.current = id;
+      setSelectedId(id);
+      setInspectorRevealToken((token) => token + 1);
+    },
+    [selectedId, closeInspector],
+  );
+
+  // The inspector sits under the table below 1800px, so selecting a paper used
+  // to look like nothing happened. Only Edit asks for this; j/k never does.
+  useLayoutEffect(() => {
+    const pendingId = pendingInspectorReveal.current;
+    if (pendingId === null) return;
+    if (pendingId !== selectedId) {
+      pendingInspectorReveal.current = null;
+      return;
+    }
+    const element = inspectorRef.current;
+    if (element === null) return;
+    pendingInspectorReveal.current = null;
+    element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // The scroll above is the reveal; focusing must not scroll the panel's own
+    // scrollport back to its top.
+    element.focus({ preventScroll: true });
+  }, [selectedId, inspectorRevealToken]);
+
+  // Closing from the inspector would drop the focus to the body, so the list
+  // takes it back: the first mounted row is the one row in the tab order.
+  useLayoutEffect(() => {
+    if (!restoreListFocus.current) return;
+    restoreListFocus.current = false;
+    const container = scrollRef.current;
+    if (container === null) return;
+    const firstRow = container.querySelector<HTMLElement>('tbody tr[data-row-id]');
+    if (firstRow !== null) firstRow.focus({ preventScroll: true });
+    else container.focus();
+  }, [selectedId]);
+
+  // Escape clears the selection and closes the inspector. A dialog owns Escape
+  // while one is open, another handler that already acted keeps it
+  // (`defaultPrevented`), and a field keeps it for its own revert.
+  useEffect(() => {
+    if (selectedId === null) return undefined;
+
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (dialogStack.size() > 0) return;
+      if (isTextEntryTarget(event.target)) return;
+      event.preventDefault();
+      closeInspector();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedId, closeInspector]);
 
   // `j`/`k` move the selection and the DOM focus together. The row may only be
   // mounted after the scroll the reveal caused, so this runs again whenever the
@@ -599,6 +731,7 @@ export default function Library() {
   const handleTagsSaved = useCallback((sourceId: string, tags: string[]): void => {
     setTagOverlay((previous) => ({ ...previous, [sourceId]: tags }));
     setReloadToken((token) => token + 1);
+    tagDrafts.current.delete(sourceId);
   }, []);
 
   // Notes feed the cited-only scope from the notes service, so a desktop export
@@ -673,6 +806,18 @@ export default function Library() {
   const selectedTags = selectedRow?.tags ?? (selected === undefined ? [] : tagsFor(selected));
   const selectedStatus =
     selectedRow?.readingStatus ?? (selected === undefined ? 'unread' : statusFor(selected));
+
+  /**
+   * Drafts for the selected paper. A metadata draft is offered only while the
+   * saved CSL still matches the one it was written against, so a newer save
+   * elsewhere is never overwritten by an older edit; a tag draft is only the
+   * half-typed add field, never the saved list.
+   */
+  const selectedMetadataDraft =
+    selected === undefined || selectedCsl === null
+      ? undefined
+      : readDraft(metadataDrafts.current, selected.id, draftBase(selectedCsl));
+  const selectedTagDraft = selected === undefined ? undefined : tagDrafts.current.get(selected.id);
 
   const refresh = (message: string | null): void => {
     setSources(repository.listSources());
@@ -802,8 +947,19 @@ export default function Library() {
       });
   };
 
+  // Every keystroke records the draft against the CSL the form was mounted with
+  // (the form supplies that base), so a selection change (or a clear) can hand it
+  // back while a save that moved the record underneath it drops it instead.
+  const handleMetadataDraft = (draft: MetadataDraft, base: string): void => {
+    if (selected === undefined) return;
+    writeDraft(metadataDrafts.current, selected.id, base, draft);
+  };
+
   const handleSaved = (source: SourceMetadata): void => {
-    repository.updateSource(source.id, {
+    const id = source.id;
+    clearDraft(metadataDrafts.current, id);
+    tagDrafts.current.delete(id);
+    repository.updateSource(id, {
       title: source.title.length > 0 ? source.title : 'Untitled',
       authors: source.authors.length > 0 ? source.authors.split('; ') : [],
       year: source.year,
@@ -986,7 +1142,9 @@ export default function Library() {
     void deleteSource(id)
       .then(() => {
         setDeleteConfirming(false);
-        setSelectedId(null);
+        closeInspector();
+        clearDraft(metadataDrafts.current, id);
+        tagDrafts.current.delete(id);
         setReadingOverlay((previous) => {
           if (!(id in previous)) return previous;
           const next = { ...previous };
@@ -1136,6 +1294,10 @@ export default function Library() {
       return 'ok';
     }).then(() => {
       setChecked((previous) => setCheckedIds(previous, ids, false));
+      for (const id of ids) {
+        clearDraft(metadataDrafts.current, id);
+        tagDrafts.current.delete(id);
+      }
       setReadingOverlay((previous) => {
         const next = { ...previous };
         for (const id of ids) delete next[id];
@@ -1162,10 +1324,19 @@ export default function Library() {
   const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (isEditableTarget(event.target)) return;
 
-    if (event.key === 'j' || event.key === 'k') {
+    // Every key acts on the focused row first, so a list with no selection (after
+    // Escape or the inspector's ✕) still answers to Enter, `o`, `x` and j/k.
+    const command = libraryCommand({
+      key: event.key,
+      focusedRowId: focusedRowId(event.target),
+      selectedId,
+      controlFocused: isListControlTarget(event.target),
+    });
+
+    if (command.kind === 'move') {
       event.preventDefault();
-      const current = displayRows.findIndex((row) => row.id === selectedId);
-      const nextIndex = nextRowIndex(current, event.key === 'j' ? 1 : -1, displayRows.length);
+      const current = displayRows.findIndex((row) => row.id === command.from);
+      const nextIndex = nextRowIndex(current, command.delta, displayRows.length);
       const next = displayRows[nextIndex];
       if (next !== undefined) {
         if (next.id !== selectedId) pendingRowFocus.current = next.id;
@@ -1177,17 +1348,17 @@ export default function Library() {
 
     // `x` checks the focused row for a bulk action without touching the
     // inspector selection, so j/k then x can build a set from the keyboard.
-    if (event.key === 'x' && selectedId !== null) {
+    if (command.kind === 'check') {
       event.preventDefault();
-      toggleChecked(selectedId);
+      toggleChecked(command.id);
       return;
     }
 
-    if ((event.key === 'Enter' || event.key === 'o') && selectedId !== null) {
+    if (command.kind === 'open') {
       event.preventDefault();
       // Settle the view write first: it must not fire while the reader loads.
       flushViewWrite();
-      navigate(`/reader/${selectedId}`);
+      navigate(`/reader/${command.id}`);
     }
   };
 
@@ -1479,6 +1650,7 @@ export default function Library() {
                             tabbable={row.id === tabbableRowId}
                             checked={checked.has(row.id)}
                             onSelect={setSelectedId}
+                            onEdit={handleRowEdit}
                             onToggleChecked={toggleChecked}
                             projectScoped={activeProjectId !== null}
                             onBeforeOpen={flushViewWrite}
@@ -1539,7 +1711,12 @@ export default function Library() {
             </div>
           </div>
 
-          <aside className="library-inspector" aria-label="Metadata inspector">
+          <aside
+            ref={inspectorRef}
+            className="library-inspector"
+            aria-label="Metadata inspector"
+            tabIndex={-1}
+          >
             {selected === undefined || selectedCsl === null ? (
               <div className="card" style={{ padding: 16 }}>
                 <p className="eyebrow">Inspector</p>
@@ -1550,7 +1727,20 @@ export default function Library() {
             ) : (
               <div className="card" style={{ padding: 16, display: 'grid', gap: 14 }}>
                 <div>
-                  <p className="eyebrow">Inspector</p>
+                  <div className="library-inspector__head">
+                    <p className="eyebrow" style={{ margin: 0 }}>
+                      Inspector
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm library-inspector__close"
+                      aria-label="Close the inspector"
+                      title="Close the inspector (Esc)"
+                      onClick={closeInspector}
+                    >
+                      ✕
+                    </button>
+                  </div>
                   <p
                     className="library-inspector__title"
                     title={selected.title}
@@ -1596,6 +1786,8 @@ export default function Library() {
                   key={selected.id}
                   sourceId={selected.id}
                   initialCsl={selectedCsl}
+                  initialDraft={selectedMetadataDraft}
+                  onDraftChange={handleMetadataDraft}
                   metadataIncomplete={
                     selectedRow?.metadataIncomplete ?? !metadataComplete(selectedCsl)
                   }
@@ -1607,6 +1799,8 @@ export default function Library() {
                     key={`tags-${selected.id}`}
                     sourceId={selected.id}
                     initialTags={selectedTags}
+                    initialDraft={selectedTagDraft}
+                    onDraftChange={(value) => tagDrafts.current.set(selected.id, value)}
                     onSaved={handleTagsSaved}
                   />
                 </div>
@@ -1700,6 +1894,7 @@ export default function Library() {
         <ImportDialog
           initialPaths={droppedPaths}
           initialFiles={droppedFiles}
+          initialSkipped={droppedSkipped}
           defaultProjectId={activeProjectId}
           onFinished={handleImportFinished}
           onProblem={(message) => setNotice(message)}

@@ -54,6 +54,18 @@ export function classifyDrop(payload: unknown): DropOutcome {
   return { kind: 'drop', paths, skipped: dropped.length - paths.length };
 }
 
+/**
+ * The one copy for a drop that held nothing importable (UX section 4), shared by
+ * the dialog's queue and by the Library page when the dialog never opens.
+ * Returns null for a drop that skipped nothing, so no caller has to word "0".
+ */
+export function skippedDropText(skipped: number): string | null {
+  if (skipped <= 0) return null;
+  return skipped === 1
+    ? 'Only PDF files can be imported; 1 dropped item was skipped.'
+    : `Only PDF files can be imported; ${skipped} dropped items were skipped.`;
+}
+
 async function defaultSubscribe(): Promise<DragDropSubscription> {
   const { getCurrentWebview } = await import('@tauri-apps/api/webview');
   const webview = getCurrentWebview();

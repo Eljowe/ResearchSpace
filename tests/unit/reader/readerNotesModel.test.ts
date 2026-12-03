@@ -6,6 +6,7 @@ import {
   readerNoteSnippet,
   readerNoteTitle,
   readerNotesStatus,
+  refSourceForPaper,
   withSourceMarker,
   validateComposer,
 } from '../../../src/features/reader/readerNotesModel';
@@ -126,6 +127,38 @@ describe('validateComposer', () => {
 
   it('accepts a body without a title', () => {
     expect(validateComposer({ title: '', body: 'Body' })).toEqual({ ok: true });
+  });
+});
+
+describe('refSourceForPaper', () => {
+  const cases: {
+    label: string;
+    overview: { id: string; citeKey: string } | null;
+    effectiveSourceId: string;
+    expected: NoteRefSource | null;
+  }[] = [
+    {
+      label: 'a matching library row is the paper source',
+      overview: { id: 'src-1', citeKey: 'vaswani2017' },
+      effectiveSourceId: 'src-1',
+      expected: { id: 'src-1', citeKey: 'vaswani2017' },
+    },
+    {
+      label: 'a row for the previous paper is not handed on',
+      overview: { id: 'src-1', citeKey: 'vaswani2017' },
+      effectiveSourceId: 'src-2',
+      expected: null,
+    },
+    {
+      label: 'a missing lookup has no source',
+      overview: null,
+      effectiveSourceId: 'src-1',
+      expected: null,
+    },
+  ];
+
+  it.each(cases)('$label', ({ overview, effectiveSourceId, expected }) => {
+    expect(refSourceForPaper(overview, effectiveSourceId)).toEqual(expected);
   });
 });
 

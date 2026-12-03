@@ -291,3 +291,48 @@ export function nextRowIndex(current: number, delta: number, total: number): num
   const base = Number.isFinite(current) && current >= 0 ? Math.floor(current) : -1;
   return Math.min(total - 1, Math.max(0, base + Math.floor(delta)));
 }
+
+/** A list keyboard command, already resolved to the row it acts on. */
+export type LibraryCommand =
+  | { kind: 'move'; from: string | null; delta: 1 | -1 }
+  | { kind: 'check'; id: string }
+  | { kind: 'open'; id: string }
+  | { kind: 'none' };
+
+export interface LibraryCommandInput {
+  key: string;
+  /** The row holding the focus, or null when the event came from outside one. */
+  focusedRowId: string | null;
+  /** The inspector's paper; null after Escape or a close. */
+  selectedId: string | null;
+  /** True when the focus sits on a row control (title link, checkbox, Edit). */
+  controlFocused: boolean;
+}
+
+/**
+ * Maps one list keydown to the row it acts on.
+ *
+ * `j`/`k`, `x`, `Enter` and `o` follow the focused row first and fall back to
+ * the selection, so the list still answers after a deselection, when nothing is
+ * selected but the first row holds the tab stop. A focused control keeps
+ * `Enter` and `o`: on the title link they follow it, on `Edit` they edit, and
+ * neither should also open the reader.
+ */
+export function libraryCommand(input: LibraryCommandInput): LibraryCommand {
+  const rowId = input.focusedRowId ?? input.selectedId;
+
+  if (input.key === 'j' || input.key === 'k') {
+    return { kind: 'move', from: rowId, delta: input.key === 'j' ? 1 : -1 };
+  }
+
+  if (input.key === 'x') {
+    return rowId === null ? { kind: 'none' } : { kind: 'check', id: rowId };
+  }
+
+  if (input.key === 'Enter' || input.key === 'o') {
+    if (input.controlFocused || rowId === null) return { kind: 'none' };
+    return { kind: 'open', id: rowId };
+  }
+
+  return { kind: 'none' };
+}

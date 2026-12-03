@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   READER_SHORTCUTS,
   claimStep,
+  isInteractiveTarget,
   shouldIgnoreShortcut,
 } from '../../../src/features/reader/shortcuts';
 
@@ -87,6 +88,44 @@ describe('READER_SHORTCUTS', () => {
   it('prints each key combination once', () => {
     const keys = READER_SHORTCUTS.map((shortcut) => shortcut.keys);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toEqual(['j / k', 'Enter', 'b', 'm', 'n', '/', '?', 'Esc']);
+    expect(keys).toEqual(['j / k', 'Enter', 'b', 'm', 'n', '/', 'Ctrl+F', 'Tab', '0', '?', 'Esc']);
+  });
+});
+
+describe('isInteractiveTarget', () => {
+  const roleElement = (role: string) => ({ tagName: 'SPAN', getAttribute: () => role });
+
+  const cases: Array<{ label: string; target: unknown; expected: boolean }> = [
+    { label: 'a missing target is not interactive', target: null, expected: false },
+    { label: 'a bare string is not interactive', target: 'BUTTON', expected: false },
+    { label: 'a button handles Enter itself', target: { tagName: 'BUTTON' }, expected: true },
+    { label: 'a lowercase button counts', target: { tagName: 'button' }, expected: true },
+    { label: 'a link handles Enter itself', target: { tagName: 'A' }, expected: true },
+    { label: 'a summary handles Enter itself', target: { tagName: 'SUMMARY' }, expected: true },
+    {
+      label: 'an interactive role counts',
+      target: roleElement('button'),
+      expected: true,
+    },
+    { label: 'a link role counts', target: roleElement('link'), expected: true },
+    {
+      label: 'a plain span with no role is not interactive',
+      target: roleElement('presentation'),
+      expected: false,
+    },
+    {
+      label: 'an element without getAttribute falls back to its tag',
+      target: { tagName: 'DIV' },
+      expected: false,
+    },
+    {
+      label: 'a contenteditable region is interactive',
+      target: { tagName: 'DIV', isContentEditable: true },
+      expected: true,
+    },
+  ];
+
+  it.each(cases)('$label', ({ target, expected }) => {
+    expect(isInteractiveTarget(target)).toBe(expected);
   });
 });

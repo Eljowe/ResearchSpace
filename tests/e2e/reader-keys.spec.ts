@@ -71,31 +71,140 @@ test('/ focuses the shell search box', async ({ page }) => {
   expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
 });
 
-test('j and k walk claims but are ignored while typing in the notes composer', async ({ page }) => {
+test('j and k walk claims from nothing and typing is not navigation', async ({ page }) => {
   const errors = trackPageErrors(page);
 
   await openStubReader(page);
-  const before = await activeClaim(page).getAttribute('data-claim-id');
+  // No claim is active on load: the highlight is on demand (UX section 7).
+  await expect(activeClaim(page)).toHaveCount(0);
 
   await page.keyboard.press('j');
-  await expect(activeClaim(page)).not.toHaveAttribute('data-claim-id', before ?? '');
+  await expect(activeClaim(page)).toHaveCount(1);
   const afterJ = await activeClaim(page).getAttribute('data-claim-id');
 
-  // `n` opens the margin and puts the caret in the composer title.
-  await page.keyboard.press('n');
-  const panel = page.locator('#reader-notes');
-  await expect(panel).toBeVisible();
-  const title = panel.getByRole('textbox', { name: 'Note title' });
-  await expect(title).toBeFocused();
+  // `k` from the first claim wraps to the last one, and `j` wraps back.
+  await page.keyboard.press('k');
+  await expect(activeClaim(page)).not.toHaveAttribute('data-claim-id', afterJ ?? '');
+  await page.keyboard.press('j');
+  await expect(activeClaim(page)).toHaveAttribute('data-claim-id', afterJ ?? '');
 
-  // Typing `j` in the title and body fields is typing, not navigation.
+  // In-document find puts the caret in a field: `j` and `k` are typing there,
+  // not claim navigation, and the highlight stays on the active claim.
+  await page.keyboard.press('Control+f');
+  const findInput = page.getByRole('searchbox', { name: 'Find in document' });
+  await expect(findInput).toBeFocused();
   await page.keyboard.type('jj');
-  await expect(title).toHaveValue('jj');
-  const body = panel.getByRole('textbox', { name: 'Note body, Markdown' });
-  await body.click();
+  await expect(findInput).toHaveValue('jj');
   await page.keyboard.press('j');
   await page.keyboard.press('k');
   await expect(activeClaim(page)).toHaveAttribute('data-claim-id', afterJ ?? '');
+
+  // Escape closes Find first; a second Escape clears the highlight.
+  await page.keyboard.press('Escape');
+  await expect(findInput).toHaveCount(0);
+  await expect(activeClaim(page)).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(activeClaim(page)).toHaveCount(0);
+
+  expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('a claim highlight appears only when activated and clears again', async ({ page }) => {
+  const errors = trackPageErrors(page);
+
+  await openStubReader(page);
+  const highlighted = page.locator('.doc__sentence[data-claim-highlight="true"]');
+  await expect(highlighted).toHaveCount(0);
+
+  const claim = page.locator('.reader-brief .claim').first();
+  await claim.click();
+  await expect(claim).toHaveAttribute('aria-pressed', 'true');
+  await expect(highlighted).toHaveCount(1);
+
+  // A second click on the active claim toggles the highlight off.
+  await claim.click();
+  await expect(claim).toHaveAttribute('aria-pressed', 'false');
+  await expect(highlighted).toHaveCount(0);
+
+  // Escape clears a live highlight rather than closing the pane.
+  await claim.click();
+  await expect(highlighted).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(highlighted).toHaveCount(0);
+  await expect(page.locator('.reader-brief')).toBeVisible();
+
+  expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('starting a text selection clears the claim highlight', async ({ page }) => {
+  const errors = trackPageErrors(page);
+
+  await openStubReader(page);
+  await page.locator('.reader-brief .claim').first().click();
+  const highlighted = page.locator('.doc__sentence[data-claim-highlight="true"]');
+  await expect(highlighted).toHaveCount(1);
+
+  const sentence = page.locator('.doc__sentence', { hasText: 'Sparse routing has become' });
+  await expect(sentence).toBeVisible();
+  await sentence.selectText();
+  await page.dispatchEvent('.reader-doc__scroll', 'mouseup');
+
+  await expect(page.getByRole('toolbar', { name: 'Selection actions' })).toBeVisible();
+  await expect(highlighted).toHaveCount(0);
+
+  expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('a picked colour paints on the stub and the claim highlight is gone', async ({ page }) => {
+  const errors = trackPageErrors(page);
+
+  await openStubReader(page);
+  await page.locator('.reader-brief .claim').first().click();
+  const evidence = page.locator('.doc__sentence[data-claim-highlight="true"]');
+  await expect(evidence).toHaveCount(1);
+
+  // Selecting other text replaces the evidence highlight (UX section 7).
+  const sentence = page.locator('.doc__sentence', { hasText: 'Sparse routing has become' });
+  await sentence.selectText();
+  await page.dispatchEvent('.reader-doc__scroll', 'mouseup');
+  await expect(evidence).toHaveCount(0);
+
+  // Stub annotations are painted as sentence marks, not silently dropped.
+  const toolbar = page.getByRole('toolbar', { name: 'Selection actions' });
+  await toolbar.getByRole('button', { name: 'Green highlight' }).click();
+
+  const mark = page.locator('.doc__sentence[data-stub-annotation="green"]');
+  await expect(mark).toHaveCount(1);
+  await expect(mark).toContainText('Sparse routing has become');
+  await expect(page.getByRole('toolbar', { name: 'Selection actions' })).toHaveCount(0);
+  await expect(page.locator('.doc__sentence[data-claim-highlight="true"]')).toHaveCount(0);
+
+  expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
+});
+
+test('two annotations on one sentence keep both colours', async ({ page }) => {
+  const errors = trackPageErrors(page);
+
+  await openStubReader(page);
+  const sentence = page.locator('.doc__sentence', { hasText: 'Sparse routing has become' });
+  await expect(sentence).toBeVisible();
+  const toolbar = page.getByRole('toolbar', { name: 'Selection actions' });
+
+  await sentence.selectText();
+  await page.dispatchEvent('.reader-doc__scroll', 'mouseup');
+  await expect(toolbar).toBeVisible();
+  await toolbar.getByRole('button', { name: 'Yellow highlight' }).click();
+  await expect(sentence).toHaveAttribute('data-stub-annotation', /yellow/);
+
+  await sentence.selectText();
+  await page.dispatchEvent('.reader-doc__scroll', 'mouseup');
+  await expect(toolbar).toBeVisible();
+  await toolbar.getByRole('button', { name: 'Green highlight' }).click();
+
+  // Both annotations overlap the same sentence, so both colours are reported
+  // rather than the newer mark silently replacing the older one.
+  await expect(sentence).toHaveAttribute('data-stub-annotation', /yellow/);
+  await expect(sentence).toHaveAttribute('data-stub-annotation', /green/);
 
   expect(errors, `pageerror: ${errors.join(' | ')}`).toEqual([]);
 });

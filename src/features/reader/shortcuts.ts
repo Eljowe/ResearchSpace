@@ -24,8 +24,11 @@ export const READER_SHORTCUTS: readonly ShortcutEntry[] = [
   { keys: 'm', action: 'Show or hide the notes pane' },
   { keys: 'n', action: 'New note in the notes pane' },
   { keys: '/', action: 'Focus the search box' },
+  { keys: 'Ctrl+F', action: 'Find in the document' },
+  { keys: 'Tab', action: 'Focus the selection toolbar while text is selected' },
+  { keys: '0', action: 'Fit the page in the document' },
   { keys: '?', action: 'Show or hide this list' },
-  { keys: 'Esc', action: 'Close this list, the selection, or a pane' },
+  { keys: 'Esc', action: 'Clear the highlight, close the selection, or a pane' },
 ];
 
 /** Elements whose typing must never be read as a single-letter shortcut. */
@@ -47,6 +50,34 @@ export function shouldIgnoreShortcut(target: unknown): boolean {
 
   if (isContentEditable === true) return true;
   return typeof tagName === 'string' && TEXT_TAGS.has(tagName.toUpperCase());
+}
+
+/**
+ * True when the event target already handles Enter (or Space) itself: a
+ * button, a link, a summary, or anything carrying an interactive ARIA role.
+ * The window-level Enter shortcut must skip these or a focused claim row fires
+ * twice, once from the browser and once from the handler.
+ */
+export function isInteractiveTarget(target: unknown): boolean {
+  if (typeof target !== 'object' || target === null) return false;
+
+  const { tagName, isContentEditable } = target as {
+    tagName?: unknown;
+    isContentEditable?: unknown;
+  };
+
+  if (isContentEditable === true) return true;
+  if (typeof tagName === 'string') {
+    const tag = tagName.toUpperCase();
+    if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') return true;
+  }
+
+  const getAttribute = (target as { getAttribute?: unknown }).getAttribute;
+  if (typeof getAttribute !== 'function') return false;
+
+  // Duck-typed so the check stays testable without a DOM implementation.
+  const role = (getAttribute as (name: string) => unknown).call(target, 'role');
+  return role === 'button' || role === 'link' || role === 'menuitem' || role === 'tab';
 }
 
 /**

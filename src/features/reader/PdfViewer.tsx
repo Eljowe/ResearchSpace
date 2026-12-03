@@ -71,6 +71,12 @@ export interface PdfViewerProps {
   onSelectAnnotation?: ((id: string) => void) | undefined;
   /** Reports a finished text selection inside a page. */
   onTextSelected?: ((selection: TextSelectionSnapshot) => void) | undefined;
+  /**
+   * Reports a user-initiated scroll (wheel, scrollbar drag, arrow keys). A
+   * programmatic jump never calls it, so callers can invalidate a saved offset
+   * without dropping it on their own scroll.
+   */
+  onUserScroll?: (() => void) | undefined;
   /** In-document find controls rendered by the toolbar. */
   find?: PdfFindBarProps | undefined;
   /** Current find matches as page rectangles, painted by the viewer. */
@@ -203,7 +209,6 @@ interface PageSlotProps {
   selectedAnnotationId: string | null | undefined;
   pulseKey: number | undefined;
   onSelectAnnotation: ((id: string) => void) | undefined;
-  onTextSelected: ((selection: TextSelectionSnapshot) => void) | undefined;
   onMeasured: (pageNumber: number, dims: PageSize) => void;
 }
 
@@ -222,7 +227,6 @@ const PageSlot = memo(function PageSlot({
   selectedAnnotationId,
   pulseKey,
   onSelectAnnotation,
-  onTextSelected,
   onMeasured,
 }: PageSlotProps) {
   return (
@@ -241,7 +245,6 @@ const PageSlot = memo(function PageSlot({
             selectedAnnotationId={selectedAnnotationId}
             onSelectAnnotation={onSelectAnnotation}
             pulseKey={pulseKey}
-            onTextSelected={onTextSelected}
             onMeasured={onMeasured}
           />
           <FindMarks marks={marks} scale={scale} />
@@ -274,6 +277,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     selectedAnnotationId,
     onSelectAnnotation,
     onTextSelected,
+    onUserScroll,
     find,
     findHighlights,
     pulseKey,
@@ -629,6 +633,41 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
     scheduleMemorySave();
   };
 
+  /**
+   * Report a finished text selection, once, from the page it started on.
+   *
+   * Listening on the scroll box rather than each page means a drag that ends
+   * over the gap between pages, the scrollbar or a page that unmounted still
+   * reports. The start page is the resolver's ranking hint, never an acceptance
+   * rule: an anchor that spans pages carries the full quote and all rectangles.
+   */
+  const handleSelectionEnd = useCallback(() => {
+    if (onTextSelected === undefined) return;
+    const selection = window.getSelection();
+    if (selection === null || selection.isCollapsed || selection.rangeCount === 0) return;
+
+    const text = selection.toString().trim();
+    if (text.length === 0) return;
+
+    const range = selection.getRangeAt(0);
+    const start = range.startContainer;
+    const startElement = start instanceof Element ? start : (start.parentElement ?? null);
+    const pageElement = startElement?.closest<HTMLElement>('.pdf-page[data-page]') ?? null;
+    if (pageElement === null) return;
+
+    const page = Number(pageElement.dataset.page);
+    if (!Number.isFinite(page)) return;
+
+    const box = range.getBoundingClientRect();
+    if (box.width === 0 && box.height === 0) return;
+
+    onTextSelected({
+      text,
+      page,
+      rect: { left: box.left, top: box.top, width: box.width, height: box.height },
+    });
+  }, [onTextSelected]);
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
 
@@ -653,6 +692,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
 
     event.preventDefault();
     element.scrollBy({ top: dy, left: dx, behavior: 'auto' });
+    onUserScroll?.();
   };
 
   const rectsByPage = useMemo(() => {
@@ -760,6 +800,15 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
         role="document"
         aria-label="PDF document"
         onScroll={handleScroll}
+        onMouseUp={handleSelectionEnd}
+        onKeyUp={handleSelectionEnd}
+        onWheel={() => onUserScroll?.()}
+        onPointerDown={(event) => {
+          // A scrollbar drag targets the scroll box itself; a press on a page
+          // is a selection or a highlight click, which clears the highlight
+          // through its own path.
+          if (event.target === event.currentTarget) onUserScroll?.();
+        }}
         onKeyDown={handleKeyDown}
       >
         <div className="pdf-pages" style={{ height: contentHeight }}>
@@ -784,7 +833,6 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(function Pd
                 selectedAnnotationId={selectedAnnotationId}
                 pulseKey={pulseKey}
                 onSelectAnnotation={onSelectAnnotation}
-                onTextSelected={onTextSelected}
                 onMeasured={handleMeasured}
               />
             );

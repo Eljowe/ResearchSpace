@@ -90,6 +90,24 @@ export function notesForSource(
   });
 }
 
+/**
+ * The cite source the composer marks a saved note with, but only while the
+ * library row belongs to the open paper.
+ *
+ * `getSourceOverview` answers one navigation behind the route, so a paper switch
+ * briefly leaves the previous paper's row in state. Handing that row to the
+ * composer wrote the previous paper's cite key into a note about the new paper;
+ * a mismatch therefore yields no source, which the composer treats as "not in
+ * the library" instead of guessing.
+ */
+export function refSourceForPaper(
+  overview: { id: string; citeKey: string } | null,
+  effectiveSourceId: string,
+): NoteRefSource | null {
+  if (overview === null || overview.id !== effectiveSourceId) return null;
+  return { id: overview.id, citeKey: overview.citeKey };
+}
+
 /** The panel's visible state, with loading and failure taking precedence. */
 export function readerNotesStatus(input: {
   loading: boolean;

@@ -23,6 +23,7 @@ import { ArchiveIcon, PencilIcon } from '../../components/Icons';
 import { describeError } from '../../lib/errors';
 import { PROJECT_NAME_MAX_LENGTH, type ProjectRecord } from '../../services/contracts';
 import { createProject } from '../../services/projects';
+import { useCloseOnDialogOpen } from '../library/modalStack';
 import {
   activeProjectOf,
   archiveProject,
@@ -104,6 +105,13 @@ export function NewProjectForm({
   return (
     <form
       onSubmit={submit}
+      onKeyDown={(event) => {
+        // Escape cancels the inline form without closing the menu that holds it.
+        if (event.key !== 'Escape' || onCancel === undefined) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+      }}
       style={{ display: 'grid', gap: compact ? 4 : 6 }}
       aria-label="New project"
     >
@@ -206,6 +214,12 @@ export function ProjectActions({ project }: { project: ProjectRecord }) {
     return (
       <form
         onSubmit={submitRename}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || busy) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setMode('idle');
+        }}
         aria-label={`Rename ${project.name}`}
         style={{ display: 'grid', gap: 4 }}
       >
@@ -246,7 +260,17 @@ export function ProjectActions({ project }: { project: ProjectRecord }) {
 
   if (mode === 'archive') {
     return (
-      <div role="group" aria-label={`Archive ${project.name}`} style={{ display: 'grid', gap: 4 }}>
+      <div
+        role="group"
+        aria-label={`Archive ${project.name}`}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || busy) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setMode('idle');
+        }}
+        style={{ display: 'grid', gap: 4 }}
+      >
         <p className="field__hint" style={{ margin: 0 }}>
           Archive “{project.name}”? Its papers and notes stay in the library.
         </p>
@@ -691,6 +715,10 @@ export function ProjectChip() {
     setCreating(false);
   }, []);
 
+  // A dialog opening above the chip (a drag-and-drop import) must not leave this
+  // menu floating over the backdrop. It also sits below the dialog layer.
+  useCloseOnDialogOpen(open, close);
+
   const choose = (id: string | null): void => {
     close();
     void setActiveProject(id);
@@ -814,7 +842,7 @@ export function ProjectChip() {
             position: 'absolute',
             top: 'calc(100% + 6px)',
             right: 0,
-            zIndex: 70,
+            zIndex: 45,
             display: 'grid',
             gap: 2,
             minWidth: 240,

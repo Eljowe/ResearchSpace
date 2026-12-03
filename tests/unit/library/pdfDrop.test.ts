@@ -14,6 +14,7 @@ vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: getCurrentWebview
 import {
   classifyDrop,
   listenForPdfDrops,
+  skippedDropText,
   type DropOutcome,
 } from '../../../src/features/library/pdfDrop';
 
@@ -100,6 +101,28 @@ describe('classifyDrop', () => {
     },
   ])('reads $label', ({ payload, expected }) => {
     expect(classifyDrop(payload)).toEqual(expected);
+  });
+});
+
+describe('skippedDropText', () => {
+  it.each<{ label: string; skipped: number; expected: string | null }>([
+    {
+      label: 'nothing skipped',
+      skipped: 0,
+      expected: null,
+    },
+    {
+      label: 'one skipped item',
+      skipped: 1,
+      expected: 'Only PDF files can be imported; 1 dropped item was skipped.',
+    },
+    {
+      label: 'several skipped items, such as a folder and a text file',
+      skipped: 3,
+      expected: 'Only PDF files can be imported; 3 dropped items were skipped.',
+    },
+  ])('words $label', ({ skipped, expected }) => {
+    expect(skippedDropText(skipped)).toBe(expected);
   });
 });
 

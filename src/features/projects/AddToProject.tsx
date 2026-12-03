@@ -7,6 +7,7 @@
  */
 
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -22,6 +23,7 @@ import { addProjectSource, listProjectSources } from '../../services/projects';
 import { listSources } from '../../services/sources';
 import { sourceFromRow } from '../export/exportModel';
 import { NewProjectForm, visibleProjects } from './ProjectSwitcher';
+import { useCloseOnDialogOpen } from '../library/modalStack';
 import { refreshProjects, useProjects } from './projectStore';
 
 function errorText(caught: unknown): string {
@@ -38,8 +40,8 @@ const MENU_MIN_HEIGHT = 160;
 const MENU_EDGE_GAP = 8;
 /** Gap between the panel and the trigger. */
 const MENU_TRIGGER_GAP = 8;
-/** Above the top bar's own menus, which sit at 70. */
-const MENU_Z_INDEX = 80;
+/** Below the dialog layer (50-60), above the selection toolbar (40). */
+const MENU_Z_INDEX = 45;
 
 interface MenuPosition {
   top: number;
@@ -105,6 +107,11 @@ export interface AddToProjectButtonProps {
    * trigger at the right of its box opens the panel inward instead of clipping.
    */
   align?: 'start' | 'end';
+  /**
+   * Tab order for the trigger. A library row passes -1 unless its row holds the
+   * roving tab stop, so a row costs one stop instead of one per control.
+   */
+  tabIndex?: number;
   onAdded?: () => void;
 }
 
@@ -116,6 +123,7 @@ export function AddToProjectButton({
   showCount = false,
   compact = false,
   align = 'start',
+  tabIndex,
   onAdded,
 }: AddToProjectButtonProps) {
   const state = useProjects();
@@ -130,6 +138,15 @@ export function AddToProjectButton({
   const panelRef = useRef<HTMLDivElement>(null);
   const [menuPosition, setMenuPosition] = useState<MenuPosition | null>(null);
   const options = visibleProjects(state);
+
+  const close = useCallback((): void => {
+    setOpen(false);
+    setCreating(false);
+  }, []);
+
+  // A dialog opening above the menu (a drag-and-drop import) closes it rather
+  // than leaving it floating over the backdrop.
+  useCloseOnDialogOpen(open, close);
 
   useEffect(() => {
     if (!showCount) return undefined;
@@ -344,6 +361,7 @@ export function AddToProjectButton({
         aria-expanded={open}
         aria-label={label ?? triggerText}
         title={title}
+        tabIndex={tabIndex}
         style={compact ? { paddingInline: 8 } : undefined}
         disabled={busy}
         onClick={() => {

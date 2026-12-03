@@ -97,6 +97,10 @@ for (const [width, height] of [
     await save.click();
     await expect(page.getByText('Metadata saved.', { exact: true }).first()).toBeVisible();
 
+    // The form's own save refresh must not blank a DOI that `cslFromSource`
+    // cannot carry; the field still shows what the user saved.
+    await expect(form.getByLabel('DOI', { exact: true })).toHaveValue(WIDE_DOI);
+
     // The saved title is now the 300-character one above the form: two lines,
     // ellipsised, with the full text still available to the pointer.
     const title = inspector.locator('.library-inspector__title');

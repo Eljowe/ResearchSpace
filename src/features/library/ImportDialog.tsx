@@ -43,7 +43,7 @@ import { createImportQueue, type ImportQueue } from '../../services/importQueue'
 import { addProjectSource } from '../../services/projects';
 import { visibleProjects } from '../projects/ProjectSwitcher';
 import { refreshProjects, useProjects } from '../projects/projectStore';
-import { listenForPdfDrops } from './pdfDrop';
+import { listenForPdfDrops, skippedDropText } from './pdfDrop';
 import { useEscapeToClose } from './modalStack';
 import './import.css';
 
@@ -52,6 +52,8 @@ export interface ImportDialogProps {
   initialPaths?: readonly string[];
   /** Files dropped on the Library page in browser mode. */
   initialFiles?: readonly File[];
+  /** Non-PDF items the page's drop skipped before it opened this dialog. */
+  initialSkipped?: number;
   /** Called once per job that reached a final state. */
   onFinished?: (job: ImportJob) => void;
   /** Opens the existing duplicate flow for a `duplicate` row. */
@@ -100,13 +102,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/** One issue row for a drop that held no PDFs, so it is visible, not silent. */
-function skippedDropText(skipped: number): string {
-  return skipped === 1
-    ? 'Only PDF files can be imported; 1 dropped item was skipped.'
-    : `Only PDF files can be imported; ${skipped} dropped items were skipped.`;
 }
 
 function statusColor(status: ImportJob['status']): string {
@@ -211,6 +206,7 @@ function QueueRow({ job, onRetry, onReview, onOpen }: QueueRowProps) {
 export default function ImportDialog({
   initialPaths,
   initialFiles,
+  initialSkipped,
   onFinished,
   onDuplicate,
   onOpen,
@@ -247,6 +243,7 @@ export default function ImportDialog({
   const pathInputRef = useRef<HTMLTextAreaElement>(null);
   const initialFilesRef = useRef<readonly File[]>(initialFiles ?? []);
   const initialPathsRef = useRef<readonly string[]>(initialPaths ?? []);
+  const initialSkippedRef = useRef(initialSkipped ?? 0);
 
   const [jobs, setJobs] = useState<readonly ImportJob[]>([]);
   const [tab, setTab] = useState<Tab>('files');
@@ -373,6 +370,11 @@ export default function ImportDialog({
       queue.addPaths(paths, projectId);
     }
     if (files.length > 0) void addFiles(files);
+
+    // The page dropped PDFs and something else together: the PDFs are queued
+    // above, the rest is reported here instead of vanishing.
+    const skippedMessage = skippedDropText(initialSkippedRef.current);
+    if (skippedMessage !== null) setIssues([skippedMessage]);
   }, [queue, addFiles, rememberTargetName]);
 
   // In Tauri the OS owns drag and drop; the webview reports real paths. A
@@ -393,7 +395,8 @@ export default function ImportDialog({
             rememberTargetName(targetProjectRef.current);
             queue.addPaths(outcome.paths, targetProjectRef.current);
           } else if (outcome.skipped > 0) {
-            setIssues([skippedDropText(outcome.skipped)]);
+            const skippedMessage = skippedDropText(outcome.skipped);
+            setIssues(skippedMessage === null ? [] : [skippedMessage]);
           }
           break;
         case 'dragging':

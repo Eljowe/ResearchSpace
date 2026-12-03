@@ -1,10 +1,4 @@
-import {
-  useRef,
-  type CSSProperties,
-  type KeyboardEvent,
-  type MouseEvent,
-  type PointerEvent,
-} from 'react';
+import { type CSSProperties, type KeyboardEvent } from 'react';
 import type { AnchorRect } from '../../lib/anchor/types';
 import { rectToViewport } from '../../lib/readerViewport';
 import type { AnnotationColor } from '../../services/contracts';
@@ -12,9 +6,7 @@ import {
   annotationAccessibleLabel,
   annotationColorSpec,
   interactiveRects,
-  isPlainClick,
   type AnnotationColorSpec,
-  type PointerPoint,
 } from './annotationModel';
 
 /** One annotation's rectangles for a single page, in PDF points. */
@@ -31,6 +23,8 @@ export interface AnnotationLayerProps {
   scale: number;
   /** The annotation the rail inspector is editing, outlined on the page. */
   selectedId?: string | null | undefined;
+  /** The annotation under the pointer, outlined like a hover. */
+  hoveredId?: string | null | undefined;
   /** Selects one annotation; the rail inspector opens its editor. */
   onSelect?: ((id: string) => void) | undefined;
 }
@@ -55,41 +49,22 @@ function hitStyle(rect: AnchorRect, scale: number, spec: AnnotationColorSpec): C
  * Translucent highlight rectangles, one per annotation line, using the same
  * page-point -> CSS-pixel transform as `AnchorOverlay`.
  *
- * A highlight is a page-level control (UX section 5.3): every rect of an
- * annotation selects it with the pointer, while only the first rect is a
- * button with a name and a Tab stop, so a three-line highlight costs one Tab
- * rather than three. The container stays `pointer-events: none`; only the
- * rects take the pointer, and the text layer below keeps working for drags
- * that start elsewhere. Overlapping annotations resolve to the topmost rect,
- * which is the last one painted and therefore the click target.
+ * A highlight is a page-level control (UX section 5.3), but the paint itself is
+ * not the hit target: every rect is `pointer-events: none`, so a drag that
+ * starts on a highlight still selects the text under it. The page container
+ * hit-tests the click point against these rectangles (and reports which one the
+ * pointer is over), which also lets overlapping highlights cycle on repeated
+ * clicks. Only the first rect of an annotation is a button with a name and a
+ * Tab stop, so a three-line highlight costs one Tab rather than three.
  */
 export function AnnotationLayer({
   annotations,
   scale,
   selectedId = null,
+  hoveredId = null,
   onSelect,
 }: AnnotationLayerProps) {
-  /** The press behind the current gesture; a click ending a drag must not select. */
-  const press = useRef<{ id: string; point: PointerPoint } | null>(null);
-
   if (annotations.length === 0) return null;
-
-  const handlePointerDown = (id: string, event: PointerEvent<HTMLElement>): void => {
-    // Recording only: cancelling pointerdown would break selecting the text
-    // under a highlight by dragging from elsewhere.
-    if (event.button !== 0) return;
-    press.current = { id, point: { x: event.clientX, y: event.clientY } };
-  };
-
-  const handleClick = (id: string, event: MouseEvent<HTMLElement>): void => {
-    const start = press.current;
-    press.current = null;
-    // No preventDefault: the click never claims the browser selection.
-    if (start !== null && start.id === id) {
-      if (!isPlainClick(start.point, { x: event.clientX, y: event.clientY })) return;
-    }
-    onSelect?.(id);
-  };
 
   const handleKeyDown = (id: string, event: KeyboardEvent<HTMLElement>): void => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -107,9 +82,14 @@ export function AnnotationLayer({
         if (first === null) return [];
 
         const selected = annotation.id === selectedId;
-        const className = selected
-          ? 'pdf-annotation-hit pdf-annotation-hit--selected'
-          : 'pdf-annotation-hit';
+        const hovered = annotation.id === hoveredId;
+        const className = [
+          'pdf-annotation-hit',
+          hovered ? 'pdf-annotation-hit--hover' : '',
+          selected ? 'pdf-annotation-hit--selected' : '',
+        ]
+          .filter((name) => name.length > 0)
+          .join(' ');
         // The page comes from the rects actually painted here, so a
         // multi-page annotation still names the page its target sits on.
         const label = annotationAccessibleLabel(first.page, annotation.quote);
@@ -125,22 +105,18 @@ export function AnnotationLayer({
             aria-current={selected ? 'true' : undefined}
             data-annotation-id={annotation.id}
             style={hitStyle(first, scale, spec)}
-            onPointerDown={(event) => handlePointerDown(annotation.id, event)}
-            onClick={(event) => handleClick(annotation.id, event)}
             onKeyDown={(event) => handleKeyDown(annotation.id, event)}
           />,
           ...others.map((rect, index) => (
             <span
               // The first rect already names this annotation for assistive
-              // tech, so the other lines are pointer-only duplicates.
+              // tech, so the other lines are painted duplicates.
               key={`${annotation.id}-line-${index + 1}`}
               className={className}
               aria-hidden="true"
               tabIndex={-1}
               data-annotation-id={annotation.id}
               style={hitStyle(rect, scale, spec)}
-              onPointerDown={(event) => handlePointerDown(annotation.id, event)}
-              onClick={(event) => handleClick(annotation.id, event)}
             />
           )),
         ];

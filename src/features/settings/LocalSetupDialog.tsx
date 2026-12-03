@@ -15,6 +15,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { approxModelDownloadBytes, approxSetupDiskGb, formatBytes } from './localSetupModel';
+import { useEscapeToClose } from '../library/modalStack';
 
 export interface LocalSetupDialogProps {
   /** The model the setup pulls. */
@@ -79,15 +80,8 @@ export default function LocalSetupDialog({
     };
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  // Part of the shared dialog stack, so Escape closes only the top surface.
+  useEscapeToClose(onClose);
 
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.key !== 'Tab') return;

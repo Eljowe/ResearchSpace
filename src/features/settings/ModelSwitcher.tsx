@@ -17,6 +17,7 @@ import { isTauriRuntime } from '../../services/ipc';
 import type { ProviderId } from '../../services/llm/provider';
 import { getLocalServiceStatus } from '../../services/localRuntime';
 import { getKeyStatus, saveLlmSettings } from '../../services/settings';
+import { useCloseOnDialogOpen } from '../library/modalStack';
 import {
   effectiveModelLabel,
   providerLabelForId,
@@ -32,6 +33,10 @@ import { modelSwitchPlan } from './modelChoice';
 
 export interface ModelSwitcherProps {
   settings: LlmSettings | null;
+  /** Set when the shell's first settings read failed; offers a retry. */
+  settingsError: ErrorLike | null;
+  /** Asks the shell to read the settings again. */
+  onRetrySettings: () => void;
 }
 
 type Availability =
@@ -46,7 +51,7 @@ const MENU_PANEL_STYLE = {
   position: 'absolute',
   top: 'calc(100% + 6px)',
   right: 0,
-  zIndex: 70,
+  zIndex: 45,
   display: 'grid',
   gap: 2,
   width: 320,
@@ -64,7 +69,7 @@ const ERROR_LINE_STYLE = {
   color: 'var(--danger)',
 } as const;
 
-export function ModelSwitcher({ settings }: ModelSwitcherProps) {
+export function ModelSwitcher({ settings, settingsError, onRetrySettings }: ModelSwitcherProps) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [availability, setAvailability] = useState<Availability>({ status: 'loading' });
@@ -81,14 +86,21 @@ export function ModelSwitcher({ settings }: ModelSwitcherProps) {
   // Until the shell's first settings read lands, the provider is unknown: the
   // pill must not claim "Offline" for a configuration it has not seen yet.
   const status = settings === null ? null : topbarStatusLabel(provider, model);
-  const triggerTitle =
-    status === null
+  // A failed first read must not leave the pill on "Checking models…" forever.
+  const settingsUnavailable = settings === null && settingsError !== null;
+  const triggerTitle = settingsUnavailable
+    ? `Model settings could not be read: ${errorMessage(settingsError)}`
+    : status === null
       ? 'Checking which model providers are available'
       : `${providerLabelForId(provider)} — ${effectiveModelLabel(provider, model)}`;
 
   const close = useCallback((): void => {
     setOpen(false);
   }, []);
+
+  // A dialog opening above the top bar (a drag-and-drop import) closes this
+  // menu instead of leaving it floating over the backdrop.
+  useCloseOnDialogOpen(open, close);
 
   const load = useCallback(async (): Promise<void> => {
     const token = requestRef.current + 1;
@@ -240,7 +252,7 @@ export function ModelSwitcher({ settings }: ModelSwitcherProps) {
   // Entries that cannot be saved yet are not offered: `settings === null` keeps
   // the menu in its loading state instead of showing choices that would fail.
   const menuReady = availability.status === 'ready' && settings !== null;
-  const menuChecking = !menuReady && availability.status !== 'failed';
+  const menuChecking = !menuReady && availability.status !== 'failed' && !settingsUnavailable;
 
   const groups: CatalogGroup[] = menuReady
     ? modelCatalog({
@@ -263,9 +275,11 @@ export function ModelSwitcher({ settings }: ModelSwitcherProps) {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={
-          status === null
-            ? 'Model: checking which providers are available. Choose another model.'
-            : `Model: ${status.text}. Choose another model.`
+          settingsUnavailable
+            ? 'Model: settings unavailable. Choose to try again.'
+            : status === null
+              ? 'Model: checking which providers are available. Choose another model.'
+              : `Model: ${status.text}. Choose another model.`
         }
         onClick={() => {
           if (open) close();
@@ -280,7 +294,11 @@ export function ModelSwitcher({ settings }: ModelSwitcherProps) {
       >
         <span className="dot" aria-hidden="true" />
         <span className="topbar__status__label">
-          {status === null ? 'Checking models…' : status.text}
+          {settingsUnavailable
+            ? 'Models unavailable'
+            : status === null
+              ? 'Checking models…'
+              : status.text}
         </span>
         <span className="topbar__status__caret" aria-hidden="true">
           ▾
@@ -304,6 +322,23 @@ export function ModelSwitcher({ settings }: ModelSwitcherProps) {
             <p className="field__hint" role="status" style={{ margin: 0, padding: '4px 6px' }}>
               Checking what you can use…
             </p>
+          ) : null}
+
+          {settingsUnavailable ? (
+            <div role="alert" style={{ display: 'grid', gap: 6, padding: '4px 6px' }}>
+              <p className="field__hint" style={{ margin: 0 }}>
+                The model settings could not be read. {errorMessage(settingsError)}
+              </p>
+              <details className="field__hint" style={{ margin: 0 }}>
+                <summary>Error details</summary>
+                <p className="mono" style={{ margin: '4px 0 0' }}>
+                  {settingsError.code}
+                </p>
+              </details>
+              <button type="button" className="btn btn--sm" onClick={onRetrySettings}>
+                Try again
+              </button>
+            </div>
           ) : null}
 
           {availability.status === 'failed' ? (

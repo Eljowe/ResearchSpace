@@ -86,6 +86,11 @@ export interface PaperRowProps {
    * pending write before the reader route takes over.
    */
   onBeforeOpen?: () => void;
+  /**
+   * The row's Edit action. It selects the paper and reveals the inspector, and
+   * pressing it again on the selected row closes the inspector.
+   */
+  onEdit: (id: string) => void;
 }
 
 /** One fixed-height library row; the table renders only the visible window. */
@@ -98,8 +103,14 @@ export default function PaperRow({
   onToggleChecked,
   projectScoped = false,
   onBeforeOpen,
+  onEdit,
 }: PaperRowProps) {
   const title = row.title.length > 0 ? row.title : 'untitled paper';
+  /**
+   * Row descendants follow the roving tab stop: only the tabbable row's controls
+   * are in the tab order, so one row costs one tab stop instead of four.
+   */
+  const controlTabIndex = tabbable ? 0 : -1;
 
   return (
     <tr
@@ -119,6 +130,7 @@ export default function PaperRow({
           className="library-table__check"
           checked={checked}
           aria-label={`Select ${title}`}
+          tabIndex={controlTabIndex}
           onChange={() => onToggleChecked(row.id)}
           onClick={(event) => event.stopPropagation()}
         />
@@ -128,6 +140,7 @@ export default function PaperRow({
           className="source-title truncate"
           to={`/reader/${row.id}`}
           title={row.title}
+          tabIndex={controlTabIndex}
           onClick={(event) => {
             event.stopPropagation();
             onBeforeOpen?.();
@@ -185,9 +198,10 @@ export default function PaperRow({
             className="btn btn--sm"
             aria-label="Edit metadata"
             aria-pressed={selected}
+            tabIndex={controlTabIndex}
             onClick={(event) => {
               event.stopPropagation();
-              onSelect(row.id);
+              onEdit(row.id);
             }}
           >
             {selected ? 'Editing' : 'Edit'}
@@ -199,6 +213,7 @@ export default function PaperRow({
             triggerText={projectScoped ? 'Add to another project' : 'Add to project'}
             compact
             align="end"
+            tabIndex={controlTabIndex}
           />
         </div>
       </td>

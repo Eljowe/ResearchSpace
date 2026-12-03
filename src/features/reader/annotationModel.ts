@@ -219,6 +219,22 @@ export interface PointerPoint {
 export const CLICK_DRAG_THRESHOLD_PX = 4;
 
 /**
+ * The press point a click gesture is measured from.
+ *
+ * Pointer and mouse events report `clientX`/`clientY` in client (CSS) pixels,
+ * and the release passed to `isPlainClick` is in that same space, so the press
+ * must stay there too. Scaling or offsetting it into page points here would
+ * shift every press by the page origin and divide by the zoom, making a still
+ * click look like a drag and killing highlight selection.
+ */
+export function pressPointFrom(event: {
+  readonly clientX: number;
+  readonly clientY: number;
+}): PointerPoint {
+  return { x: event.clientX, y: event.clientY };
+}
+
+/**
  * True when press and release stayed inside the click threshold on both axes.
  * The annotation layer uses it so a text-selection drag that ends on a
  * highlight does not also select that highlight.
@@ -229,6 +245,64 @@ export function isPlainClick(
   threshold = CLICK_DRAG_THRESHOLD_PX,
 ): boolean {
   return Math.abs(end.x - start.x) <= threshold && Math.abs(end.y - start.y) <= threshold;
+}
+
+/** A highlight rectangle in page points; `AnchorRect` is assignable to it. */
+export interface HitRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** One painted annotation and the rectangles it owns on the hit-tested page. */
+export interface AnnotationHitCandidate {
+  id: string;
+  rects: readonly HitRect[];
+}
+
+/** True when a page-space point falls inside a rectangle (edges inclusive). */
+export function rectContainsPoint(rect: HitRect, point: PointerPoint): boolean {
+  return (
+    point.x >= rect.x &&
+    point.x <= rect.x + rect.w &&
+    point.y >= rect.y &&
+    point.y <= rect.y + rect.h
+  );
+}
+
+/**
+ * Annotations under a page-space point, topmost first. Paint order is the
+ * stacking order, so the last annotation painted is the one the pointer sees;
+ * overlapping highlights therefore need a click cycle to reach the ones below.
+ */
+export function annotationsAtPoint<T extends AnnotationHitCandidate>(
+  annotations: readonly T[],
+  point: PointerPoint,
+): T[] {
+  const hits: T[] = [];
+  for (let index = annotations.length - 1; index >= 0; index -= 1) {
+    const annotation = annotations[index];
+    if (annotation === undefined) continue;
+    if (annotation.rects.some((rect) => rectContainsPoint(rect, point))) hits.push(annotation);
+  }
+  return hits;
+}
+
+/**
+ * Which stacked annotation a click selects. The topmost is the first choice;
+ * when the current selection is already part of the stack, the next one down
+ * wins (wrapping at the bottom), so repeated clicks on an overlap cycle through
+ * every highlight instead of being stuck on the top rectangle.
+ */
+export function cycleAnnotationHit(
+  ids: readonly string[],
+  currentId: string | null,
+): string | null {
+  if (ids.length === 0) return null;
+  const index = currentId === null ? -1 : ids.indexOf(currentId);
+  if (index < 0) return ids[0] ?? null;
+  return ids[(index + 1) % ids.length] ?? null;
 }
 
 /**

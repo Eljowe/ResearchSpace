@@ -5,6 +5,7 @@ import {
   filterLibraryRows,
   LIBRARY_OVERSCAN,
   LIBRARY_ROW_HEIGHT,
+  libraryCommand,
   nextRowIndex,
   rowFromSource,
   scopeSourcesToProject,
@@ -329,6 +330,56 @@ describe('nextRowIndex', () => {
     expect(nextRowIndex(0, -1, 3)).toBe(0);
     expect(nextRowIndex(1, -1, 3)).toBe(0);
     expect(nextRowIndex(0, 1, 0)).toBe(-1);
+  });
+});
+
+describe('libraryCommand', () => {
+  const none = { focusedRowId: null, selectedId: null, controlFocused: false } as const;
+
+  it('acts on the focused row even when nothing is selected', () => {
+    // Escape closes the inspector and clears the selection; the first row still
+    // holds the tab stop, so Enter and `x` must use it.
+    const focused = { ...none, focusedRowId: 'src-1' };
+    expect(libraryCommand({ ...focused, key: 'Enter' })).toEqual({ kind: 'open', id: 'src-1' });
+    expect(libraryCommand({ ...focused, key: 'o' })).toEqual({ kind: 'open', id: 'src-1' });
+    expect(libraryCommand({ ...focused, key: 'x' })).toEqual({ kind: 'check', id: 'src-1' });
+    expect(libraryCommand({ ...focused, key: 'j' })).toEqual({
+      kind: 'move',
+      from: 'src-1',
+      delta: 1,
+    });
+  });
+
+  it('prefers the focused row over the selection and falls back to it', () => {
+    const both = {
+      key: 'Enter',
+      focusedRowId: 'src-2',
+      selectedId: 'src-1',
+      controlFocused: false,
+    };
+    expect(libraryCommand(both)).toEqual({ kind: 'open', id: 'src-2' });
+    expect(libraryCommand({ ...both, focusedRowId: null })).toEqual({ kind: 'open', id: 'src-1' });
+  });
+
+  it('leaves Enter and `o` to a focused row control', () => {
+    const control = { focusedRowId: 'src-1', selectedId: 'src-1', controlFocused: true };
+    expect(libraryCommand({ ...control, key: 'Enter' })).toEqual({ kind: 'none' });
+    expect(libraryCommand({ ...control, key: 'o' })).toEqual({ kind: 'none' });
+    // j/k and `x` belong to the list whatever control holds the focus.
+    expect(libraryCommand({ ...control, key: 'x' })).toEqual({ kind: 'check', id: 'src-1' });
+    expect(libraryCommand({ ...control, key: 'j' })).toEqual({
+      kind: 'move',
+      from: 'src-1',
+      delta: 1,
+    });
+  });
+
+  it('ignores the list keys when no row applies', () => {
+    expect(libraryCommand({ ...none, key: 'Enter' })).toEqual({ kind: 'none' });
+    expect(libraryCommand({ ...none, key: 'o' })).toEqual({ kind: 'none' });
+    expect(libraryCommand({ ...none, key: 'x' })).toEqual({ kind: 'none' });
+    expect(libraryCommand({ ...none, key: 'j' })).toEqual({ kind: 'move', from: null, delta: 1 });
+    expect(libraryCommand({ ...none, key: 'Escape' })).toEqual({ kind: 'none' });
   });
 });
 

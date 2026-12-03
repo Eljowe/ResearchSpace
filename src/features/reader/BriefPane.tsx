@@ -205,6 +205,11 @@ const ACK_PANEL_STYLE = {
   background: 'var(--panel-2)',
 } as const;
 
+/** The user's motion preference, read at the moment of the scroll. */
+function prefersReducedMotion(): boolean {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 function recordFor(
   state: BriefPaneState,
   ready: GroundedBriefReady | null,
@@ -252,6 +257,28 @@ export function BriefPane({
 }: BriefPaneProps) {
   const [ack, setAck] = useState<PrivacyAck>(() => readAck(window.localStorage));
   const [ackOpen, setAckOpen] = useState(false);
+  /** Which run the consent panel resumes once the user accepts. */
+  const [ackAction, setAckAction] = useState<'generate' | 'per-section'>('generate');
+  /**
+   * The consent gate is inserted above whatever the scroll container already
+   * shows; scrolled down, it used to open off screen with focus left on the
+   * Generate button. Opening it scrolls it into view and puts focus on it, so
+   * both the sighted and the screen-reader user are taken to the question.
+   */
+  const ackRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!ackOpen) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      const panel = ackRef.current;
+      if (panel === null) return;
+      panel.scrollIntoView({
+        block: 'nearest',
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      });
+      panel.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [ackOpen]);
   /**
    * The active kind filter. It lasts for the session (UX 5.2), narrows claim
    * rows only, and leaves jump-to-claim, the active claim, the section rail and
@@ -400,10 +427,27 @@ export function BriefPane({
   function requestGenerate(): void {
     if (providerResolving) return;
     if (providerNeedsAck) {
+      setAckAction('generate');
       setAckOpen(true);
       return;
     }
     onGenerate();
+  }
+
+  /**
+   * The section-by-section run sends paper text to the same provider, so it
+   * goes through the one consent gate as a full generation (UX 5.2). A brief
+   * restored from another provider would otherwise reach the network before
+   * the acknowledgement.
+   */
+  function requestPerSection(): void {
+    if (providerResolving || onGeneratePerSection === undefined) return;
+    if (providerNeedsAck) {
+      setAckAction('per-section');
+      setAckOpen(true);
+      return;
+    }
+    onGeneratePerSection();
   }
 
   function confirmAck(): void {
@@ -413,6 +457,10 @@ export function BriefPane({
       // Consent still applies for this session when storage is blocked.
     }
     setAckOpen(false);
+    if (ackAction === 'per-section' && onGeneratePerSection !== undefined) {
+      onGeneratePerSection();
+      return;
+    }
     onGenerate();
   }
 
@@ -740,7 +788,7 @@ export function BriefPane({
                   type="button"
                   className="btn btn--sm"
                   disabled={busy || providerResolving}
-                  onClick={onGeneratePerSection}
+                  onClick={requestPerSection}
                 >
                   {perSectionAction.label}
                 </button>
@@ -799,19 +847,32 @@ export function BriefPane({
 
       <div className="brief__scroll">
         {ackOpen ? (
-          <div role="group" aria-labelledby="brief-ack-line" style={ACK_PANEL_STYLE}>
-            <p className="field__hint" id="brief-ack-line" style={{ margin: 0 }}>
-              {ackLineFor(provider.label, providerModel)}
+          <>
+            <p className="sr-only" role="status">
+              Consent is required before this paper&apos;s text is sent to {provider.label}.
             </p>
-            <div className="form-row" style={{ marginTop: 8 }}>
-              <button type="button" className="btn btn--primary btn--sm" onClick={confirmAck}>
-                Send text and generate
-              </button>
-              <button type="button" className="btn btn--sm" onClick={() => setAckOpen(false)}>
-                Cancel
-              </button>
+            <div
+              ref={ackRef}
+              // Focused programmatically when it opens; the label is the line a
+              // screen reader reads on arrival.
+              role="group"
+              aria-labelledby="brief-ack-line"
+              tabIndex={-1}
+              style={ACK_PANEL_STYLE}
+            >
+              <p className="field__hint" id="brief-ack-line" style={{ margin: 0 }}>
+                {ackLineFor(provider.label, providerModel)}
+              </p>
+              <div className="form-row" style={{ marginTop: 8 }}>
+                <button type="button" className="btn btn--primary btn--sm" onClick={confirmAck}>
+                  Send text and generate
+                </button>
+                <button type="button" className="btn btn--sm" onClick={() => setAckOpen(false)}>
+                  Cancel
+                </button>
+              </div>
             </div>
-          </div>
+          </>
         ) : null}
 
         {regenerateFailure === undefined ? null : (

@@ -13,6 +13,10 @@ export interface TagEditorProps {
   sourceId: string;
   /** Tags of the selected row; the page remounts this editor per source. */
   initialTags: readonly string[];
+  /** The uncommitted add-field text restored after a deselection. */
+  initialDraft?: string;
+  /** Called on every keystroke, so the page can keep the text across a deselection. */
+  onDraftChange?: (draft: string) => void;
   /** Called after a successful save so the library rows can refresh. */
   onSaved?: (sourceId: string, tags: string[]) => void;
 }
@@ -27,12 +31,23 @@ type Feedback = { tone: 'notice' | 'error'; message: string } | null;
  * saving, and a full list reports the 50-tag limit. A failed save restores the
  * previous list and shows the command's message.
  */
-export default function TagEditor({ sourceId, initialTags, onSaved }: TagEditorProps) {
+export default function TagEditor({
+  sourceId,
+  initialTags,
+  initialDraft,
+  onDraftChange,
+  onSaved,
+}: TagEditorProps) {
   const fieldId = useId();
   const [tags, setTags] = useState<string[]>(() => [...initialTags]);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(initialDraft ?? '');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>(null);
+
+  const updateDraft = (value: string): void => {
+    setDraft(value);
+    onDraftChange?.(value);
+  };
 
   const persist = async (next: string[], previous: string[]): Promise<void> => {
     setSaving(true);
@@ -77,6 +92,7 @@ export default function TagEditor({ sourceId, initialTags, onSaved }: TagEditorP
     }
 
     setDraft('');
+    onDraftChange?.('');
     void persist(result.tags, tags);
   };
 
@@ -127,7 +143,7 @@ export default function TagEditor({ sourceId, initialTags, onSaved }: TagEditorP
           id={`${fieldId}-input`}
           className="input"
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => updateDraft(event.target.value)}
           placeholder="e.g. methods"
           autoComplete="off"
           disabled={saving}

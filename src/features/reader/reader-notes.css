@@ -151,6 +151,17 @@
   white-space: nowrap;
 }
 
+/* A draft an earlier failed save kept; the editor retries it on open. */
+.reader-notes__draft-flag {
+  justify-self: start;
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--warning);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 .reader-notes__editor {
   display: grid;
   gap: 8px;
@@ -224,15 +235,18 @@
 /*
  * PDF highlight hit targets.
  *
- * A highlight is a page-level control (UX section 5.3). Geometry and fill stay
- * inline on the rects because they come from PDF points; the outline states
- * live here so hover, keyboard focus and the selected annotation can
- * strengthen an outline that an inline shorthand would otherwise pin.
+ * A highlight is a page-level control (UX section 5.3), but the painted rects
+ * are not the hit target: they are `pointer-events: none` so a drag that starts
+ * on a highlight still selects the text under it, and the page container
+ * hit-tests the click point against them. Geometry and fill stay inline on the
+ * rects because they come from PDF points; the outline states live here so
+ * hover, keyboard focus and the selected annotation can strengthen an outline
+ * that an inline shorthand would otherwise pin. Hover is a class rather than
+ * `:hover` because the rect no longer receives the pointer.
  */
 
 .pdf-annotation-layer .pdf-annotation-hit {
-  pointer-events: auto;
-  cursor: pointer;
+  pointer-events: none;
   border-radius: 2px;
   outline: 1px solid var(--annotation-outline, var(--highlight-line));
   outline-offset: 0;
@@ -240,7 +254,11 @@
   user-select: none;
 }
 
-.pdf-annotation-layer .pdf-annotation-hit:hover,
+.pdf-page--over-highlight {
+  cursor: pointer;
+}
+
+.pdf-annotation-layer .pdf-annotation-hit--hover,
 .pdf-annotation-layer .pdf-annotation-hit:focus-visible {
   outline: 2px solid var(--annotation-outline-strong, var(--highlight));
 }

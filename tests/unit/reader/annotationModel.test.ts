@@ -8,12 +8,16 @@ import {
   annotationCountsBySection,
   annotationsForSource,
   annotationSortKey,
+  annotationsAtPoint,
   compareAnnotations,
+  cycleAnnotationHit,
   excerpt,
   filterByColor,
   interactiveRects,
   isOrphanedAnnotation,
   isPlainClick,
+  pressPointFrom,
+  rectContainsPoint,
   undoWindow,
   type AnnotationSummary,
 } from '../../../src/features/reader/annotationModel';
@@ -229,6 +233,119 @@ describe('isPlainClick', () => {
     const start = { x: 0, y: 0 };
     expect(isPlainClick(start, { x: 9, y: 0 }, 10)).toBe(true);
     expect(isPlainClick(start, { x: 9, y: 0 }, 8)).toBe(false);
+  });
+});
+
+/**
+ * A highlight click was dead because the press was recorded in page points
+ * (shifted by the page origin, divided by the zoom) while the release was in
+ * client pixels, so `isPlainClick` saw every click as a drag and
+ * `onSelectAnnotation` never fired. These pin the shared coordinate space.
+ */
+describe('regression: a click press stays in CSS pixels', () => {
+  const gestures = [
+    { label: 'a still press', dx: 0, dy: 0, plain: true },
+    { label: 'a 3 px jitter', dx: 3, dy: -2, plain: true },
+    { label: 'a press on the threshold', dx: 4, dy: -4, plain: true },
+    { label: 'a 5 px drag', dx: 5, dy: 0, plain: false },
+    { label: 'a vertical drag', dx: 0, dy: 6, plain: false },
+  ];
+
+  it.each(gestures)('$label is a plain click: $plain', ({ dx, dy, plain }) => {
+    const press = pressPointFrom({ clientX: 640, clientY: 480 });
+    expect(isPlainClick(press, { x: 640 + dx, y: 480 + dy })).toBe(plain);
+  });
+
+  const events = [
+    { label: 'a page at the viewport origin', clientX: 0, clientY: 0 },
+    { label: 'a scrolled, zoomed page', clientX: 642.5, clientY: 1_180.25 },
+    { label: 'a negative client point', clientX: -12, clientY: -7.5 },
+  ];
+
+  it.each(events)('copies $label unchanged instead of scaling it', ({ clientX, clientY }) => {
+    // No page origin is subtracted and no scale divides the coordinates.
+    expect(pressPointFrom({ clientX, clientY })).toEqual({ x: clientX, y: clientY });
+  });
+
+  const brokenLayouts = [
+    { label: 'a divided press', scale: 1.5, origin: { left: 0, top: 0 } },
+    { label: 'a shifted press', scale: 1, origin: { left: 96, top: 140 } },
+    { label: 'a divided and shifted press', scale: 2, origin: { left: 24, top: 8 } },
+  ];
+
+  it.each(brokenLayouts)('$label fails against a client-space release', ({ scale, origin }) => {
+    const release = { x: 640, y: 480 };
+    // The old behaviour: the press was converted into page points.
+    const pagePoint = {
+      x: (release.x - origin.left) / scale,
+      y: (release.y - origin.top) / scale,
+    };
+    expect(isPlainClick(pagePoint, release)).toBe(false);
+  });
+});
+
+const rect = (x: number, y: number, w = 10, h = 10) => ({ x, y, w, h });
+
+describe('rectContainsPoint', () => {
+  const box = rect(10, 20, 30, 40);
+
+  it('accepts a point inside the rectangle and on its edges', () => {
+    expect(rectContainsPoint(box, { x: 25, y: 40 })).toBe(true);
+    expect(rectContainsPoint(box, { x: 10, y: 20 })).toBe(true);
+    expect(rectContainsPoint(box, { x: 40, y: 60 })).toBe(true);
+  });
+
+  it('rejects a point outside any edge', () => {
+    expect(rectContainsPoint(box, { x: 9.9, y: 40 })).toBe(false);
+    expect(rectContainsPoint(box, { x: 40.1, y: 40 })).toBe(false);
+    expect(rectContainsPoint(box, { x: 25, y: 19.9 })).toBe(false);
+    expect(rectContainsPoint(box, { x: 25, y: 60.1 })).toBe(false);
+  });
+});
+
+describe('annotationsAtPoint', () => {
+  const top = { id: 'top', rects: [rect(10, 10)] };
+  const bottom = { id: 'bottom', rects: [rect(10, 10)] };
+  const elsewhere = { id: 'elsewhere', rects: [rect(200, 200)] };
+
+  it('returns the stacked annotations topmost first', () => {
+    // Paint order is stacking order: the later annotation is on top.
+    expect(annotationsAtPoint([bottom, top], { x: 15, y: 15 })).toEqual([top, bottom]);
+  });
+
+  it('returns nothing when the point misses every rectangle', () => {
+    expect(annotationsAtPoint([top, bottom, elsewhere], { x: 500, y: 500 })).toEqual([]);
+  });
+
+  it('counts a multi-rect annotation once, wherever the point lands', () => {
+    const multiline = { id: 'multi', rects: [rect(0, 0), rect(0, 20)] };
+
+    expect(annotationsAtPoint([multiline], { x: 5, y: 25 }).map((hit) => hit.id)).toEqual([
+      'multi',
+    ]);
+  });
+});
+
+describe('cycleAnnotationHit', () => {
+  it('picks the topmost annotation when nothing is selected', () => {
+    expect(cycleAnnotationHit(['top', 'bottom'], null)).toBe('top');
+  });
+
+  it('cycles down the overlap and wraps at the bottom', () => {
+    const ids = ['top', 'middle', 'bottom'];
+
+    expect(cycleAnnotationHit(ids, 'top')).toBe('middle');
+    expect(cycleAnnotationHit(ids, 'middle')).toBe('bottom');
+    expect(cycleAnnotationHit(ids, 'bottom')).toBe('top');
+  });
+
+  it('starts at the topmost when the selection is not in the stack', () => {
+    expect(cycleAnnotationHit(['top', 'bottom'], 'elsewhere')).toBe('top');
+  });
+
+  it('has nothing to pick when no annotation is under the point', () => {
+    expect(cycleAnnotationHit([], null)).toBeNull();
+    expect(cycleAnnotationHit([], 'top')).toBeNull();
   });
 });
 
