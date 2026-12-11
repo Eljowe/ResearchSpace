@@ -5,6 +5,11 @@
  * time: each promptable section is sent alone through
  * `prompts/brief.long.v1.md`, validated, and retried once with the failing
  * lines. A section that fails twice is skipped, never failing the whole brief.
+ * A section over the per-section character budget is split into overlapping
+ * chunks (`lib/brief/chunkSection`), each briefed the same way, and the
+ * surviving chunk answers are merged with overlap claims deduplicated; only
+ * a section still uncovered after the maximum number of chunks records a
+ * truncation.
  * The surviving summaries and claim texts are then condensed into one final
  * `brief@4` synthesis call that supplies the paper-level fields (`tldr`,
  * `overview`, `tags`, terms, open questions); its sections are discarded.
@@ -15,6 +20,7 @@
  * `E_LLM_SCHEMA`; a brief with no surviving section fails as `E_BRIEF_INPUT`.
  */
 
+import { mergeChunkSections, splitSectionIntoChunks } from '../../lib/brief/chunkSection';
 import type { Brief, BriefSection } from '../../lib/brief/schema';
 import { MAX_BRIEF_WARNINGS } from '../../lib/brief/schema';
 import {
@@ -38,6 +44,7 @@ import type { CompletionRequest, CompletionResult, LlmProvider, TokenUsage } fro
 import {
   LONG_PROMPT_VERSION,
   LONG_SECTION_MAX_OUTPUT_TOKENS,
+  SECTION_CHAR_BUDGET,
   buildLongSectionPrompt,
   type BriefPromptSection,
   type BriefPromptSource,
@@ -135,6 +142,14 @@ interface SectionOutcome {
   report: SalvageReport | null;
 }
 
+interface ChunkAttemptResult {
+  section: BriefSection | null;
+  /** Why the chunk was dropped; `null` when `section` survived. */
+  code: LongSectionSkipCode | null;
+  warnings: string[];
+  truncation: TruncationEntry[];
+}
+
 /**
  * Strict validation, then the salvage pass, for one section answer. A valid
  * salvage may be accepted without the retry when it lost little; `issues` is
@@ -190,8 +205,13 @@ export async function generateLongBrief(
   const skipped: SkippedSection[] = [];
   const warnings: string[] = [];
 
-  for (const section of promptableSections(options.sections)) {
-    const build = buildLongSectionPrompt({ source: options.source, section });
+  /**
+   * One promptable section (or one chunk of it): one call, one paid retry
+   * when the first answer needs it. Usage and attempts accumulate into the
+   * totals above exactly as the inline loop did.
+   */
+  async function runSectionChunk(promptSection: BriefPromptSection): Promise<ChunkAttemptResult> {
+    const build = buildLongSectionPrompt({ source: options.source, section: promptSection });
     const request: CompletionRequest = {
       model: options.model,
       system: LONG_SECTION_SYSTEM_PROMPT,
@@ -204,16 +224,18 @@ export async function generateLongBrief(
     const first = await completeCarryingUsage(provider, request, usage);
     attempts += 1;
     usage = addUsage(usage, first.usage);
-    const firstOutcome = settleSection(first.text, section);
+    const firstOutcome = settleSection(first.text, promptSection);
 
     // A section repair that lost little is accepted without the paid retry.
     if (firstOutcome.section !== null) {
       const littleLoss = firstOutcome.report === null || isLittleLoss(firstOutcome.report);
       if (littleLoss || first.finishReason === 'length') {
-        sections.push(firstOutcome.section);
-        warnings.push(...(firstOutcome.report?.warnings ?? []));
-        truncation.push(...build.truncation);
-        continue;
+        return {
+          section: firstOutcome.section,
+          code: null,
+          warnings: firstOutcome.report?.warnings ?? [],
+          truncation: build.truncation,
+        };
       }
     }
 
@@ -221,8 +243,7 @@ export async function generateLongBrief(
     // budget would truncate the retry, so the section is skipped like the
     // single-call path's `E_LLM_TRUNCATED`.
     if (first.finishReason === 'length') {
-      skipped.push({ sectionId: section.id, code: 'E_LLM_TRUNCATED' });
-      continue;
+      return { section: null, code: 'E_LLM_TRUNCATED', warnings: [], truncation: build.truncation };
     }
 
     const retry = await completeCarryingUsage(
@@ -235,19 +256,76 @@ export async function generateLongBrief(
     );
     attempts += 1;
     usage = addUsage(usage, retry.usage);
-    const retryOutcome = settleSection(retry.text, section);
+    const retryOutcome = settleSection(retry.text, promptSection);
 
     // A failed retry still leaves the first salvage rather than dropping a
     // section whose evidence could be repaired.
     const chosen = preferSection(firstOutcome, retryOutcome);
     if (chosen.section !== null) {
-      sections.push(chosen.section);
-      warnings.push(...(chosen.report?.warnings ?? []));
-      truncation.push(...build.truncation);
+      return {
+        section: chosen.section,
+        code: null,
+        warnings: chosen.report?.warnings ?? [],
+        truncation: build.truncation,
+      };
+    }
+
+    return {
+      section: null,
+      code: retryOutcome.issues[0]?.code ?? 'E_LLM_SCHEMA',
+      warnings: [],
+      truncation: build.truncation,
+    };
+  }
+
+  for (const section of promptableSections(options.sections)) {
+    const plan = splitSectionIntoChunks(section.text, { maxChars: SECTION_CHAR_BUDGET });
+
+    if (plan.chunks.length === 1) {
+      const outcome = await runSectionChunk(section);
+      if (outcome.section !== null) {
+        sections.push(outcome.section);
+        warnings.push(...outcome.warnings);
+        truncation.push(...outcome.truncation);
+      } else {
+        skipped.push({ sectionId: section.id, code: outcome.code ?? 'E_LLM_SCHEMA' });
+      }
       continue;
     }
 
-    skipped.push({ sectionId: section.id, code: retryOutcome.issues[0]?.code ?? 'E_LLM_SCHEMA' });
+    const surviving: BriefSection[] = [];
+    let lastErrorCode: LongSectionSkipCode = 'E_LLM_SCHEMA';
+    for (const chunk of plan.chunks) {
+      const chunkSection: BriefPromptSection = {
+        id: section.id,
+        ...(section.kind === undefined ? {} : { kind: section.kind }),
+        ...(section.role === undefined ? {} : { role: section.role }),
+        charStart: section.charStart + chunk.charStart,
+        charEnd: section.charStart + chunk.charEnd,
+        text: chunk.text,
+      };
+      const outcome = await runSectionChunk(chunkSection);
+      if (outcome.section !== null) {
+        surviving.push(outcome.section);
+        warnings.push(...outcome.warnings);
+      } else if (outcome.code !== null) {
+        lastErrorCode = outcome.code;
+      }
+    }
+
+    if (surviving.length === 0) {
+      skipped.push({ sectionId: section.id, code: lastErrorCode });
+      continue;
+    }
+
+    sections.push(mergeChunkSections(section.id, surviving));
+    if (plan.truncated) {
+      truncation.push({
+        sectionId: section.id,
+        charsSent: plan.charsCovered,
+        charsTotal: section.text.length,
+      });
+    }
   }
 
   if (sections.length === 0) {

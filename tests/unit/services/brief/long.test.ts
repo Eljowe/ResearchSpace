@@ -7,11 +7,8 @@ import type {
 } from '../../../../src/services/llm/provider';
 import { createMockProvider } from '../../../../src/services/llm/mock';
 import { LlmProviderError } from '../../../../src/services/llm/errors';
-import {
-  SECTION_CHAR_BUDGET,
-  TRUNCATION_MARKER,
-  type BriefPromptSection,
-} from '../../../../src/services/llm/prompts';
+import { MAX_SECTION_CHUNKS } from '../../../../src/lib/brief/chunkSection';
+import { SECTION_CHAR_BUDGET, type BriefPromptSection } from '../../../../src/services/llm/prompts';
 import { validBrief } from '../../brief/fixtures';
 
 const S1_TEXT = 'We use sparse routing with a top two policy.';
@@ -37,6 +34,21 @@ function sectionAnswer(summary: string, quote: string): string {
     claims: [
       { text: 'The section describes its approach.', kind: 'method', quotes: [{ text: quote }] },
     ],
+  });
+}
+
+/** One section answer with several method claims, each quoting its own span. */
+function sectionAnswerWithClaims(
+  summary: string,
+  claims: readonly { text: string; quote: string }[],
+): string {
+  return JSON.stringify({
+    summary,
+    claims: claims.map((claim) => ({
+      text: claim.text,
+      kind: 'method',
+      quotes: [{ text: claim.quote }],
+    })),
   });
 }
 
@@ -114,7 +126,7 @@ describe('generateLongBrief', () => {
       new Set(result.value.brief.sections.flatMap((entry) => entry.claims.map((claim) => claim.id)))
         .size,
     ).toBe(3);
-    expect(result.value.promptVersion).toBe('brief-long@2');
+    expect(result.value.promptVersion).toBe('brief-long@3');
     expect(result.value.attempts).toBe(4);
     expect(result.value.usage).toEqual({ inputTokens: 8, outputTokens: 12 });
     expect(result.value.skipped).toEqual([]);
@@ -251,13 +263,32 @@ describe('generateLongBrief', () => {
     expect(result.value.skipped).toEqual([]);
   });
 
-  it('records the truncation of an over-budget section prompt', async () => {
-    const longText = `${S1_TEXT} ${'padding text '.repeat(1_000)}`;
+  it('splits an over-budget section into overlapping chunks with no truncation', async () => {
+    const filler = 'The background describes earlier routing systems and their limits.';
+    const overlapQuote = 'The overlap sentence states the shared routing evidence clearly.';
+    const tailQuote = 'The closing sentence states the remaining routing evidence fully.';
+
+    const parts: string[] = [S1_TEXT];
+    const padUntil = (target: number): void => {
+      while (parts.join(' ').length < target) parts.push(filler);
+    };
+    padUntil(11_500);
+    parts.push(overlapQuote);
+    padUntil(SECTION_CHAR_BUDGET + 1_000);
+    parts.push(tailQuote);
+    const longText = parts.join(' ');
     expect(longText.length).toBeGreaterThan(SECTION_CHAR_BUDGET);
 
     const sections = [section('s1', longText), section('s2', S2_TEXT), section('s3', S3_TEXT)];
     const script = scriptedProvider([
-      sectionAnswer('The method uses sparse routing.', S1_TEXT),
+      sectionAnswerWithClaims('The method uses sparse routing.', [
+        { text: 'The method uses sparse routing.', quote: S1_TEXT },
+        { text: 'The overlap sentence states shared evidence.', quote: overlapQuote },
+      ]),
+      sectionAnswerWithClaims('The closing sentence adds the remaining evidence.', [
+        { text: 'The overlap sentence states shared evidence.', quote: overlapQuote },
+        { text: 'The closing sentence states remaining evidence.', quote: tailQuote },
+      ]),
       sectionAnswer('Sparse routing lowers compute.', S2_TEXT),
       sectionAnswer('Gains hold across sizes.', S3_TEXT),
       synthesisAnswer(['s1', 's2', 's3']),
@@ -271,13 +302,58 @@ describe('generateLongBrief', () => {
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.value.truncation).toEqual([
-      {
-        sectionId: 's1',
-        charsSent: SECTION_CHAR_BUDGET - TRUNCATION_MARKER.length,
-        charsTotal: longText.length,
-      },
+    // Two calls for the split section, one each for s2 and s3, one synthesis.
+    expect(script.requests).toHaveLength(5);
+    expect(script.requests[0]?.user).toContain(S1_TEXT);
+    expect(script.requests[0]?.user).toContain(overlapQuote);
+    expect(script.requests[1]?.user).toContain(overlapQuote);
+    expect(script.requests[1]?.user).toContain(tailQuote);
+    // The full section was covered, so nothing was truncated.
+    expect(result.value.truncation).toEqual([]);
+    expect(result.value.brief.truncation).toEqual([]);
+
+    const merged = result.value.brief.sections[0];
+    expect(merged?.sectionId).toBe('s1');
+    expect(merged?.summary).toBe(
+      'The method uses sparse routing. The closing sentence adds the remaining evidence.',
+    );
+    // The overlap claim was answered by both chunks and merged away once.
+    expect(merged?.claims.map((claim) => claim.id)).toEqual(['s1:c1', 's1:c2', 's1:c3']);
+    expect(merged?.claims.map((claim) => claim.quotes[0]?.text)).toEqual([
+      S1_TEXT,
+      overlapQuote,
+      tailQuote,
     ]);
+  });
+
+  it('records truncation when a section exceeds the maximum number of chunks', async () => {
+    const longText = Array.from({ length: 2_200 }, () => S1_TEXT).join(' ');
+    expect(longText.length).toBeGreaterThan(MAX_SECTION_CHUNKS * SECTION_CHAR_BUDGET);
+
+    const answer = sectionAnswer('The method uses sparse routing.', S1_TEXT);
+    const script = scriptedProvider([
+      ...Array.from({ length: MAX_SECTION_CHUNKS }, () => answer),
+      synthesisAnswer(['s1']),
+    ]);
+
+    const result = await generateLongBrief(script.provider, {
+      source: source(),
+      sections: [section('s1', longText)],
+      model: 'mock-model',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(script.requests).toHaveLength(MAX_SECTION_CHUNKS + 1);
+    expect(result.value.truncation).toHaveLength(1);
+    expect(result.value.truncation[0]?.sectionId).toBe('s1');
+    expect(result.value.truncation[0]?.charsTotal).toBe(longText.length);
+    const charsSent = result.value.truncation[0]?.charsSent ?? 0;
+    expect(charsSent).toBeGreaterThan(0);
+    expect(charsSent).toBeLessThan(longText.length);
+
+    // Every chunk answered the same claim; the merge keeps it once.
+    expect(result.value.brief.sections[0]?.claims.map((claim) => claim.id)).toEqual(['s1:c1']);
   });
 
   it('keeps an abstract section and prompts it first', async () => {

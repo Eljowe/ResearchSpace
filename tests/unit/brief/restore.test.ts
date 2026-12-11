@@ -79,7 +79,7 @@ const cases: StatusCase[] = [
     expectedStatus: 'current',
   },
   {
-    name: 'a long-mode brief saved as brief-long@2 is current',
+    name: 'a long-mode brief saved as brief-long@3 is current',
     record: stored({ promptVersion: LONG_PROMPT_VERSION }),
     expectedStatus: 'current',
   },

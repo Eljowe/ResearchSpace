@@ -24,7 +24,7 @@ function settings(overrides: Partial<LlmSettings> = {}): LlmSettings {
     model: '',
     baseUrl: '',
     monthlyBudgetUsd: 0,
-    promptVersion: 'brief@6',
+    promptVersion: 'brief@7',
     ...overrides,
   };
 }

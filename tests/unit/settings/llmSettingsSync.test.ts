@@ -11,7 +11,7 @@ const SAVED: LlmSettings = {
   model: 'claude-sonnet-4-6',
   baseUrl: 'https://gateway.example/v1',
   monthlyBudgetUsd: 12,
-  promptVersion: 'brief@6',
+  promptVersion: 'brief@7',
 };
 
 describe('draftFromSettings', () => {

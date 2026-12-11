@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import promptSource from '../../../../prompts/brief.v6.md?raw';
+import promptSource from '../../../../prompts/brief.v7.md?raw';
 import {
   ABSTRACT_MAX_CHARS,
   ABSTRACT_TRUNCATION_MARKER,
   LOCAL_PROMPT_VERSION,
+  LONG_PROMPT_VERSION,
   PROMPT_VERSION,
   SECTION_CHAR_BUDGET,
   TRUNCATION_MARKER,
   buildBriefPrompt,
   buildLocalSynthesisPrompt,
+  buildLongSectionPrompt,
   promptVersionForProfile,
 } from '../../../../src/services/llm/prompts';
 
@@ -24,15 +26,17 @@ const sections = [
 ];
 
 describe('buildBriefPrompt', () => {
-  it('uses brief@6 and leaves no placeholder behind', () => {
-    expect(PROMPT_VERSION).toBe('brief@6');
+  it('uses brief@7 and leaves no placeholder behind', () => {
+    expect(PROMPT_VERSION).toBe('brief@7');
     const { prompt, promptVersion } = buildBriefPrompt({ source, sections });
 
-    expect(promptVersion).toBe('brief@6');
+    expect(promptVersion).toBe('brief@7');
     expect(prompt).toContain('6 to 60 words');
     expect(prompt).toContain('6 to 500 characters');
     expect(prompt).not.toContain('6 to 35 words');
     expect(prompt).toContain('must carry a `claims` array');
+    expect(prompt).toContain('## Worked example');
+    expect(prompt).toContain('Never copy any text, numbers, terms, or tags from this example');
     expect(prompt).not.toContain('{{');
   });
 
@@ -276,15 +280,17 @@ describe('buildBriefPrompt local profile', () => {
     },
   ];
 
-  it('renders numbered sentences and returns brief-local@3', () => {
+  it('renders numbered sentences and returns brief-local@4', () => {
     const build = buildBriefPrompt({ source, sections: localSections, profile: 'local' });
 
-    expect(build.promptVersion).toBe('brief-local@3');
+    expect(build.promptVersion).toBe('brief-local@4');
     expect(build.promptVersion).toBe(LOCAL_PROMPT_VERSION);
     expect(build.prompt).toContain(
       '## id: s1\nrole: body\n0-66\n[1] We introduce a routing policy.\n[2] It sends each token to two experts.',
     );
     expect(build.prompt).toContain('"cites": [2, 5]');
+    expect(build.prompt).toContain('## Worked example');
+    expect(build.prompt).toContain('Never copy any text, numbers, or terms from this example');
     expect(build.localIndex?.[0]?.sentences).toEqual([
       'We introduce a routing policy.',
       'It sends each token to two experts.',
@@ -398,5 +404,23 @@ describe('buildLocalSynthesisPrompt', () => {
 
     expect(prompt).toContain('## id: s1\nLiteral {{TITLE}} text.');
     expect(prompt).toContain('Title: Routing at Scale');
+  });
+});
+
+describe('buildLongSectionPrompt', () => {
+  it('uses brief-long@3, includes the worked example, and matches validator quote bounds', () => {
+    expect(LONG_PROMPT_VERSION).toBe('brief-long@3');
+    const build = buildLongSectionPrompt({
+      source,
+      section: { id: 's1', charStart: 0, charEnd: 120, text: 'We introduce a routing policy.' },
+    });
+
+    expect(build.promptVersion).toBe('brief-long@3');
+    expect(build.prompt).toContain('6 to 60 words');
+    expect(build.prompt).toContain('6 to 500 characters');
+    expect(build.prompt).not.toContain('6 to 35 words');
+    expect(build.prompt).toContain('## Worked example');
+    expect(build.prompt).toContain('Never copy any text or numbers from this example');
+    expect(build.prompt).not.toContain('{{');
   });
 });

@@ -1,6 +1,6 @@
 /**
- * Brief prompt assembly. The hosted prompt text lives in `prompts/brief.v6.md`;
- * the local sentence-citation profile lives in `prompts/brief.local.v3.md` and
+ * Brief prompt assembly. The hosted prompt text lives in `prompts/brief.v7.md`;
+ * the local sentence-citation profile lives in `prompts/brief.local.v4.md` and
  * its paper-level synthesis turn in `prompts/brief.local.synthesis.v2.md`.
  * This module only interpolates the delimited variables documented there.
  *
@@ -11,25 +11,25 @@
  */
 
 import briefLocalSynthesisV2Raw from '../../../prompts/brief.local.synthesis.v2.md?raw';
-import briefLocalV3Raw from '../../../prompts/brief.local.v3.md?raw';
-import briefLongV2Raw from '../../../prompts/brief.long.v2.md?raw';
-import briefV6Raw from '../../../prompts/brief.v6.md?raw';
+import briefLocalV4Raw from '../../../prompts/brief.local.v4.md?raw';
+import briefLongV3Raw from '../../../prompts/brief.long.v3.md?raw';
+import briefV7Raw from '../../../prompts/brief.v7.md?raw';
 import type { LocalSentenceIndex } from '../../lib/brief/citations';
 import type { BriefSection } from '../../lib/brief/schema';
 import type { TruncationEntry } from '../../lib/brief/truncation';
 import type { SectionKind, SectionRole } from '../../lib/text/sections';
 import { splitSentences } from '../../lib/text/sentences';
 
-export const PROMPT_VERSION = 'brief@6';
+export const PROMPT_VERSION = 'brief@7';
 
 /** Version of the local profile that asks for sentence numbers instead of quotes. */
-export const LOCAL_PROMPT_VERSION = 'brief-local@3';
+export const LOCAL_PROMPT_VERSION = 'brief-local@4';
 
 /**
  * Version of the per-section ("long document") profile. Its own version string
- * keeps the cache key separate from `brief@6` and `brief-local@3`.
+ * keeps the cache key separate from `brief@7` and `brief-local@4`.
  */
-export const LONG_PROMPT_VERSION = 'brief-long@2';
+export const LONG_PROMPT_VERSION = 'brief-long@3';
 
 /**
  * Every prompt version this build writes. A stored brief under another version
@@ -433,7 +433,7 @@ export function buildLongSectionPrompt(input: BuildLongSectionPromptInput): Long
   ]);
 
   return {
-    prompt: fillTemplate(briefLongV2Raw, values),
+    prompt: fillTemplate(briefLongV3Raw, values),
     promptVersion: LONG_PROMPT_VERSION,
     truncation: parts.truncated
       ? [
@@ -492,7 +492,7 @@ export function buildBriefPrompt(input: BuildBriefPromptInput): BriefPromptBuild
   ]);
 
   const build: BriefPromptBuild = {
-    prompt: fillTemplate(localIndex === undefined ? briefV6Raw : briefLocalV3Raw, values),
+    prompt: fillTemplate(localIndex === undefined ? briefV7Raw : briefLocalV4Raw, values),
     promptVersion: promptVersionForProfile(profile),
     truncation,
   };
