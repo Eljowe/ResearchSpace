@@ -20,7 +20,7 @@
  * Pure and synchronous: no I/O, no React, no provider types.
  */
 
-export const PRICING_AS_OF = '2026-11-22';
+export const PRICING_AS_OF = '2026-12-11';
 
 export interface ModelPrice {
   inputPerMillionUsd: number;
@@ -29,6 +29,8 @@ export interface ModelPrice {
 
 /** Known list prices, USD per 1M tokens. A model missing here is unpriceable. */
 export const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
+  'claude-haiku-5-5': { inputPerMillionUsd: 0.1, outputPerMillionUsd: 0.5 },
+  'claude-sonnet-5-5': { inputPerMillionUsd: 2, outputPerMillionUsd: 10 },
   'claude-sonnet-4-6': { inputPerMillionUsd: 3, outputPerMillionUsd: 15 },
   'claude-haiku-4-5': { inputPerMillionUsd: 0.8, outputPerMillionUsd: 4 },
   'gpt-6.2-astra': { inputPerMillionUsd: 8, outputPerMillionUsd: 40 },
@@ -60,6 +62,8 @@ export const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
   'gpt-4o-mini': { inputPerMillionUsd: 0.15, outputPerMillionUsd: 0.6 },
   o3: { inputPerMillionUsd: 2, outputPerMillionUsd: 8 },
   'o3-pro': { inputPerMillionUsd: 20, outputPerMillionUsd: 80 },
+  'gemini-3.5-flash-lite': { inputPerMillionUsd: 0.3, outputPerMillionUsd: 2.5 },
+  'gemini-3.8-flash': { inputPerMillionUsd: 0.75, outputPerMillionUsd: 3.75 },
   'gemini-2.5-flash': { inputPerMillionUsd: 0.3, outputPerMillionUsd: 2.5 },
   'gemini-2.5-pro': { inputPerMillionUsd: 1.25, outputPerMillionUsd: 10 },
 };

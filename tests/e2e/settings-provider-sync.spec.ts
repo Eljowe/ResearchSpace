@@ -30,7 +30,7 @@ async function saveAnthropic(page: Page): Promise<void> {
   await page.goto('/#/settings');
   await expect(page.locator('#llm-model')).toBeVisible({ timeout: 60_000 });
   await page.getByRole('radio', { name: /Anthropic/ }).click();
-  await expect(page.locator('#llm-model')).toHaveValue('claude-sonnet-4-6');
+  await expect(page.locator('#llm-model')).toHaveValue('claude-haiku-5-5');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 }

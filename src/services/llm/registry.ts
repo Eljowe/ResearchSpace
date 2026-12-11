@@ -73,50 +73,43 @@ export const PROVIDERS: readonly ProviderMetadata[] = [
     id: 'opencode',
     label: 'OpenCode Go (OpenAI-compatible)',
     available: true,
-    note: 'Chat-completions endpoint from Settings; default model gpt-6-luna, cheap fallback gpt-5.4-nano.',
+    note: 'OpenAI-compatible gateway from Settings; subscription billing with no per-token charge.',
     needsKey: true,
-    // Verified served by https://api.openai.com/v1 on 2026-11-21.
     defaultModel: 'gpt-6-luna',
-    models: ['gpt-6-luna', 'gpt-5.6-luna', 'gpt-5.4-nano'],
+    models: ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-5.6-luna'],
     docsUrl: '',
   },
   {
     id: 'anthropic',
     label: 'Anthropic',
     available: true,
-    note: 'Native Messages API; the key is held by the desktop shell or this session.',
+    note: 'Native Messages API; key stored in the OS keychain (or session in browser mode).',
     needsKey: true,
-    // Assumption: the ids below are the current Sonnet/Haiku generation as
-    // known when this transport landed; model ids cannot be verified offline.
-    // `defaultModel` is the first entry in `models`.
-    defaultModel: 'claude-sonnet-4-6',
-    models: ['claude-sonnet-4-6', 'claude-haiku-4-5'],
+    // Current Claude 5.5 efficient & balanced lineup (2026-12-11).
+    defaultModel: 'claude-haiku-5-5',
+    models: ['claude-haiku-5-5', 'claude-sonnet-5-5'],
     docsUrl: 'https://docs.anthropic.com/en/api',
   },
   {
     id: 'openai',
     label: 'OpenAI',
     available: true,
-    note: 'OpenAI chat-completions API at https://api.openai.com/v1; the key is held by the desktop shell or this session.',
+    note: 'OpenAI chat-completions API at https://api.openai.com/v1; key stored in the OS keychain.',
     needsKey: true,
-    // The current small models from the vendor's list (2026-11-22).
-    // `gpt-5.4-nano` is deprecated upstream and stays in the price table only,
-    // so briefs stored with it still estimate.
+    // Current GPT-6 efficient & balanced lineup (2026-12-11).
     defaultModel: 'gpt-6-luna',
-    models: ['gpt-6-luna', 'gpt-5.6-luna', 'gpt-6.1-terra'],
+    models: ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol'],
     docsUrl: 'https://platform.openai.com/docs',
   },
   {
     id: 'google',
     label: 'Google',
     available: true,
-    note: 'Gemini API over its OpenAI-compatible endpoint; the key is held by the desktop shell or this session.',
+    note: 'Gemini API over its OpenAI-compatible endpoint; key stored in the OS keychain.',
     needsKey: true,
-    // Assumption: the ids below are the Gemini generation as known when this
-    // transport landed; model ids cannot be verified offline. `defaultModel`
-    // is the first entry in `models`.
-    defaultModel: 'gemini-2.5-flash',
-    models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+    // Current Gemini 3.5/3.8 Flash lineup (2026-12-11); gemini-2.5-flash is deprecated upstream.
+    defaultModel: 'gemini-3.5-flash-lite',
+    models: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
     docsUrl: 'https://ai.google.dev/gemini-api/docs',
   },
   {

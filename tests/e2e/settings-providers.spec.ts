@@ -39,11 +39,11 @@ test('provider cards drive the model selector and keep a custom id', async ({ pa
   // Anthropic: its two known ids, default first, then the custom entry.
   await page.getByRole('radio', { name: /Anthropic/ }).click();
   await expect(model.locator('option')).toHaveText([
-    'claude-sonnet-4-6 (default)',
-    'claude-haiku-4-5',
+    'claude-haiku-5-5 (default)',
+    'claude-sonnet-5-5',
     'Custom model id…',
   ]);
-  await expect(model).toHaveValue('claude-sonnet-4-6');
+  await expect(model).toHaveValue('claude-haiku-5-5');
   const modelHint = page.locator('.field__hint').filter({ hasText: 'List price:' });
   await expect(modelHint).toBeVisible();
 
@@ -51,14 +51,14 @@ test('provider cards drive the model selector and keep a custom id', async ({ pa
   await model.selectOption({ label: 'Custom model id…' });
   const custom = page.locator('#llm-model-custom');
   await expect(custom).toBeVisible();
-  await expect(custom).toHaveValue('claude-sonnet-4-6');
-  await custom.fill('claude-sonnet-4-6-preview');
-  await expect(custom).toHaveValue('claude-sonnet-4-6-preview');
+  await expect(custom).toHaveValue('claude-haiku-5-5');
+  await custom.fill('claude-sonnet-5-5-preview');
+  await expect(custom).toHaveValue('claude-sonnet-5-5-preview');
 
   // Clicking the already-active provider must not reset the custom id.
   await page.getByRole('radio', { name: /Anthropic/ }).click();
   await expect(custom).toBeVisible();
-  await expect(custom).toHaveValue('claude-sonnet-4-6-preview');
+  await expect(custom).toHaveValue('claude-sonnet-5-5-preview');
   await expect(model).toHaveValue('__custom_model__');
 
   // OpenAI: its default is preselected and the previous id does not carry over.

@@ -376,9 +376,9 @@ describe('briefProvenance', () => {
     },
     {
       label: 'derives another registry model label from the record',
-      record: { model: 'claude-haiku-4-5' },
+      record: { model: 'claude-haiku-5-5' },
       configured: openai,
-      expected: { label: 'Anthropic', model: 'claude-haiku-4-5', stale: true },
+      expected: { label: 'Anthropic', model: 'claude-haiku-5-5', stale: true },
     },
     {
       label: 'keeps a custom model id as its own label',

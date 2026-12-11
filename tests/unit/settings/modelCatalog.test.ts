@@ -47,16 +47,16 @@ describe('modelCatalog', () => {
     expect(group(groups, 'Anthropic').entries).toEqual([
       {
         provider: 'anthropic',
-        model: 'claude-sonnet-4-6',
-        label: 'claude-sonnet-4-6',
-        note: '$3 / $15 per 1M',
+        model: 'claude-haiku-5-5',
+        label: 'claude-haiku-5-5',
+        note: '$0.10 / $0.50 per 1M',
         current: false,
       },
       {
         provider: 'anthropic',
-        model: 'claude-haiku-4-5',
-        label: 'claude-haiku-4-5',
-        note: '$0.80 / $4 per 1M',
+        model: 'claude-sonnet-5-5',
+        label: 'claude-sonnet-5-5',
+        note: '$2 / $10 per 1M',
         current: false,
       },
     ]);
@@ -70,16 +70,16 @@ describe('modelCatalog', () => {
       },
       {
         provider: 'openai',
-        model: 'gpt-5.6-luna',
-        label: 'gpt-5.6-luna',
-        note: '$0.20 / $1.20 per 1M',
+        model: 'gpt-6.1-terra',
+        label: 'gpt-6.1-terra',
+        note: '$1 / $5 per 1M',
         current: false,
       },
       {
         provider: 'openai',
-        model: 'gpt-6.1-terra',
-        label: 'gpt-6.1-terra',
-        note: '$1 / $5 per 1M',
+        model: 'gpt-6.2-sol',
+        label: 'gpt-6.2-sol',
+        note: '$2 / $10 per 1M',
         current: false,
       },
     ]);
@@ -206,13 +206,13 @@ describe('modelCatalog', () => {
   it('flags only the exact current pair', () => {
     const groups = catalog({
       keyed: ['anthropic'],
-      current: { provider: 'anthropic', model: 'claude-haiku-4-5' },
+      current: { provider: 'anthropic', model: 'claude-sonnet-5-5' },
     });
 
     const entries = group(groups, 'Anthropic').entries;
     expect(entries.map((entry) => [entry.model, entry.current])).toEqual([
-      ['claude-sonnet-4-6', false],
-      ['claude-haiku-4-5', true],
+      ['claude-haiku-5-5', false],
+      ['claude-sonnet-5-5', true],
     ]);
     expect(
       groups
@@ -233,8 +233,8 @@ describe('modelCatalog', () => {
       'Mock (offline fixtures)',
     ]);
     expect(group(groups, 'Anthropic').entries).toEqual([
-      expect.objectContaining({ model: 'claude-sonnet-4-6', current: false }),
-      expect.objectContaining({ model: 'claude-haiku-4-5', current: false }),
+      expect.objectContaining({ model: 'claude-haiku-5-5', current: false }),
+      expect.objectContaining({ model: 'claude-sonnet-5-5', current: false }),
       {
         provider: 'anthropic',
         model: 'claude-3-opus',

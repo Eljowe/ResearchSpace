@@ -196,3 +196,92 @@ export function QuoteIcon({ size, className }: IconProps) {
     </Base>
   );
 }
+
+export function EyeIcon({ size = 16, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z" />
+      <circle cx="12" cy="12" r="2.75" />
+    </Base>
+  );
+}
+
+export function EyeOffIcon({ size = 16, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <path d="M3 3l18 18" />
+      <path d="M10.6 5.7A10.6 10.6 0 0 1 12 5.5c6.2 0 10 6.5 10 6.5a17.4 17.4 0 0 1-3.3 4" />
+      <path d="M6.4 6.5C3.6 8.3 2 12 2 12s3.8 6.5 10 6.5c1.5 0 2.9-.4 4.1-1" />
+      <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+    </Base>
+  );
+}
+
+export function ExternalLinkIcon({ size = 13, className }: IconProps) {
+  return (
+    <Base size={size} className={className}>
+      <path d="M14 4h6v6" />
+      <path d="M20 4 11 13" />
+      <path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" />
+    </Base>
+  );
+}
+
+export interface ProviderLogoProps extends IconProps {
+  provider: string;
+}
+
+/**
+ * Monochrome geometric provider emblems matching the Studio stroke grammar.
+ * Each mark renders cleanly at 13–20px in both light and dark themes.
+ */
+export function ProviderLogo({ provider, size = 16, className }: ProviderLogoProps) {
+  switch (provider) {
+    case 'anthropic':
+      return (
+        <Base size={size} className={className}>
+          <path d="M6.2 19 11.4 5h2.2L8.4 19" />
+          <path d="M13.6 5 18.8 19" />
+          <path d="M8.7 13.5h5.2" />
+        </Base>
+      );
+    case 'openai':
+      return (
+        <Base size={size} className={className}>
+          <path d="M12 3.2 19.6 7.6v8.8L12 20.8l-7.6-4.4V7.6Z" />
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 3.2V9M19.6 7.6 14.6 10.5M19.6 16.4 14.6 13.5M12 20.8V15M4.4 16.4 9.4 13.5M4.4 7.6 9.4 10.5" />
+        </Base>
+      );
+    case 'google':
+      return (
+        <Base size={size} className={className}>
+          <path d="M12 2.5c.8 5.2 4.3 8.7 9.5 9.5-5.2.8-8.7 4.3-9.5 9.5-.8-5.2-4.3-8.7-9.5-9.5 5.2-.8 8.7-4.3 9.5-9.5Z" />
+        </Base>
+      );
+    case 'ollama':
+      return (
+        <Base size={size} className={className}>
+          <rect x="4" y="5" width="16" height="11" rx="1.5" />
+          <path d="M8 19h8M12 16v3" />
+          <path d="m8.5 9.5 2 2-2 2M12.5 13.5h3" />
+        </Base>
+      );
+    case 'opencode':
+      return (
+        <Base size={size} className={className}>
+          <path d="m8.5 7-4.5 5 4.5 5" />
+          <path d="m15.5 7 4.5 5-4.5 5" />
+          <path d="m13.5 5-3 14" />
+        </Base>
+      );
+    case 'mock':
+    default:
+      return (
+        <Base size={size} className={className}>
+          <path d="M9 3h6M10 3v5.2L5.5 17a2 2 0 0 0 1.8 2.9h9.4a2 2 0 0 0 1.8-2.9L14 8.2V3" />
+          <path d="M7.5 14h9" />
+        </Base>
+      );
+  }
+}

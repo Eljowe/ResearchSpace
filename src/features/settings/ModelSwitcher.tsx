@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ProviderLogo } from '../../components/Icons';
 import { describeError, errorLike, errorMessage, type ErrorLike } from '../../lib/errors';
 import { KEY_PROVIDER_IDS, type LlmSettings } from '../../services/contracts';
 import { isTauriRuntime } from '../../services/ipc';
@@ -365,8 +366,15 @@ export function ModelSwitcher({ settings, settingsError, onRetrySettings }: Mode
                   <p
                     className="field__label"
                     aria-hidden="true"
-                    style={{ margin: '4px 6px 2px', fontSize: 12 }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      margin: '6px 6px 2px',
+                      fontSize: 12,
+                    }}
                   >
+                    <ProviderLogo provider={group.provider} size={13} />
                     {group.label}
                   </p>
                   {group.entries.map((entry) => (

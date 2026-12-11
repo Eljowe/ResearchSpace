@@ -37,7 +37,7 @@ describe('resolveBriefProvider', () => {
 
     expect(resolution.kind).toBe('provider');
     if (resolution.kind !== 'provider') throw new Error('expected a network provider');
-    expect(resolution.model).toBe('claude-sonnet-4-6');
+    expect(resolution.model).toBe('claude-haiku-5-5');
   });
 
   it('resolves a keyless local provider without reading a key', async () => {

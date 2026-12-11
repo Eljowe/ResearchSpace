@@ -4,19 +4,27 @@ import {
   useId,
   useRef,
   useState,
+  type FormEvent,
   type JSX,
   type KeyboardEvent,
 } from 'react';
-import { KeyIcon } from '../../components/Icons';
+import {
+  ExternalLinkIcon,
+  EyeIcon,
+  EyeOffIcon,
+  KeyIcon,
+  ProviderLogo,
+} from '../../components/Icons';
 import { estimateMonthlySpend, formatBudgetUsd } from '../../lib/brief/budget';
-import { PRICING_AS_OF, modelPriceFor } from '../../lib/brief/pricing';
+import { PRICING_AS_OF, modelPriceFor, providerBillingFor } from '../../lib/brief/pricing';
 import {
   IpcError,
+  KEY_PROVIDER_IDS,
   type LlmKeyStatus,
   type LlmSettings,
   type MonthUsage,
 } from '../../services/contracts';
-import { PROVIDERS } from '../../services/llm/registry';
+import { PROVIDERS, type ProviderMetadata } from '../../services/llm/registry';
 import type { ProviderId } from '../../services/llm/provider';
 import { isTauriRuntime } from '../../services/ipc';
 import { getLocalServiceStatus } from '../../services/localRuntime';
@@ -31,6 +39,7 @@ import {
 import { monthlyUsage } from '../../services/brief/generate';
 import { testConnection, type ConnectionTestOutcome } from '../../services/llm/testConnection';
 import LocalModelCard from './LocalModelCard';
+import { priceNoteFor } from './modelCatalog';
 import { CUSTOM_MODEL_VALUE, modelFieldState, modelOptions } from './modelChoice';
 import {
   draftMatchesSavedConnection,
@@ -53,21 +62,8 @@ function describeError(error: unknown): ErrorInfo {
 
 function ErrorNotice({ error, onRetry }: { error: ErrorInfo; onRetry: () => void }): JSX.Element {
   return (
-    <div
-      role="alert"
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 12,
-        marginTop: 12,
-        padding: '9px 12px',
-        border: '1px solid color-mix(in srgb, var(--danger) 40%, transparent)',
-        borderRadius: 'var(--radius-md)',
-        background: 'color-mix(in srgb, var(--danger) 10%, transparent)',
-      }}
-    >
-      <p style={{ fontSize: 11.5, lineHeight: 1.45 }}>
+    <div className="settings-banner settings-banner--danger" role="alert">
+      <p className="settings-banner__text">
         <strong className="mono">{error.code}</strong> {error.message}
       </p>
       <button type="button" className="btn btn--sm" onClick={onRetry}>
@@ -75,6 +71,15 @@ function ErrorNotice({ error, onRetry }: { error: ErrorInfo; onRetry: () => void
       </button>
     </div>
   );
+}
+
+/** Concise one-line rate/tier subtitle shown under a provider's default model. */
+function providerCardMeta(metadata: ProviderMetadata): string {
+  if (!metadata.available) return metadata.note;
+  if (metadata.id === 'mock') return 'mock · Offline fixtures';
+  if (metadata.id === 'ollama') return `${metadata.defaultModel} · Free local`;
+  if (metadata.id === 'opencode') return `${metadata.defaultModel} · Subscription`;
+  return `${metadata.defaultModel} · ${priceNoteFor(metadata.defaultModel)}`;
 }
 
 const NO_KEY_STATUS: LlmKeyStatus = { present: false, lastFour: null };
@@ -110,7 +115,10 @@ export default function Providers(): JSX.Element {
   const [testOutcome, setTestOutcome] = useState<ConnectionTestOutcome | null>(null);
 
   const [keyStatus, setKeyStatus] = useState<LlmKeyStatus>(NO_KEY_STATUS);
+  /** Per-provider key presence so cards show at a glance which hosted providers are keyed. */
+  const [keyPresence, setKeyPresence] = useState<Partial<Record<ProviderId, boolean>>>({});
   const [keyInput, setKeyInput] = useState('');
+  const [keyVisible, setKeyVisible] = useState(false);
   const [keyBusy, setKeyBusy] = useState(false);
   const [keyNotice, setKeyNotice] = useState<string | null>(null);
   const [keyError, setKeyError] = useState<ErrorInfo | null>(null);
@@ -139,6 +147,7 @@ export default function Providers(): JSX.Element {
   const modelHintBase = useId();
   const browserMode = !isTauriRuntime();
   const selected = PROVIDERS.find((metadata) => metadata.id === provider);
+  const billing = providerBillingFor(provider);
 
   const draft: LlmSettingsDraft = { provider, model, baseUrl, budget };
   const formDirty = savedSettings !== null && isDraftDirty(draft, savedSettings);
@@ -205,6 +214,30 @@ export default function Providers(): JSX.Element {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Read key presence across all hosted providers once on mount so the provider
+  // cards can display which ones already have stored keys.
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all(
+      KEY_PROVIDER_IDS.map(async (id) => {
+        try {
+          const status = await getKeyStatus(id);
+          return [id, status.present] as const;
+        } catch {
+          return [id, false] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (cancelled) return;
+      const next: Partial<Record<ProviderId, boolean>> = {};
+      for (const [id, present] of entries) next[id] = present;
+      setKeyPresence(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // The screen stays mounted while the top-bar model menu saves a new pair.
   // Adopt a write the form does not contradict; while the form is dirty, keep
@@ -282,7 +315,9 @@ export default function Providers(): JSX.Element {
     setKeyError(null);
     setKeyFailedAction(null);
     try {
-      setKeyStatus(await getKeyStatus(id));
+      const status = await getKeyStatus(id);
+      setKeyStatus(status);
+      setKeyPresence((previous) => ({ ...previous, [id]: status.present }));
     } catch (error) {
       setKeyError(describeError(error));
       setKeyFailedAction('status');
@@ -339,15 +374,22 @@ export default function Providers(): JSX.Element {
     setSaved(false);
     setSaveError(null);
     setKeyInput('');
+    setKeyVisible(false);
     setKeyNotice(null);
     // A pending removal belongs to the provider it names, not the new one.
     deleteReturnFocus.current = false;
     setKeyConfirming(false);
-    // A model id from the previous provider must not carry over.
-    setModel(metadata.defaultModel);
+    // Returning to the currently saved provider restores its saved model;
+    // switching to a different provider preselects that provider's default.
+    if (savedSettings !== null && savedSettings.provider === id) {
+      setModel(savedSettings.model.trim().length > 0 ? savedSettings.model : metadata.defaultModel);
+    } else {
+      setModel(metadata.defaultModel);
+    }
   }
 
-  async function handleSave(): Promise<void> {
+  async function handleSave(event?: FormEvent<HTMLFormElement>): Promise<void> {
+    event?.preventDefault();
     if (selected !== undefined && !selected.available) {
       setSaveError({
         code: 'E_VALIDATION',
@@ -406,8 +448,10 @@ export default function Providers(): JSX.Element {
     }
   }
 
-  async function handleKeySave(): Promise<void> {
-    if (keyInput.length === 0) {
+  async function handleKeySave(event?: FormEvent<HTMLFormElement>): Promise<void> {
+    event?.preventDefault();
+    const trimmed = keyInput.trim();
+    if (trimmed.length === 0) {
       setKeyError({ code: 'E_VALIDATION', message: 'Enter an API key first.' });
       return;
     }
@@ -417,9 +461,11 @@ export default function Providers(): JSX.Element {
     setKeyFailedAction(null);
     setKeyNotice(null);
     try {
-      const status = await saveKey(provider, keyInput);
+      const status = await saveKey(provider, trimmed);
       setKeyStatus(status);
+      setKeyPresence((previous) => ({ ...previous, [provider]: status.present }));
       setKeyInput('');
+      setKeyVisible(false);
       setKeyNotice('Key saved. It is checked on your first brief.');
     } catch (error) {
       setKeyError(describeError(error));
@@ -435,8 +481,11 @@ export default function Providers(): JSX.Element {
     setKeyFailedAction(null);
     setKeyNotice(null);
     try {
-      setKeyStatus(await deleteKey(provider));
+      const status = await deleteKey(provider);
+      setKeyStatus(status);
+      setKeyPresence((previous) => ({ ...previous, [provider]: status.present }));
       setKeyInput('');
+      setKeyVisible(false);
       setKeyNotice('Key removed.');
       deleteReturnFocus.current = true;
       setKeyConfirming(false);
@@ -456,7 +505,7 @@ export default function Providers(): JSX.Element {
   }
 
   const keyStatusText = keyStatus.present
-    ? `Key saved - ends ${keyStatus.lastFour ?? ''}`
+    ? `Key saved — ends in ••••${keyStatus.lastFour ?? ''}`
     : 'No key stored for this provider.';
 
   /** The model the local card reports on: the field value, else the provider default. */
@@ -518,26 +567,13 @@ export default function Providers(): JSX.Element {
               LLM provider
             </h2>
             <p className="settings__card-sub">
-              The draft brief is generated by the selected provider. Grounding is checked locally
-              either way.
+              Choose the provider and model used to draft paper briefs. Quote grounding and
+              validation always run locally.
             </p>
 
             {externalSettings !== null ? (
-              <div
-                role="status"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 12,
-                  marginTop: 12,
-                  padding: '9px 12px',
-                  border: '1px solid var(--accent-line)',
-                  borderRadius: 'var(--radius-md)',
-                  background: 'var(--accent-soft)',
-                }}
-              >
-                <p style={{ margin: 0, fontSize: 11.5, lineHeight: 1.45 }}>
+              <div className="settings-banner settings-banner--accent" role="status">
+                <p className="settings-banner__text">
                   {`The model was changed elsewhere to ${externalSettings.provider}${
                     externalSettings.model.length > 0 ? `, ${externalSettings.model}` : ''
                   }.`}{' '}
@@ -559,6 +595,7 @@ export default function Providers(): JSX.Element {
             <div className="provider-grid" role="radiogroup" aria-label="LLM provider">
               {PROVIDERS.map((metadata) => {
                 const active = metadata.id === provider;
+                const hasKey = keyPresence[metadata.id] === true;
                 return (
                   <button
                     key={metadata.id}
@@ -572,26 +609,51 @@ export default function Providers(): JSX.Element {
                     }
                     onClick={() => selectProvider(metadata.id)}
                   >
-                    <span className="provider-option__name">
-                      <span className="provider-option__dot" aria-hidden="true" />
-                      {metadata.label}
-                      {!metadata.available ? (
-                        <span className="tag" style={{ height: 16, fontSize: 9 }}>
-                          unavailable
-                        </span>
-                      ) : metadata.needsKey ? null : (
-                        <span className="tag" style={{ height: 16, fontSize: 9 }}>
-                          no key
-                        </span>
-                      )}
+                    <span className="provider-option__head">
+                      <span className="provider-option__icon" aria-hidden="true">
+                        <ProviderLogo provider={metadata.id} size={17} />
+                      </span>
+                      <span className="provider-option__name">{metadata.label}</span>
+                      <span className="provider-option__badges">
+                        {!metadata.available ? (
+                          <span className="provider-badge">unavailable</span>
+                        ) : !metadata.needsKey ? (
+                          <span className="provider-badge">no key</span>
+                        ) : hasKey ? (
+                          <span className="provider-badge provider-badge--ok">key saved</span>
+                        ) : null}
+                      </span>
                     </span>
-                    <span className="provider-option__note">
-                      {metadata.available ? metadata.defaultModel : metadata.note}
-                    </span>
+                    <span className="provider-option__note">{providerCardMeta(metadata)}</span>
                   </button>
                 );
               })}
             </div>
+
+            {selected !== undefined ? (
+              <div className="provider-detail-head">
+                <span className="provider-detail-head__icon" aria-hidden="true">
+                  <ProviderLogo provider={selected.id} size={18} />
+                </span>
+                <div className="provider-detail-head__body">
+                  <div className="provider-detail-head__row">
+                    <strong className="provider-detail-head__title">{selected.label}</strong>
+                    {selected.docsUrl.length > 0 ? (
+                      <a
+                        className="provider-detail-head__docs"
+                        href={selected.docsUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {selected.label} API documentation
+                        <ExternalLinkIcon size={12} />
+                      </a>
+                    ) : null}
+                  </div>
+                  <p className="provider-detail-head__note">{selected.note}</p>
+                </div>
+              </div>
+            ) : null}
 
             {selected !== undefined && !selected.available ? (
               <p className="key-meta" role="alert">
@@ -599,155 +661,198 @@ export default function Providers(): JSX.Element {
               </p>
             ) : null}
 
-            {selected !== undefined && selected.docsUrl.length > 0 ? (
-              <p className="key-meta">
-                <a href={selected.docsUrl} target="_blank" rel="noreferrer">
-                  {selected.label} API documentation
-                </a>
-              </p>
-            ) : null}
+            <form className="provider-form" onSubmit={(event) => void handleSave(event)} noValidate>
+              <div
+                className={
+                  billing === 'metered'
+                    ? 'provider-form__grid provider-form__grid--metered'
+                    : 'provider-form__grid'
+                }
+              >
+                <div className="field">
+                  <label className="field__label" htmlFor="llm-model">
+                    Model
+                  </label>
+                  <select
+                    id="llm-model"
+                    className="input"
+                    value={field.selectValue}
+                    aria-describedby={modelHintId}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (value === CUSTOM_MODEL_VALUE) {
+                        setCustomMode(true);
+                        return;
+                      }
+                      setCustomMode(false);
+                      setModel(value);
+                      setSaved(false);
+                    }}
+                  >
+                    {options.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
 
-            <div className="form-row" style={{ marginTop: 12, alignItems: 'flex-end', gap: 12 }}>
-              <div className="field" style={{ flex: 1 }}>
-                <label className="field__label" htmlFor="llm-model">
-                  Model
-                </label>
-                <select
-                  id="llm-model"
-                  className="input"
-                  value={field.selectValue}
-                  aria-describedby={modelHintId}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    if (value === CUSTOM_MODEL_VALUE) {
-                      setCustomMode(true);
-                      return;
-                    }
-                    setCustomMode(false);
-                    setModel(value);
-                    setSaved(false);
-                  }}
-                >
-                  {options.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                  {field.custom ? (
+                    <div className="field provider-form__custom">
+                      <label className="field__label" htmlFor="llm-model-custom">
+                        Custom model id
+                      </label>
+                      <input
+                        id="llm-model-custom"
+                        className="input mono"
+                        type="text"
+                        value={model}
+                        placeholder={selected?.defaultModel ?? ''}
+                        spellCheck={false}
+                        onChange={(event) => {
+                          setModel(event.target.value);
+                          setSaved(false);
+                        }}
+                      />
+                    </div>
+                  ) : null}
 
-                {field.custom ? (
-                  <div className="field" style={{ marginTop: 2 }}>
-                    <label className="field__label" htmlFor="llm-model-custom">
-                      Custom model id
+                  {provider === 'ollama' ? (
+                    <span className="field__hint" id={modelHintId}>
+                      Runs on this machine; no API charge. A 4B model needs about 4-5 GB of RAM.{' '}
+                      {installedModels.length > 0
+                        ? `Installed: ${installedModels.join(', ')}.`
+                        : 'No model installed yet; setup downloads the one you pick.'}
+                    </span>
+                  ) : provider === 'mock' ? (
+                    <span className="field__hint" id={modelHintId}>
+                      Built in; no network, no key.
+                    </span>
+                  ) : (
+                    <span className="field__hint" id={modelHintId}>
+                      {costHint}
+                    </span>
+                  )}
+                </div>
+
+                {billing === 'metered' ? (
+                  <div className="field">
+                    <label className="field__label" htmlFor="llm-budget">
+                      Monthly budget (USD)
                     </label>
                     <input
-                      id="llm-model-custom"
+                      id="llm-budget"
                       className="input"
-                      type="text"
-                      value={model}
-                      placeholder={selected?.defaultModel ?? ''}
-                      spellCheck={false}
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      inputMode="decimal"
+                      value={budget}
                       onChange={(event) => {
-                        setModel(event.target.value);
+                        setBudget(event.target.value);
                         setSaved(false);
                       }}
                     />
+                    <span className="field__hint">0 means no limit tracked.</span>
                   </div>
                 ) : null}
-
-                {provider === 'ollama' ? (
-                  <span className="field__hint" id={modelHintId}>
-                    Runs on this machine; no API charge. A 4B model needs about 4-5 GB of RAM.{' '}
-                    {installedModels.length > 0
-                      ? `Installed: ${installedModels.join(', ')}.`
-                      : 'No model installed yet; setup downloads the one you pick.'}
-                  </span>
-                ) : provider === 'mock' ? (
-                  <span className="field__hint" id={modelHintId}>
-                    Built in; no network, no key.
-                  </span>
-                ) : (
-                  <span className="field__hint" id={modelHintId}>
-                    {costHint}
-                  </span>
-                )}
               </div>
 
-              <div className="field" style={{ width: 160 }}>
-                <label className="field__label" htmlFor="llm-budget">
-                  Monthly budget (USD)
-                </label>
-                <input
-                  id="llm-budget"
-                  className="input"
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  inputMode="decimal"
-                  value={budget}
-                  onChange={(event) => {
-                    setBudget(event.target.value);
-                    setSaved(false);
-                  }}
-                />
-                <span className="field__hint">0 means no limit tracked.</span>
-              </div>
-            </div>
+              {selected !== undefined && selected.id === 'opencode' ? (
+                <div className="field">
+                  <label className="field__label" htmlFor="llm-base-url">
+                    API base URL
+                  </label>
+                  <input
+                    id="llm-base-url"
+                    className="input mono"
+                    type="url"
+                    value={baseUrl}
+                    placeholder="https://gateway.example/v1"
+                    spellCheck={false}
+                    onChange={(event) => {
+                      setBaseUrl(event.target.value);
+                      setSaved(false);
+                    }}
+                  />
+                  <span className="field__hint">
+                    Chat-completions root (https://). Models: {selected.models.join(' / ')}.
+                  </span>
+                </div>
+              ) : null}
 
-            {/* One button for the configured provider/model pair. That pair is
-                what the brief pipeline resolves, so a per-card test would test
-                a configuration the next brief would not use. */}
-            <div
-              className="form-row"
-              style={{ marginTop: 12, alignItems: 'center', gap: 10, flexWrap: 'wrap' }}
-            >
-              <button
-                type="button"
-                className="btn btn--sm"
-                onClick={() => void handleTestConnection()}
-                disabled={testing || connectionStale}
-                aria-describedby={connectionStale ? 'llm-test-hint' : undefined}
-              >
-                {testing ? 'Testing…' : 'Test connection'}
-              </button>
+              <div className="provider-form__actions">
+                <button type="submit" className="btn btn--primary btn--sm" disabled={saving}>
+                  {saving ? 'Saving…' : 'Save'}
+                </button>
+                {formDirty && savedSettings !== null ? (
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    disabled={saving}
+                    onClick={() => applySettings(savedSettings)}
+                  >
+                    Reset
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => void handleTestConnection()}
+                  disabled={testing || connectionStale}
+                  aria-describedby={connectionStale ? 'llm-test-hint' : undefined}
+                >
+                  {testing ? 'Testing…' : 'Test connection'}
+                </button>
+                {saved ? (
+                  <span className="provider-form__status provider-form__status--ok" role="status">
+                    Saved
+                  </span>
+                ) : formDirty ? (
+                  <span className="provider-form__status">Unsaved changes</span>
+                ) : null}
+              </div>
+
               {connectionStale ? (
-                <p className="field__hint" id="llm-test-hint" style={{ margin: 0 }}>
+                <p className="field__hint provider-form__inline-hint" id="llm-test-hint">
                   {savedSettings === null
                     ? 'Test connection checks the saved settings; wait for them to load.'
                     : 'Save to test: the form differs from the saved provider, model, or base URL.'}
                 </p>
               ) : null}
+
               {testOutcome !== null ? (
                 <p
-                  className="key-meta"
+                  className={
+                    connectionTone(testOutcome) === 'ok'
+                      ? 'provider-form__test-result provider-form__test-result--ok'
+                      : 'provider-form__test-result provider-form__test-result--error'
+                  }
                   role={testOutcome.status === 'ok' ? 'status' : 'alert'}
-                  style={{
-                    margin: 0,
-                    color:
-                      connectionTone(testOutcome) === 'ok' ? 'var(--success)' : 'var(--danger)',
-                  }}
                 >
                   {connectionLine(testOutcome)}
                 </p>
               ) : null}
-            </div>
 
-            <div className="key-meta" role="status">
+              {saveError !== null ? (
+                <ErrorNotice error={saveError} onRetry={() => void handleSave()} />
+              ) : null}
+            </form>
+
+            <div className="provider-usage" role="status">
               {browserMode ? (
-                <span>This month's spend is not available in the browser.</span>
+                <span>This month&apos;s spend is not available in the browser.</span>
               ) : usageStatus === 'loading' || usageStatus === 'idle' ? (
-                <span>Reading this month's usage…</span>
+                <span>Reading this month&apos;s usage…</span>
               ) : usageStatus === 'failed' ? (
                 <>
                   <span>
-                    This month's usage could not be read
+                    This month&apos;s usage could not be read
                     {usageError === null ? '' : ` (${usageError.code})`}.
                   </span>
                   <button
                     type="button"
                     className="btn btn--sm"
                     onClick={() => void loadUsage()}
-                    style={{ marginLeft: 8 }}
                   >
                     Retry
                   </button>
@@ -764,49 +869,6 @@ export default function Providers(): JSX.Element {
                 </span>
               ) : null}
             </div>
-
-            {selected !== undefined && selected.id === 'opencode' ? (
-              <div className="field" style={{ marginTop: 12 }}>
-                <label className="field__label" htmlFor="llm-base-url">
-                  API base URL
-                </label>
-                <input
-                  id="llm-base-url"
-                  className="input"
-                  type="url"
-                  value={baseUrl}
-                  placeholder="https://gateway.example/v1"
-                  spellCheck={false}
-                  onChange={(event) => {
-                    setBaseUrl(event.target.value);
-                    setSaved(false);
-                  }}
-                />
-                <span className="field__hint">
-                  Chat-completions root (https://). Models: {selected.models.join(' / ')}.
-                </span>
-              </div>
-            ) : null}
-
-            <div className="form-row" style={{ marginTop: 12 }}>
-              <button
-                type="button"
-                className="btn btn--primary btn--sm"
-                onClick={() => void handleSave()}
-                disabled={saving}
-              >
-                {saving ? 'Saving…' : 'Save'}
-              </button>
-              {saved ? (
-                <span className="key-meta" role="status" style={{ marginTop: 0 }}>
-                  Saved
-                </span>
-              ) : null}
-            </div>
-
-            {saveError !== null ? (
-              <ErrorNotice error={saveError} onRetry={() => void handleSave()} />
-            ) : null}
           </section>
 
           {provider === 'ollama' ? (
@@ -819,40 +881,68 @@ export default function Providers(): JSX.Element {
               aria-labelledby="key-heading"
               onKeyDown={handleKeySectionKeyDown}
             >
-              <h2 className="settings__card-title" id="key-heading">
-                API key
-              </h2>
-              <p className="settings__card-sub">{keyStatusText}</p>
+              <div className="key-card__head">
+                <div>
+                  <h2 className="settings__card-title" id="key-heading">
+                    API key
+                  </h2>
+                  <p className="settings__card-sub">{keyStatusText}</p>
+                </div>
+                <span
+                  className={
+                    keyStatus.present
+                      ? 'provider-badge provider-badge--ok'
+                      : 'provider-badge'
+                  }
+                >
+                  {keyStatus.present ? 'stored' : 'not set'}
+                </span>
+              </div>
 
-              <div className="key-row">
-                <span style={{ alignSelf: 'center', color: 'var(--muted-2)' }} aria-hidden="true">
+              <form
+                className="key-row"
+                onSubmit={(event) => void handleKeySave(event)}
+                noValidate
+              >
+                <span className="key-row__icon" aria-hidden="true">
                   <KeyIcon size={16} />
                 </span>
-                <label className="field__label" htmlFor="provider-key" style={{ display: 'none' }}>
+                <label className="sr-only" htmlFor="provider-key">
                   {selected.label} API key
                 </label>
-                <input
-                  ref={keyInputRef}
-                  id="provider-key"
-                  className="input"
-                  type="password"
-                  value={keyInput}
-                  onChange={(event) => {
-                    setKeyInput(event.target.value);
-                    setKeyNotice(null);
-                  }}
-                  placeholder={`${selected.label} API key`}
-                  aria-label={`${selected.label} API key`}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
+                <div className="key-row__input-wrap">
+                  <input
+                    ref={keyInputRef}
+                    id="provider-key"
+                    className="input"
+                    type={keyVisible ? 'text' : 'password'}
+                    value={keyInput}
+                    onChange={(event) => {
+                      setKeyInput(event.target.value);
+                      setKeyNotice(null);
+                    }}
+                    placeholder={`Paste ${selected.label} API key`}
+                    aria-label={`${selected.label} API key`}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                  <button
+                    type="button"
+                    className="key-row__reveal"
+                    onClick={() => setKeyVisible((visible) => !visible)}
+                    aria-label={keyVisible ? 'Hide API key' : 'Show API key'}
+                    aria-pressed={keyVisible}
+                    title={keyVisible ? 'Hide API key' : 'Show API key'}
+                  >
+                    {keyVisible ? <EyeOffIcon size={15} /> : <EyeIcon size={15} />}
+                  </button>
+                </div>
                 <button
-                  type="button"
-                  className="btn btn--sm"
-                  onClick={() => void handleKeySave()}
-                  disabled={keyBusy || keyInput.length === 0}
+                  type="submit"
+                  className="btn btn--primary btn--sm"
+                  disabled={keyBusy || keyInput.trim().length === 0}
                 >
-                  Save key
+                  {keyBusy ? 'Saving…' : 'Save key'}
                 </button>
                 {keyConfirming ? null : (
                   <button
@@ -868,23 +958,22 @@ export default function Providers(): JSX.Element {
                     Delete key…
                   </button>
                 )}
-              </div>
+              </form>
 
               {keyConfirming ? (
                 <div
+                  className="key-confirm"
                   role="group"
                   aria-label={`Confirm removing the ${selected.label} API key`}
-                  style={{ display: 'grid', gap: 8, marginTop: 8 }}
                 >
-                  <p className="key-meta" style={{ marginTop: 0 }}>
+                  <p className="key-meta">
                     Remove the stored {selected.label} key? It is deleted from the credential store
                     and cannot be restored.
                   </p>
-                  <div className="form-row" style={{ gap: 8 }}>
+                  <div className="form-row">
                     <button
                       type="button"
-                      className="btn btn--sm"
-                      style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+                      className="btn btn--sm btn--danger"
                       onClick={() => void handleKeyDelete()}
                       disabled={keyBusy}
                     >
@@ -906,11 +995,11 @@ export default function Providers(): JSX.Element {
               <p className="key-meta">
                 {browserMode
                   ? 'Browser mode: keys do not persist in browser mode. They are held in memory for this session only.'
-                  : 'The key is stored in the Windows Credential Manager and is never written to the database or logs.'}
+                  : 'The key is stored in the OS credential store and is never written to the database or logs.'}
               </p>
 
               {keyNotice !== null ? (
-                <p className="key-meta" role="status">
+                <p className="key-meta provider-form__status--ok" role="status">
                   {keyNotice}
                 </p>
               ) : null}

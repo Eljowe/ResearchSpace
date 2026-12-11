@@ -247,7 +247,7 @@ describe('provider labels', () => {
   const modelCases: { model: string; expected: string }[] = [
     { model: 'mock', expected: 'Mock (offline fixtures)' },
     { model: 'gpt-6-luna', expected: 'OpenCode Go (OpenAI-compatible)' },
-    { model: 'claude-sonnet-4-6', expected: 'Anthropic' },
+    { model: 'claude-haiku-5-5', expected: 'Anthropic' },
     { model: 'gpt-5.6-luna', expected: 'OpenCode Go (OpenAI-compatible)' },
     { model: 'acme-private-model', expected: 'acme-private-model' },
     { model: '   ', expected: 'Unknown provider' },
@@ -268,9 +268,9 @@ describe('providerIdForModel', () => {
   const cases: { model: string; expected: ProviderId | null }[] = [
     { model: 'mock', expected: 'mock' },
     { model: 'gpt-6-luna', expected: 'opencode' },
-    { model: 'claude-sonnet-4-6', expected: 'anthropic' },
-    { model: 'gpt-5.4-nano', expected: 'opencode' },
-    { model: 'gemini-2.5-flash', expected: 'google' },
+    { model: 'claude-haiku-5-5', expected: 'anthropic' },
+    { model: 'gpt-5.6-luna', expected: 'opencode' },
+    { model: 'gemini-3.5-flash-lite', expected: 'google' },
     { model: 'qwen3:4b', expected: 'ollama' },
     { model: '   ', expected: null },
     { model: 'house-model-2', expected: null },
@@ -281,7 +281,7 @@ describe('providerIdForModel', () => {
   });
 
   it('trims the model id before matching', () => {
-    expect(providerIdForModel('  gpt-5.4-nano  ')).toBe('opencode');
+    expect(providerIdForModel('  gpt-5.6-luna  ')).toBe('opencode');
   });
 
   it('covers each provider id and its default model', () => {
@@ -299,7 +299,7 @@ describe('providersForModel', () => {
   });
 
   it('lists the single provider for an unambiguous id', () => {
-    expect(providersForModel('claude-haiku-4-5')).toEqual(['anthropic']);
+    expect(providersForModel('claude-sonnet-5-5')).toEqual(['anthropic']);
   });
 
   const cases: { model: string; expected: ProviderId[] }[] = [
@@ -390,7 +390,7 @@ describe('topbar status label', () => {
       label: 'labels Anthropic with its default model',
       provider: 'anthropic',
       model: '',
-      text: 'Anthropic, claude-sonnet-4-6',
+      text: 'Anthropic, claude-haiku-5-5',
       offline: false,
     },
     {
@@ -404,7 +404,7 @@ describe('topbar status label', () => {
       label: 'labels Google with its default model',
       provider: 'google',
       model: '',
-      text: 'Google, gemini-2.5-flash',
+      text: 'Google, gemini-3.5-flash-lite',
       offline: false,
     },
     {

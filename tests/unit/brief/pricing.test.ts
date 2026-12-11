@@ -8,12 +8,20 @@ import {
 
 describe('PRICING_AS_OF', () => {
   it('names the date the list prices were read', () => {
-    expect(PRICING_AS_OF).toBe('2026-11-22');
+    expect(PRICING_AS_OF).toBe('2026-12-11');
   });
 });
 
 describe('MODEL_PRICES', () => {
-  it('keeps the Anthropic and Gemini rows unchanged', () => {
+  it('keeps the Anthropic and Gemini rows and prices the current generation', () => {
+    expect(MODEL_PRICES['claude-haiku-5-5']).toEqual({
+      inputPerMillionUsd: 0.1,
+      outputPerMillionUsd: 0.5,
+    });
+    expect(MODEL_PRICES['claude-sonnet-5-5']).toEqual({
+      inputPerMillionUsd: 2,
+      outputPerMillionUsd: 10,
+    });
     expect(MODEL_PRICES['claude-sonnet-4-6']).toEqual({
       inputPerMillionUsd: 3,
       outputPerMillionUsd: 15,
@@ -21,6 +29,14 @@ describe('MODEL_PRICES', () => {
     expect(MODEL_PRICES['claude-haiku-4-5']).toEqual({
       inputPerMillionUsd: 0.8,
       outputPerMillionUsd: 4,
+    });
+    expect(MODEL_PRICES['gemini-3.5-flash-lite']).toEqual({
+      inputPerMillionUsd: 0.3,
+      outputPerMillionUsd: 2.5,
+    });
+    expect(MODEL_PRICES['gemini-3.8-flash']).toEqual({
+      inputPerMillionUsd: 0.75,
+      outputPerMillionUsd: 3.75,
     });
     expect(MODEL_PRICES['gemini-2.5-flash']).toEqual({
       inputPerMillionUsd: 0.3,
