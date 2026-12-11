@@ -31,10 +31,19 @@ import { ProjectChip } from '../features/projects/ProjectSwitcher';
 import { ModelSwitcher } from '../features/settings/ModelSwitcher';
 import { dialogStack } from '../features/library/modalStack';
 import { announceAppReady } from '../services/appReady';
+import { applyAppZoom, readAppZoom, writeAppZoom } from '../services/appZoom';
 import { FOCUS_SEARCH_EVENT } from './searchFocus';
 import { getLlmSettings, subscribeLlmSettings } from '../services/settings';
 import { installWindowCloseFlush } from '../services/pendingSaves';
 import { errorLike, type ErrorLike } from '../lib/errors';
+import {
+  APP_ZOOM_DEFAULT,
+  APP_ZOOM_MAX,
+  APP_ZOOM_MIN,
+  formatAppZoom,
+  stepAppZoom,
+  zoomActionForKey,
+} from '../lib/layout/appZoom';
 import type { LlmSettings } from '../services/contracts';
 
 type Theme = 'dark' | 'light';
@@ -74,6 +83,7 @@ function nextAnimationFrame(): Promise<void> {
 
 function Shell() {
   const [theme, setTheme] = useState<Theme>(readTheme);
+  const [appZoom, setAppZoom] = useState<number>(readAppZoom);
   const [railCollapsed, setRailCollapsed] = useState(readRailCollapsed);
   const [query, setQuery] = useState('');
   const [llmSettings, setLlmSettings] = useState<LlmSettings | null>(null);
@@ -151,6 +161,11 @@ function Shell() {
     }
   }, [theme]);
 
+  useEffect(() => {
+    writeAppZoom(appZoom);
+    void applyAppZoom(appZoom);
+  }, [appZoom]);
+
   /** The one place that moves focus to the shell's search box. */
   const focusSearch = useCallback((): void => {
     searchRef.current?.focus();
@@ -163,7 +178,16 @@ function Shell() {
   // behind it.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || dialogStack.size() > 0) return;
+      if (event.defaultPrevented) return;
+      const zoomAction = zoomActionForKey(event);
+      if (zoomAction !== null) {
+        event.preventDefault();
+        setAppZoom((current) =>
+          zoomAction === 'reset' ? APP_ZOOM_DEFAULT : stepAppZoom(current, zoomAction),
+        );
+        return;
+      }
+      if (dialogStack.size() > 0) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         focusSearch();
@@ -238,6 +262,38 @@ function Shell() {
           })}
         </nav>
         <div className="rail__bottom">
+          <div className="rail__zoom" role="group" aria-label="Application zoom">
+            <button
+              type="button"
+              className="rail__zoom-btn"
+              onClick={() => setAppZoom((current) => stepAppZoom(current, 'out'))}
+              disabled={appZoom <= APP_ZOOM_MIN}
+              title={`Zoom out (${formatAppZoom(appZoom)}, Ctrl+-)`}
+              aria-label={`Zoom out, currently ${formatAppZoom(appZoom)}`}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="rail__zoom-value"
+              onClick={() => setAppZoom(APP_ZOOM_DEFAULT)}
+              disabled={appZoom === APP_ZOOM_DEFAULT}
+              title="Reset zoom to 100% (Ctrl+0)"
+              aria-label={`Reset zoom to 100%, currently ${formatAppZoom(appZoom)}`}
+            >
+              {formatAppZoom(appZoom)}
+            </button>
+            <button
+              type="button"
+              className="rail__zoom-btn"
+              onClick={() => setAppZoom((current) => stepAppZoom(current, 'in'))}
+              disabled={appZoom >= APP_ZOOM_MAX}
+              title={`Zoom in (${formatAppZoom(appZoom)}, Ctrl++)`}
+              aria-label={`Zoom in, currently ${formatAppZoom(appZoom)}`}
+            >
+              +
+            </button>
+          </div>
           <button
             type="button"
             className="rail__link"

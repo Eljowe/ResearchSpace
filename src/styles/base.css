@@ -201,11 +201,56 @@ a {
 .rail__bottom {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   width: 100%;
   margin-top: auto;
   padding-top: 8px;
   border-top: 1px solid var(--line);
+}
+
+.rail__zoom {
+  display: grid;
+  grid-template-columns: 32px 1fr 32px;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+}
+
+.rail__zoom-btn,
+.rail__zoom-value {
+  display: inline-grid;
+  place-items: center;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color var(--dur-micro) var(--ease-out),
+    color var(--dur-micro) var(--ease-out),
+    border-color var(--dur-micro) var(--ease-out);
+}
+
+.rail__zoom-btn {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.rail__zoom-btn:hover:not(:disabled),
+.rail__zoom-value:hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--fg);
+}
+
+.rail__zoom-btn:disabled,
+.rail__zoom-value:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .main {
@@ -4241,6 +4286,14 @@ button.topbar__status:hover {
 :root:is([data-shell='compact'], [data-shell='narrow'], [data-shell='tight']) .rail__link {
   justify-content: center;
   padding: 0;
+}
+
+:root:is([data-shell='compact'], [data-shell='narrow'], [data-shell='tight']) .rail__zoom {
+  grid-template-columns: 1fr;
+}
+
+:root:is([data-shell='compact'], [data-shell='narrow'], [data-shell='tight']) .rail__zoom-value {
+  display: none;
 }
 
 :root[data-shell='compact'] .rail {
