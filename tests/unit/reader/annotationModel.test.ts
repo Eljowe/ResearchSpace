@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   ANNOTATION_COLORS,
@@ -377,5 +379,16 @@ describe('excerpt', () => {
   it('handles empty and null text', () => {
     expect(excerpt(null)).toBe('');
     expect(excerpt('   ')).toBe('');
+  });
+});
+
+describe('annotation highlight paint CSS (regression: invisible PDF highlights)', () => {
+  it('positions .pdf-annotation-hit absolutely so inline span rects render at their box size', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/features/reader/reader-notes.css'), 'utf8');
+    const match = /\.pdf-annotation-layer\s+\.pdf-annotation-hit\s*\{([^}]*)\}/.exec(css);
+    expect(match).not.toBeNull();
+    const block = match?.[1] ?? '';
+    expect(block).toMatch(/\bposition\s*:\s*absolute\s*;/);
+    expect(block).toMatch(/\bmix-blend-mode\s*:\s*multiply\s*;/);
   });
 });
